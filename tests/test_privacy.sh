@@ -20,6 +20,15 @@ check() {
   echo $?
 }
 
+# output TEXT: like check, but print what the script wrote (stdout and stderr) instead of its exit status
+output() {
+  local r="$TMPD/o$RANDOM$RANDOM"
+  mkdir -p "$r/scripts" && cp "$SCRIPT" "$r/scripts/"
+  printf '%s\n' "$1" > "$r/file.txt"
+  (cd "$r" && git init -q && git add -A) || return 99
+  /bin/bash "$r/scripts/check-privacy.sh" 2>&1
+}
+
 # The samples are built from pieces so that this file itself holds no value the check flags.
 U="us""er"; AT="@"; IP="192.168"".1.20"; ID="12345678-1234""-1234-1234-123456789abc"
 
@@ -27,6 +36,9 @@ U="us""er"; AT="@"; IP="192.168"".1.20"; ID="12345678-1234""-1234-1234-123456789
 for text in "created_by: someone <$U${AT}gmail.com>" "mail me at a.b-c${AT}mail.example-isp.tw"; do
   [ "$(check "$text")" = 1 ] && ok || bad "not flagged: $text"
 done
+out="$(output "created_by: someone <$U${AT}gmail.com>")"
+case "$out" in *"email address:"*"file.txt:1:$U${AT}gmail.com"*) ok ;; *) bad "flagged output lacks the email address: block with file:line:address" ;; esac
+case "$(output "contact $U${AT}example.com")" in *"privacy check passed"*) ok ;; *) bad "allowed value did not print privacy check passed" ;; esac
 
 # spec-example: privacy-check / an example address does not hide a real one on the same line
 [ "$(check "a $U${AT}example.com and b $U${AT}gmail.com")" = 1 ] && ok || bad "an example address hid a real one on the same line"
