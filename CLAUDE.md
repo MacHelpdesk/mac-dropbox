@@ -59,7 +59,7 @@ mac-dropbox-fix/
 │   ├── data/problems.json     # 知識庫
 │   ├── hooks/hooks.json       # 兩個 hook：UserPromptSubmit、PreToolUse(Bash)
 │   └── scripts/dropbox-fix.sh、kb.js、skill-hint.sh、hint.js
-├── tests/test_probe.sh、test_kb.sh、test_local.sh、test_skill_use.sh、test_hooks.sh、fixtures/
+├── tests/test_probe.sh、test_kb.sh、test_local.sh、test_skill_use.sh、test_hooks.sh、test_privacy.sh、fixtures/
 ├── docs/spectra/              # Spectra 的規格與 change
 ├── scripts/                   # 開發用的檢查腳本，不會被安裝
 └── README.md、CLAUDE.md、AGENTS.md、CHANGELOG.md、LICENSE
@@ -87,6 +87,7 @@ bash tests/test_kb.sh
 bash tests/test_local.sh       # local-status、download
 bash tests/test_skill_use.sh   # dropbox-use 的四張表與複製標籤
 bash tests/test_hooks.sh       # hook 腳本、hooks.json、文件裡對 hook 的說明
+bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則與允許值
 ```
 
 ## 紀律
