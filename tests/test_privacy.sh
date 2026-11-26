@@ -20,6 +20,16 @@ check() {
   echo $?
 }
 
+# check_at PATH TEXT: like check, but the only tracked file is at PATH (relative to the repo)
+check_at() {
+  local r="$TMPD/p$RANDOM$RANDOM"
+  mkdir -p "$r/scripts" "$r/$(dirname "$1")" && cp "$SCRIPT" "$r/scripts/"
+  printf '%s\n' "$2" > "$r/$1"
+  (cd "$r" && git init -q && git add -A) || return 99
+  /bin/bash "$r/scripts/check-privacy.sh" >/dev/null 2>&1
+  echo $?
+}
+
 # output TEXT: like check, but print what the script wrote (stdout and stderr) instead of its exit status
 output() {
   local r="$TMPD/o$RANDOM$RANDOM"
@@ -31,13 +41,19 @@ output() {
 
 # The samples are built from pieces so that this file itself holds no value the check flags.
 U="us""er"; AT="@"; IP="192.168"".1.20"; ID="12345678-1234""-1234-1234-123456789abc"
+IP10="10.1"".2.3"; IP172="172.16"".0.9"; IP169="169.254"".7.7"
 
 # spec-example: privacy-check / addresses that are flagged
-for text in "created_by: someone <$U${AT}gmail.com>" "mail me at a.b-c${AT}mail.example-isp.tw"; do
+for text in "created_by: someone <$U${AT}gmail.com>" "mail me at a.b-c${AT}mail.example-isp.tw" \
+            "$U${AT}example.com.evil.tw" "$U${AT}example.community" "$U${AT}example.com-foo.tw" "$U${AT}notexample.com"; do
   [ "$(check "$text")" = 1 ] && ok || bad "not flagged: $text"
 done
 out="$(output "created_by: someone <$U${AT}gmail.com>")"
 case "$out" in *"email address:"*"file.txt:1:$U${AT}gmail.com"*) ok ;; *) bad "flagged output lacks the email address: block with file:line:address" ;; esac
+# an example domain in the file's path does not hide a real address inside the file
+for path in "d/n${AT}example.com" "x${AT}example.org/f.txt"; do
+  [ "$(check_at "$path" "$U${AT}gmail.com")" = 1 ] && ok || bad "a path at an example domain hid a real address: $path"
+done
 case "$(output "contact $U${AT}example.com")" in *"privacy check passed"*) ok ;; *) bad "allowed value did not print privacy check passed" ;; esac
 
 # spec-example: privacy-check / an example address does not hide a real one on the same line
@@ -49,7 +65,7 @@ for text in "contact $U${AT}example.com" "x${AT}sub.example.org" "y${AT}example.
 done
 
 # spec-example: privacy-check / earlier rules flag and allow
-for text in "ip $IP" "/Users/$U/Documents/x" "id $ID"; do
+for text in "ip $IP" "ip $IP10" "ip $IP172" "ip $IP169" "/Users/$U/Documents/x" "/home/$U/x" "id $ID"; do
   [ "$(check "$text")" = 1 ] && ok || bad "not flagged: $text"
 done
 for text in "ip 192.0.2.10" "id 00000000-0000-0000-0000-000000000000"; do
