@@ -30,6 +30,16 @@ check_at() {
   echo $?
 }
 
+# check_color TEXT: like check, but the throwaway repo sets color.ui=always in its git config
+check_color() {
+  local r="$TMPD/c$RANDOM$RANDOM"
+  mkdir -p "$r/scripts" && cp "$SCRIPT" "$r/scripts/"
+  printf '%s\n' "$1" > "$r/file.txt"
+  (cd "$r" && git init -q && git config color.ui always && git add -A) || return 99
+  /bin/bash "$r/scripts/check-privacy.sh" >/dev/null 2>&1
+  echo $?
+}
+
 # output TEXT: like check, but print what the script wrote (stdout and stderr) instead of its exit status
 output() {
   local r="$TMPD/o$RANDOM$RANDOM"
@@ -58,6 +68,23 @@ case "$(output "contact $U${AT}example.com")" in *"privacy check passed"*) ok ;;
 
 # spec-example: privacy-check / an example address does not hide a real one on the same line
 [ "$(check "a $U${AT}example.com and b $U${AT}gmail.com")" = 1 ] && ok || bad "an example address hid a real one on the same line"
+[ "$(check "b $U${AT}gmail.com and a $U${AT}example.com")" = 1 ] && ok || bad "a real address before an example one was not flagged"
+
+# spec-example: privacy-check / the local part is taken whole
+Q="o'ne""il"; BANG="!"
+case "$(output "write to $Q${AT}gmail.com")" in *"file.txt:1:$Q${AT}gmail.com"*) ok ;; *) bad "a local part with a single quote was not reported whole" ;; esac
+[ "$(check "send $BANG${AT}gmail.com")" = 1 ] && ok || bad "a local part of ! was not flagged"
+
+# spec-example: privacy-check / case and label boundaries
+for text in "$U${AT}EXAMPLE.COM" "x${AT}Sub.Example.Org" "u${AT}host.test123"; do
+  [ "$(check "$text")" = 0 ] && ok || bad "flagged an allowed value: $text"
+done
+for text in "$U${AT}example.com.evil.tw" "$U${AT}example.community"; do
+  [ "$(check "$text")" = 1 ] && ok || bad "not flagged: $text"
+done
+
+# spec-example: privacy-check / git colour configuration does not change the result
+[ "$(check_color "contact $U${AT}example.com")" = 0 ] && ok || bad "color.ui=always changed the result for an example address"
 
 # spec-example: privacy-check / allowed values
 for text in "contact $U${AT}example.com" "x${AT}sub.example.org" "y${AT}example.net" "Refs #9 @ 3 GB" "user${AT}localhost"; do
