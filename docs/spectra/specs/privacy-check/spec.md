@@ -8,7 +8,7 @@
 
 ### Requirement: The check flags email addresses outside the example domains
 
-`scripts/check-privacy.sh` SHALL search every tracked text file (except itself) for email addresses of the form local part, `@`, and a domain with at least one dot and a top-level label of two or more letters. Every address whose domain is not `example.com`, `example.org`, `example.net` or a subdomain of one of them SHALL make the check print a block headed `email address:` that lists each such address as `file:line:address`, and SHALL make it exit 1. The script SHALL judge each address on a line on its own, so an address at an example domain does not hide another address on the same line. A string without a top-level label, such as `user@localhost`, is not an address.
+`scripts/check-privacy.sh` SHALL search every tracked text file (except itself) for email addresses of the form local part, `@`, and a domain. The local part SHALL be one or more RFC 5322 atext characters (letters, digits and ``!#$%&'*+/=?^_`{|}~-``) or dots. The domain SHALL be taken as whole labels: one or more labels of letters, digits and hyphens each followed by a dot, then a top-level label of two or more letters that is not followed by a letter, a digit or a hyphen. A string whose last label is not all letters, or that has no top-level label, such as `user@localhost`, is not an address. Every address whose complete domain is not `example.com`, `example.org`, `example.net` or a subdomain of one of them, compared case-insensitively, SHALL make the check print a block headed `email address:` that lists each such address as `file:line:address`, and SHALL make it exit 1. The script SHALL judge each address on a line on its own, in either order, so an address at an example domain does not hide another address on the same line, and an example domain in a file's path does not hide an address in that file. The result SHALL NOT depend on git's colour configuration.
 
 #### Scenario: a real address fails the check
 
@@ -24,13 +24,21 @@
 
 ##### Example: an example address does not hide a real one on the same line
 
-- **GIVEN** a tracked file with one line holding an address at `example.com` followed by an address at a webmail domain
-- **WHEN** `scripts/check-privacy.sh` runs
-- **THEN** it exits 1
+| Tracked file holds, on one line | Exit |
+| --- | --- |
+| an address at `example.com`, then an address at a webmail domain | 1 |
+| an address at a webmail domain, then an address at `example.com` | 1 |
+
+##### Example: the local part is taken whole
+
+| Tracked file holds | Exit | Reported |
+| --- | --- | --- |
+| an address at a webmail domain whose local part contains a single quote | 1 | the whole address, including the part before the quote |
+| an address at a webmail domain whose local part is a single `!` | 1 | the whole address |
 
 #### Scenario: placeholders pass the check
 
-- **WHEN** the only address-like strings in the tracked files are at the example domains, or have no top-level label
+- **WHEN** the only address-like strings in the tracked files are at the example domains in any letter case, or are not addresses by the definition above
 - **THEN** the check prints `privacy check passed` and exits 0
 
 ##### Example: allowed values
@@ -42,6 +50,21 @@
 | `y@example.net` | 0 |
 | `Refs #9 @ 3 GB` | 0 |
 | `user@localhost` | 0 |
+
+##### Example: case and label boundaries
+
+| Tracked file holds | Exit | Notes |
+| --- | --- | --- |
+| the local part `user`, `@`, and `EXAMPLE.COM` in capitals | 0 | example domains compare case-insensitively |
+| the local part `x`, `@`, and `Sub.Example.Org` in mixed case | 0 | subdomain, mixed case |
+| the local part `u`, `@`, and a domain `host.` followed by `test123` | 0 | the last label has digits, so this is not an address |
+| an address at `example.com.evil.tw` or at `example.community` | 1 | the complete domain is not an example domain |
+
+##### Example: git colour configuration does not change the result
+
+- **GIVEN** a repository whose git configuration sets `color.ui` to `always` and whose only tracked file holds `contact user@example.com`
+- **WHEN** `scripts/check-privacy.sh` runs
+- **THEN** it prints `privacy check passed` and exits 0
 
 ---
 ### Requirement: The check keeps its three earlier rules
