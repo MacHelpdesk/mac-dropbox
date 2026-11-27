@@ -10,7 +10,9 @@
 #   2. an absolute home path (/Users/<name>/ or /home/<name>/)
 #   3. a UUID other than 00000000-0000-0000-0000-000000000000
 #   4. an email address, except at the RFC 2606 example domains (example.com, example.org,
-#      example.net and their subdomains). Spectra writes `created_by` and `archived_by` as
+#      example.net and their subdomains, in any letter case). The local part is RFC 5322
+#      atext and dots; the domain is taken as whole labels, so a top-level label that runs
+#      into digits is not an address and is not cut short. Spectra writes `created_by` and `archived_by` as
 #      "name <email>" from git config into docs/spectra/changes/**/.openspec.yaml; keep the
 #      name and remove the address (MacHelpdesk/mac-dropbox-fix#12).
 #
@@ -24,7 +26,9 @@ PRIVATE_IP='(^|[^0-9.])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-
 HOME_PATH='/(Users|home)/[A-Za-z0-9._-]+/'
 UUID='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
 ZERO_UUID='00000000-0000-0000-0000-000000000000'
-EMAIL='[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}'
+# the match takes one character past the top-level label (or the end of the line), so the
+# label is never cut short; that character is removed before the example check
+EMAIL="[A-Za-z0-9.!#\$%&'*+/=?^_\`{|}~-]+@([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}([^A-Za-z0-9-]|\$)"
 EXAMPLE_EMAIL='@([A-Za-z0-9-]+\.)*example\.(com|org|net)$'
 
 found=0
@@ -49,7 +53,8 @@ fi
 # each address on a line is checked on its own, so an example address cannot hide a real one;
 # the example pattern is anchored at the end of each `path:line:address` output line, so an
 # example domain in a file's path cannot hide a real address inside that file
-emails="$(git grep -n -I -o -E "$EMAIL" -- . ':(exclude)scripts/check-privacy.sh' 2>/dev/null | grep -vE "$EXAMPLE_EMAIL")"
+emails="$(git grep --no-color -n -I -o -E "$EMAIL" -- . ':(exclude)scripts/check-privacy.sh' 2>/dev/null \
+  | sed -E 's/[^A-Za-z0-9-]$//' | grep -viE "$EXAMPLE_EMAIL")"
 if [ -n "$emails" ]; then
   printf 'email address:\n%s\n\n' "$emails"
   found=1
