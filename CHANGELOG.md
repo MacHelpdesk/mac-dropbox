@@ -2,7 +2,7 @@
 
 ## 0.5.0 — 2026-12-02
 
-在 Claude Code 裡讀不到 Dropbox 的僅線上檔時，量得出原因，也知道接下來怎麼做（#16）。從 Claude Code 的 Bash 工具讀僅線上的檔，會立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒就失敗。發出讀取的程序，macOS 的 I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` 是 `OFF`：讀僅線上的檔不會讓 Dropbox 下載。`OFF` 是系統預設（`man getiopolicy_np`），會從上層程序繼承；Claude Code 的 Bash 工具與 launchd 起的一般程序量到的都是它。哪些程序會是 `ON`、由什麼決定，沒有量到。
+在 Claude Code 裡讀不到 Dropbox 的僅線上檔時，量得出原因，也知道接下來怎麼做（#16）。從 Claude Code 的 Bash 工具讀僅線上的檔，會立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒就失敗（量過一次）。發出讀取的程序，macOS 的 I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` 是 `OFF`：讀僅線上的檔不會讓 Dropbox 下載。`OFF` 是系統預設（`man getiopolicy_np`），會從上層程序繼承；Claude Code 的 Bash 工具與 launchd 起的一般程序量到的都是它。哪些程序會是 `ON`、由什麼決定，沒有量到。
 
 ### Scripts
 
@@ -13,22 +13,22 @@
 
 ### Skill
 
-- `dropbox-use`：「只讀一兩個檔案時，一般的讀取本來就會讓檔案下載」改成依 `materialize_policy` 分開說：`off` 時讀取立刻失敗（已實測），不是 `off` 時依 `man getiopolicy_np` 會交給 File Provider 下載（沒有實測）。量到 `off` 時不跑 `download`，請使用者在 Finder「設為離線存取」，下載完再量一次。結束碼表加上 5。
+- `dropbox-use`：「只讀一兩個檔案時，一般的讀取本來就會讓檔案下載」改成依 `materialize_policy` 分開說：`off` 時讀取立刻失敗（已實測），不是 `off` 時，`man getiopolicy_np` 只寫 ON 會讓這個程序能 materialize dataless 檔（讀取會不會下載完沒有實測）。量到 `off` 時不跑 `download`，請使用者在 Finder「設為離線存取」，下載完再量一次。結束碼表加上 5。
 
 ### 試過、沒有採用的做法
 
 - 程序自己把 policy 改成 `on` 再讀：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出；當天由 App 開檔也慢，可能只是 Dropbox 慢（試過一次）。
 - 用 `launchctl submit` 從 launchd 另起一個程序讀：回 `Operation not permitted`（試過一次）。
-- 交給 `open`（LaunchServices）由 App 開檔（`open -g -j -a Preview`）：兩個僅線上檔最後都下載了，一個約 2 分鐘，另一個 10 分鐘以上（試過一次）。會在使用者的桌面開 App，這一版不用。
+- 交給 `open`（LaunchServices）由 App 開檔（試過一次）：第一個僅線上檔約 2 分鐘內可讀；第二個在 10 分鐘以上之後那次量測時已下載，中間沒量，是不是 App 開檔觸發的沒有確定。會在使用者的桌面開 App，這一版不用；要不要提供由維護者決定（#18）。
 
 ### 實測範圍
 
 macOS 27.3、Dropbox 281.3.5423，2026-12-01。
 
-- 已實測：從 Claude Code 讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗（兩個 session 各一次）。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有這個錯誤，也沒量 policy。
+- 已實測：從 Claude Code 讀僅線上的檔立刻回 `Resource deadlock avoided`，直接讀取在兩個 session 各一次，`download` 每個檔約 1 秒失敗只在第一個 session 量過。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有這個錯誤，也沒量 policy。
 - 已實測：Claude Code 的 shell（兩個 session）、launchd 起的程序、由 App 啟動的終端機裡的 shell，policy 都是 `off`。已實測一次：`local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束，檔案仍是僅線上。
 - 未驗證：`off` 時在 Finder「設為離線存取」能把檔案下載下來；`on` 時讀取能不能下載完；哪些程序會是 `on`。
-- 只在測試裡驗過：`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 40 項。
+- 只在測試裡驗過：`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 43 項。
 
 ## 0.4.0 — 2026-12-02
 
