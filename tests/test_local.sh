@@ -323,5 +323,24 @@ assert_has "usage names download PATH" "dropbox-fix.sh download PATH" "$ERR"
 assert_eq "local-status without PATH: exit status" 64 "$rc"
 teardown
 
+# spec-example: dropbox-local-files / one word, no setter
+# Runs the real script with the real osascript: the value depends on who started this
+# shell, so the test accepts any of the four words but nothing else.
+IOPOLICY="$REPO_ROOT/plugin/scripts/iopolicy.js"
+if [ -f "$IOPOLICY" ]; then
+  POL="$(/usr/bin/osascript -l JavaScript "$IOPOLICY" 2>/dev/null)"
+  case "$POL" in
+    default|off|on|unknown) ok "iopolicy.js: one word ($POL)" ;;
+    *) bad "iopolicy.js: one word" "got [$POL]" ;;
+  esac
+  if grep -q 'setiopolicy_np' "$IOPOLICY"; then
+    bad "iopolicy.js: never sets the policy" "source mentions setiopolicy_np"
+  else
+    ok "iopolicy.js: never sets the policy"
+  fi
+else
+  bad "iopolicy.js: exists" "not found: $IOPOLICY"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
