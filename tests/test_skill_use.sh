@@ -126,5 +126,19 @@ assert_eq    "off: the download exit-code table has a row for 5" 1 \
 assert_lacks "off: no unconditional claim that a plain read downloads" \
   "一般的讀取本來就會讓那個檔案下載" "$whole"
 
+# spec-example: dropbox-use-skill / measured wording only
+README="$REPO_ROOT/README.md"
+readme="$(cat "$README")"
+for f in "$SKILL" "$README"; do
+  for bad in "從 Claude Code 繼承" "關掉了僅線上檔的自動下載"; do
+    assert_lacks "measured: ${f##*/} does not attribute the policy to Claude Code ($bad)" "$bad" "$(cat "$f")"
+  done
+done
+open_row="$(rows "$(section "## 驗證到哪裡")" | grep '`open`')"
+assert_has   "measured: the open row says it was tried" "試過一次" "$open_row"
+assert_lacks "measured: the open row does not say untried" "未試" "$open_row"
+assert_lacks "measured: the skill has no unconditional read-downloads sentence" "讀它會觸發下載" "$whole"
+assert_lacks "measured: the README has no unconditional read-downloads sentence" "讀它才會下載" "$readme"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

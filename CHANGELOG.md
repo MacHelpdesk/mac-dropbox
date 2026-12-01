@@ -2,7 +2,7 @@
 
 ## 0.4.0 — 2026-12-01
 
-在 Claude Code 裡讀不到 Dropbox 的僅線上檔時，量得出原因，也知道接下來怎麼做（#16）。從 Claude Code 的 Bash 工具讀僅線上的檔，會立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒就失敗。原因是發出讀取的程序關掉了僅線上檔的自動下載：macOS 的 I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` 是 `OFF`，從 Claude Code 繼承下來，子程序也一樣。
+在 Claude Code 裡讀不到 Dropbox 的僅線上檔時，量得出原因，也知道接下來怎麼做（#16）。從 Claude Code 的 Bash 工具讀僅線上的檔，會立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒就失敗。發出讀取的程序，macOS 的 I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` 是 `OFF`：讀僅線上的檔不會讓 Dropbox 下載。`OFF` 是系統預設（`man getiopolicy_np`），會從上層程序繼承；Claude Code 的 Bash 工具與 launchd 起的一般程序量到的都是它。哪些程序會是 `ON`、由什麼決定，沒有量到。
 
 ### Scripts
 
@@ -16,18 +16,18 @@
 
 ### 試過、沒有採用的做法
 
-- 程序自己把 policy 改成 `on` 再讀：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出（試過一次）。
+- 程序自己把 policy 改成 `on` 再讀：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出；當天由 App 開檔也慢，可能只是 Dropbox 慢（試過一次）。
 - 用 `launchctl submit` 從 launchd 另起一個程序讀：回 `Operation not permitted`（試過一次）。
-- 交給 `open`（LaunchServices）讀：沒試，它會在使用者的桌面開 App。
+- 交給 `open`（LaunchServices）由 App 開檔（`open -g -j -a Preview`）：兩個僅線上檔最後都下載了，一個約 2 分鐘，另一個 10 分鐘以上（試過一次）。會在使用者的桌面開 App，這一版不用。
 
 ### 實測範圍
 
 macOS 27.3、Dropbox 281.3.5423，2026-12-01。
 
-- 已實測：從 Claude Code 讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗（兩台機器各一次）。
-- 已實測一次（一台機器）：從 Claude Code 開出的 shell，policy 是 `off`；`local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束，檔案仍是僅線上。
-- 未驗證：`off` 時在 Finder「設為離線存取」能把檔案下載下來；其他 Claude Code 版本與啟動方式。
-- 只在測試裡驗過：`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 32 項。
+- 已實測：從 Claude Code 讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗（兩個 session 各一次）。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有這個錯誤，也沒量 policy。
+- 已實測：Claude Code 的 shell（兩個 session）、launchd 起的程序、由 App 啟動的終端機裡的 shell，policy 都是 `off`。已實測一次：`local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束，檔案仍是僅線上。
+- 未驗證：`off` 時在 Finder「設為離線存取」能把檔案下載下來；`on` 時讀取能不能下載完；哪些程序會是 `on`。
+- 只在測試裡驗過：`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 40 項。
 
 ## 0.3.0 — 2026-11-18
 

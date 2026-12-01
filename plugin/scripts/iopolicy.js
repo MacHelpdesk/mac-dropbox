@@ -5,14 +5,15 @@
 //
 // Prints one word, the process-scope value of the I/O policy
 // IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES (sys/resource.h):
-//   default  0  the system decides (online-only files are downloaded when read)
+//   default  0  follow the system default, which man getiopolicy_np gives as OFF
 //   off      1  reading an online-only file fails with EDEADLK, nothing is downloaded
-//   on       2  reading an online-only file downloads it
+//   on       2  the read is passed to File Provider (whether it completes was not measured)
 //   unknown     any other value, or the call could not be made
 //
 // The policy is inherited from the parent process, so the value printed here is the
-// value of the shell that started osascript. This script only reads the policy; it
-// never sets it. Nothing here writes a file or sends an Apple event.
+// value of the shell that started osascript. OFF is the system default; on macOS 27.3
+// a Claude Code shell and a process started by launchd both read off. This script only
+// reads the policy; it never sets it. Nothing here writes a file or sends an Apple event.
 
 ObjC.import('Foundation');
 

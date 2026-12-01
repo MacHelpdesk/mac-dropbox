@@ -7,7 +7,7 @@ allowed-tools:
 
 # dropbox-use：在 Dropbox 資料夾裡動檔案之前，先確認它在不在這台 Mac 上
 
-Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔（僅線上）：`ls -l` 顯示完整大小，內容卻還在雲端。讀它會觸發下載，大檔要很久；拿一批佔位檔去複製或搬移，等於邊下載邊做，中途斷線就做了一半。所以這個 skill 先量，需要時先問再下載，最後才做使用者原本要做的事。
+Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔（僅線上）：`ls -l` 顯示完整大小，內容卻還在雲端。發出讀取的程序能讓 File Provider 下載時（`materialize_policy` 不是 `off`），讀取會觸發下載，大檔要很久；是 `off` 時讀取會立刻失敗。拿一批佔位檔去複製或搬移，等於邊下載邊做，中途斷線就做了一半。所以這個 skill 先量，需要時先問再下載，最後才做使用者原本要做的事。
 
 **實測範圍**：見最後的〈驗證到哪裡〉。跟使用者說明時，把每一項的驗證狀態一起說出來。
 
@@ -74,9 +74,9 @@ dropbox-fix.sh local-status PATH
 | `online_only` | 其中僅線上的檔案數（檔案帶 `dataless` flag；不看大小） |
 | `online_only_bytes` | 僅線上檔案的大小加總，也就是要下載的量 |
 | `free_bytes` | PATH 所在磁碟的剩餘空間（讀不到時這一行不會出現） |
-| `materialize_policy` | 這個程序能不能讓 File Provider 下載檔案：`default`、`on` 可以；`off` 不行，讀僅線上的檔會立刻回 `Resource deadlock avoided`；`unknown` 是量不到 |
+| `materialize_policy` | 這個程序讀僅線上的檔時會不會讓 File Provider 下載：`off` 不會，讀取立刻回 `Resource deadlock avoided`（已實測）；`on` 會把讀取送到 Dropbox，能不能下載完未驗證；`default` 依 `man getiopolicy_np` 等同系統預設的 `off`，實測讀不到這個值；`unknown` 是量不到 |
 
-這個值會從啟動它的程序繼承。從 Claude Code 的 Bash 工具跑時，量到的是 Claude Code 開出的 shell 的值。
+這個值會從上層程序繼承，系統預設是 `off`（`man getiopolicy_np`）。2026-12-01 在 Claude Code 的 Bash 工具與 launchd 起的一般程序裡量到的都是 `off`；哪些程序會是 `on`、由什麼決定，沒有量到。
 
 結束碼 1：路徑不存在，或不在 Dropbox 資料夾裡。把 stderr 的原因告訴使用者，停在這裡。
 
@@ -87,7 +87,7 @@ dropbox-fix.sh local-status PATH
 - `free_bytes` 小於 `online_only_bytes`：空間不夠，`download` 會拒絕（結束碼 4）。告訴使用者兩個數字，請他先清出空間，或縮小 PATH。
 - 其餘情況，使用者原本的工作要讀取、複製或搬移這些檔案時，照〈行為界線〉先問。
 
-只讀一兩個檔案時，只有 `materialize_policy` 不是 `off`，一般的讀取才會讓那個檔案下載；是 `off` 時照上面第二點處理。
+只讀一兩個檔案時，只有 `materialize_policy` 不是 `off`，一般的讀取才可能讓那個檔案下載（`on` 時能不能下載完未驗證）；是 `off` 時照上面第二點處理。
 
 ## Step 3：下載並再量一次
 
@@ -142,12 +142,12 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 | 離線時 `download` 停得下來（`stopped=timeouts`） | 未驗證（只在替身測試裡驗過） |
 | Finder 右鍵選單裡 Dropbox 的「設為離線存取」與「設為僅供線上存取」 | 選單文字已核對（macOS 27.3、Dropbox 280.3.5020，繁體中文介面，2026-11-14）；英文介面的文字未核對 |
 | 下載後被系統回收成僅線上 | 未驗證 |
-| 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：兩台機器各一次 |
-| 從 Claude Code 的 Bash 工具開出的 shell，`materialize_policy` 是 `off` | 已實測一次（macOS 27.3，2026-12-01，一台機器）；其他 Claude Code 版本與啟動方式未驗證 |
+| 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：兩個 session 各一次。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有看到這個錯誤，也沒量 policy |
+| Claude Code 的 Bash 工具開出的 shell 與 launchd 起的一般程序，`materialize_policy` 都是 `off` | 已實測（macOS 27.3，2026-12-01）：Claude Code 的 shell 兩個 session、launchd 起的程序一次；由 App 啟動的終端機，裡面的 shell 也是 `off`。`man getiopolicy_np` 寫明系統預設是 `off`。哪些程序是 `on` 未驗證 |
 | `local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測一次（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：一個僅線上檔，結束後仍是僅線上 |
 | `materialize_policy=off` 時，使用者在 Finder「設為離線存取」能把檔案下載下來 | 未驗證 |
-| 程序自己把 policy 改成 `on` 再讀 | 試過一次（2026-12-01）：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出；所以不用 |
+| 程序自己把 policy 改成 `on` 再讀 | 試過一次（2026-12-01）：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出。當天由 App 開檔也花了約 2 分鐘到 10 分鐘以上，可能只是 Dropbox 慢；這一版不用 |
 | 從 launchd 另起一個程序讀（`launchctl submit`） | 試過一次（2026-12-01）：回 `Operation not permitted`；所以不用 |
-| 交給 `open`（LaunchServices）讀 | 未試：會在使用者的桌面開 App |
+| 交給 `open`（LaunchServices）由 App 開檔 | 試過一次（2026-12-01，用 `open -g -j -a Preview`）：兩個僅線上檔最後都下載了，一個約 2 分鐘，另一個 10 分鐘以上，後者是不是 Preview 觸發的沒有確定。會在使用者的桌面開 App，私密文件用完要關；這一版 skill 不用 |
 | plugin 的 hook：每則訊息與每個 Bash 指令都會啟動一支很短的腳本；Bash 指令要在 Dropbox 資料夾裡複製、搬移或打包時，每個 session 第一次先擋下並說明這個 skill | 已實測（Claude Code 2.1.327、macOS 27.3，2026-11-18 與 11-19）：擋下 5 次，都發生在指令執行之前，重送都照常執行；用現在的說明文字，3 次中 3 次先載入這個 skill。次數很少，hook 不保證模型一定載入。判斷規則只在 `tests/test_hooks.sh` 驗過 |
 | 其他 macOS 版本、其他 Dropbox 版本 | 未驗證 |
