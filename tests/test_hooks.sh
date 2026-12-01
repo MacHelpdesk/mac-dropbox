@@ -420,5 +420,10 @@ for s in dropbox-fix dropbox-use; do
   assert_has "disclosure: $s verification table has a hook row" "hook" "$table"
 done
 
+# The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
+js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
+sh_verbs="$(sed -n "s/^VERB_RE='.*(\([a-z0-9|]*\)).*/\1/p" "$SCRIPT" | tr '|' '\n' | sort | tr '\n' ' ')"
+assert_eq "verbs: hint.js and the skill-hint.sh prefilter list the same verbs" "$js_verbs" "$sh_verbs"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -15,4 +15,4 @@
 
 ## 4. Docs and release
 
-- [ ] 4.1 Update README.md (〈plugin 會自己做的事〉: the prime hint, the reading verbs, symbolic links, cost), CHANGELOG.md, CLAUDE.md (hint.js lists) and plugin.json version 0.4.0; run every test under tests/, `bash -n`, scripts/check-privacy.sh and `scripts/check-version-bump.sh origin/main`. [after: 3.2]
+- [x] 4.1 Update README.md (〈plugin 會自己做的事〉: the prime hint, the reading verbs, symbolic links, cost), CHANGELOG.md, CLAUDE.md (hint.js lists) and plugin.json version 0.4.0; run every test under tests/, `bash -n`, scripts/check-privacy.sh and `scripts/check-version-bump.sh origin/main`. [after: 3.2]

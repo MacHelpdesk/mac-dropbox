@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 — 2026-12-02
+
+對話一提到 Dropbox 就讓 Claude 知道這個 plugin 的兩個 skill；讀取類指令與經由捷徑進到 Dropbox 資料夾的路徑也會被認出（#17）。2026-12-01 的實例：Claude 經由一個指向 Dropbox 資料夾的捷徑，用 `cat` 與 `pdftotext` 讀檔，指令裡沒有 `dropbox` 字樣，hook 沒有出聲。
+
+### Hook
+
+- `UserPromptSubmit`：訊息提到 Dropbox、但沒有「卡住、不同步」這一類的詞時，附上一段說明，列出 `dropbox-fix` 與 `dropbox-use` 各自什麼時候用。每個 session 最多一次；使用者已經用 `/mac-dropbox-fix:…` 叫出 skill 時不附。
+- `PreToolUse`（Bash）：動詞清單加上讀取的 `cat`、`head`、`tail`、`less`、`more`、`pdftotext`、`pdfinfo`、`textutil`、`unzip`、`shasum`、`md5`；擋下時的說明涵蓋讀取。
+- 指令裡的路徑與工作目錄，解開捷徑後落在 Dropbox 資料夾裡也算。只查家目錄底下、不含 `..` 的路徑，最多 32 個：指令還沒被核准，查其他路徑可能掛載網路磁碟或叫醒外接硬碟。
+
+### Scripts
+
+- `skill-hint.sh` 的粗篩：Bash 那一半改成以整個字比對動詞（bash 內建的 `[[ =~ ]]`），不再要求輸入含 `dropbox`；記號檔的提前結束改成依模式。
+- 記號檔多一種 `prime`。
+
+### 實測範圍
+
+macOS 27.3，2026-12-02。
+
+- 已實測：成本。第一步就結束約 5.5 ms；要用 `osascript` 時約 51 ms；被擋過之後約 5.8 ms（各 10 次平均）。
+- 只在測試裡驗過：判斷規則與記號檔（`tests/test_hooks.sh`）。
+- 未驗證：新的說明文字會不會讓模型載入 skill（沒有用 `claude -p --plugin-dir plugin` 重跑）；從 marketplace 安裝後的行為。
+
 ## 0.3.0 — 2026-11-18
 
 plugin 帶兩個 hook，在用得上 skill 的時候告訴 Claude（#9）。裝了很多 skill 的機器上，skill 清單只剩名稱，兩個 skill 幾乎不會自己被載入。
