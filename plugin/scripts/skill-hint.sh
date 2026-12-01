@@ -75,19 +75,20 @@ fi
 SID_RE='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"'
 if [[ $INPUT =~ $SID_RE ]]; then
   QUICK="${BASH_REMATCH[1]}"
-  # A plugin slash command (at the start of a JSON string value, so a path such as
-  # skills/dropbox-use does not match) or a run of dropbox-fix.sh has to reach hint.js to
+  # A plugin slash command (at the start of a JSON string value, after any spaces or
+  # \n \r \t \f escapes, so a path such as skills/dropbox-use does not match) or a run of dropbox-fix.sh has to reach hint.js to
   # record its marker, so it never takes the quick exit.
-  case "$INPUT" in
-    *'"/mac-dropbox-fix:'*|*'"/dropbox-fix'*|*'"/dropbox-use'*|*'dropbox-fix.sh'*) ;;
-    *)
-      if [ "$MODE" = bash ]; then
-        [ -e "$MARK_DIR/$QUICK.use" ] && exit 0
-      elif [ -e "$MARK_DIR/$QUICK.fix" ] && [ -e "$MARK_DIR/$QUICK.prime" ]; then
-        exit 0
-      fi
-      ;;
-  esac
+  SLASH_RE='"( |\\[nrtf])*/(mac-dropbox-fix:|dropbox-fix|dropbox-use)'
+  EXEMPT=no
+  [[ $INPUT =~ $SLASH_RE ]] && EXEMPT=yes
+  case "$INPUT" in *'dropbox-fix.sh'*) EXEMPT=yes ;; esac
+  if [ "$EXEMPT" = no ]; then
+    if [ "$MODE" = bash ]; then
+      [ -e "$MARK_DIR/$QUICK.use" ] && exit 0
+    elif [ -e "$MARK_DIR/$QUICK.fix" ] && [ -e "$MARK_DIR/$QUICK.prime" ]; then
+      exit 0
+    fi
+  fi
 fi
 
 VERDICT_LINE="$(printf '%s' "$INPUT" | osascript -l JavaScript "$HERE/hint.js" "$MODE" "${HOME:-}" 2>/dev/null)" || exit 0

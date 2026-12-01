@@ -132,8 +132,9 @@ function reachesDropbox(path, home) {
   var fm = $.NSFileManager.defaultManager;
   var cur = home;
   var hops = 0;
-  var cloud = home + '/Library/CloudStorage';
-  var dropboxRoot = cloud + '/Dropbox';
+  // compared in lower case: the home volume is usually case-insensitive
+  var cloud = (home + '/Library/CloudStorage').toLowerCase();
+  var dropboxRoot = cloud + '/dropbox';
   var rest, comp, next, target;
   if (!home || path.indexOf(home + '/') !== 0 || DOTDOT.test(path)) { return false; }
   rest = path.substring(home.length + 1).split('/');
@@ -148,8 +149,8 @@ function reachesDropbox(path, home) {
     next = cur + '/' + comp;
     // Nothing under Library/CloudStorage is read as a link: inside a Dropbox folder the walk
     // goes on without reading links, and another provider ends it.
-    if (next.indexOf(cloud + '/') === 0) {
-      if (next.indexOf(dropboxRoot) !== 0) { return false; }
+    if (next.toLowerCase().indexOf(cloud + '/') === 0) {
+      if (next.toLowerCase().indexOf(dropboxRoot) !== 0) { return false; }
       cur = next;
       continue;
     }
@@ -166,7 +167,7 @@ function reachesDropbox(path, home) {
       rest = target.split('/').concat(rest);
     }
   }
-  return cur.indexOf(dropboxRoot) === 0;
+  return cur.toLowerCase().indexOf(dropboxRoot) === 0;
 }
 
 // Whether a word of the command that contains a slash, or the cwd, reaches a Dropbox

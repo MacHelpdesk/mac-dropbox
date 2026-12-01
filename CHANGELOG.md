@@ -6,9 +6,9 @@ hook 的邊角（#21，#17 三輪 verify 留下的項目）。
 
 ### Hook
 
-- 提前結束的例外只認 JSON 字串值開頭的 slash 指令（`"/mac-dropbox-fix:`、`"/dropbox-fix`、`"/dropbox-use`）與 `dropbox-fix.sh`；工作目錄在 `…/skills/dropbox-use` 這類路徑時不再多跑一次 `osascript`。
+- 提前結束的例外只認 JSON 字串值開頭的 slash 指令（`"/mac-dropbox-fix:`、`"/dropbox-fix`、`"/dropbox-use`）與 `dropbox-fix.sh`（引號與斜線之間可以有空白或 `\n` 這類跳脫，與 `hint.js` 一致）；工作目錄在 `…/skills/dropbox-use` 這類路徑時不再多跑一次 `osascript`。
 - 原始 JSON 的 `\f` 也算字邊界。
-- 解開捷徑時，`~/Library/CloudStorage` 底下的路徑一律不讀捷徑：進了 Dropbox 資料夾之後只做字串上的處理（`..` 往上一層，結果要仍在家目錄底下、在 Dropbox 資料夾裡才算），其他雲端服務的資料夾直接不算。捷徑目標走進 Dropbox 資料夾後又離開家目錄的，不再算數。
+- 解開捷徑時，`~/Library/CloudStorage` 底下的路徑（不分大小寫）一律不讀捷徑：進了 Dropbox 資料夾之後只做字串上的處理（`..` 往上一層，結果要仍在家目錄底下、在 Dropbox 資料夾裡才算），其他雲端服務的資料夾直接不算。捷徑目標走進 Dropbox 資料夾後又離開家目錄的，不再算數。
 
 ### Spec
 
@@ -16,7 +16,7 @@ hook 的邊角（#21，#17 三輪 verify 留下的項目）。
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_hooks.sh` 127 項。
+- 只在測試裡驗過：`tests/test_hooks.sh` 131 項。
 - 未驗證：說明文字會不會讓模型載入 skill（#23）。
 
 ## 0.5.0 — 2026-12-02

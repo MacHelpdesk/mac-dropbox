@@ -487,6 +487,7 @@ FF="$(printf '\f')"
 ex_case "/dropbox-use after fix and prime records use" prompt "$(prompt_json s1 '/dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
 ex_case "/dropbox-fix after prime and use records fix"  prompt "$(prompt_json s1 '/dropbox-fix' "$THOME")" "prime use" nothing "fix prime use" 1
 ex_case "a cwd under skills/dropbox-use takes the quick exit" bash "$(bash_json s1 'cat notes.txt' "$THOME/skills/dropbox-use")" "use" nothing "use" 0
+ex_case "a slash command after a leading space records use" prompt "$(prompt_json s1 ' /dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
 ex_case "a verb after a form feed is refused" bash "$(bash_json s1 "x=1;${FF}cat ~/Dropbox/a.txt" "$THOME")" "" deny "use" 1
 
 # --- spec-example: skill-trigger-hooks / walking inside Library/CloudStorage and other link-walk cases
@@ -500,6 +501,13 @@ h3_case deny    "cat $H3//Documents/rel/a.txt"
 h3_case nothing "cat $H3/Documents/out2/a.txt"
 h3_case nothing "cat $H3/Documents/gd/a.txt"
 h3_case nothing "cat $H3/Documents/gd2/a.txt"
+mkdir -p "$H3/Library/CloudStorage/Dropbox-Personal/p"
+ln -s ../Library/CloudStorage/Dropbox/proj/../../../../Documents "$H3/Documents/back"
+ln -s ../Library/CloudStorage/Dropbox-Personal/p "$H3/Documents/pers"
+h3_case nothing "cat $H3/Documents/back/a.txt"
+h3_case deny    "cat $H3/Documents/pers/a.txt"
+mkdir -p "$H3/Library/CloudStorage/OtherDrive"; ln -s ../Dropbox/proj "$H3/Library/CloudStorage/OtherDrive/L"
+h3_case nothing "cat $H3/library/cloudstorage/OtherDrive/L/a.txt"
 
 # The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
 js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
