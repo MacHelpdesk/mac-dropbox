@@ -80,7 +80,7 @@ for text in "$U${AT}EXAMPLE.COM" "x${AT}Sub.Example.Org" "u${AT}host.test123" "u
             "see u${AT}example.com." "write <u${AT}example.com>, then"; do
   [ "$(check "$text")" = 0 ] && ok || bad "flagged an allowed value: $text"
 done
-for text in "$U${AT}example.com.evil.tw" "$U${AT}example.community" "see u${AT}gmail.com."; do
+for text in "$U${AT}example.com.evil.tw" "$U${AT}example.community" "see u${AT}gmail.com." "wait u${AT}gmail.com..." "u${AT}gmail.com.. then"; do
   [ "$(check "$text")" = 1 ] && ok || bad "not flagged: $text"
 done
 

@@ -26,11 +26,11 @@ PRIVATE_IP='(^|[^0-9.])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-
 HOME_PATH='/(Users|home)/[A-Za-z0-9._-]+/'
 UUID='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
 ZERO_UUID='00000000-0000-0000-0000-000000000000'
-# the match takes what follows the top-level label: an optional dot, then one character that
+# the match takes what follows the top-level label: any run of dots, then one character that
 # cannot continue a label (or the end of the line). So a label is never cut short, and a dot
 # counts as an end only when no label follows it (u@host.ab.test123 is not an address). That
 # trailing punctuation is removed before the example check.
-EMAIL="[A-Za-z0-9.!#\$%&'*+/=?^_\`{|}~-]+@([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}(\\.?([^A-Za-z0-9.-]|\$))"
+EMAIL="[A-Za-z0-9.!#\$%&'*+/=?^_\`{|}~-]+@([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}(\\.*([^A-Za-z0-9.-]|\$))"
 EXAMPLE_EMAIL='@([A-Za-z0-9-]+\.)*example\.(com|org|net)$'
 
 found=0
