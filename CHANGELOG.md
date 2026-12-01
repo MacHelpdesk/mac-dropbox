@@ -27,7 +27,7 @@ macOS 27.3、Dropbox 281.3.5423，2026-12-01。
 - 已實測：從 Claude Code 讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗（兩台機器各一次）。
 - 已實測一次（一台機器）：從 Claude Code 開出的 shell，policy 是 `off`；`local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束，檔案仍是僅線上。
 - 未驗證：`off` 時在 Finder「設為離線存取」能把檔案下載下來；其他 Claude Code 版本與啟動方式。
-- 只在測試裡驗過：`tests/test_local.sh` 112 項、`tests/test_skill_use.sh` 32 項。
+- 只在測試裡驗過：`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 32 項。
 
 ## 0.3.0 — 2026-11-18
 
