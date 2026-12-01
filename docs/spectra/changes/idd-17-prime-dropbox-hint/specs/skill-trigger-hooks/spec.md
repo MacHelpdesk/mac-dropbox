@@ -113,23 +113,26 @@ When the decoded `prompt` contains `dropbox` in any letter case and no stuck ter
 ---
 ### Requirement: a path that reaches a Dropbox folder through a symbolic link counts
 
-For the Bash decision, `hint.js` SHALL treat a word of the command that contains `/` (after expanding a leading `~/`, `$HOME/` or `${HOME}/`, and joining a relative word to the `cwd` field), and the `cwd` field itself, as pointing into a Dropbox folder when resolving symbolic links takes it to a path containing `Library/CloudStorage/Dropbox`. When the path does not exist, it SHALL resolve the nearest existing ancestor and keep the rest of the path as written. It SHALL look at no more than the first 32 such words.
+For the Bash decision, `hint.js` SHALL treat a word of the command that contains `/` (after expanding a leading `~/`, `$HOME/` or `${HOME}/`, and joining a relative word to the `cwd` field), and the `cwd` field itself, as pointing into a Dropbox folder when resolving symbolic links takes it to a path containing `Library/CloudStorage/Dropbox`. When the path does not exist, it SHALL resolve the nearest existing ancestor and keep the rest of the path as written. It SHALL look at no more than the first 32 such words. The command has not been approved yet, so it SHALL look up only paths under the home directory and SHALL NOT look up a path with a `..` component; every other path is left as written and does not count.
 
 #### Scenario: reading through a link
 
-- **WHEN** a reading command names a file under a symbolic link to a Dropbox folder
+- **WHEN** a reading command names a file under a symbolic link to a Dropbox folder in the home directory
 - **THEN** the command is refused once
 
 ##### Example: links into a Dropbox folder
 
-- **GIVEN** a directory `D` containing `Library/CloudStorage/Dropbox/proj/a.txt` and a symbolic link `D/link` to `D/Library/CloudStorage/Dropbox/proj`
+- **GIVEN** a home directory `D` containing `Library/CloudStorage/Dropbox/proj/a.txt` and a symbolic link `D/link` to `D/Library/CloudStorage/Dropbox/proj`
 - **WHEN** the Bash commands below are given, each with an empty marker directory
 - **THEN** the outputs are as listed
 
-| Command | cwd | Output |
-| --- | --- | --- |
-| cat D/link/a.txt | home | deny |
-| pdftotext D/link/missing.pdf - | home | deny |
-| cat a.txt | D/link | deny |
-| cat link/a.txt | D | deny |
-| ls D/link | home | nothing |
+| Command | cwd | Home | Output |
+| --- | --- | --- | --- |
+| cat D/link/a.txt | D | D | deny |
+| pdftotext D/link/missing.pdf - | D | D | deny |
+| cat a.txt | D/link | D | deny |
+| cat link/a.txt | D | D | deny |
+| cat ~/link/a.txt | D | D | deny |
+| ls D/link | D | D | nothing |
+| cat D/../links/link/a.txt | D | D | nothing |
+| cat D/link/a.txt | another directory | another directory | nothing |

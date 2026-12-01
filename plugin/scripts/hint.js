@@ -129,16 +129,22 @@ function resolvePath(path) {
   return ObjC.unwrap($(head).stringByResolvingSymlinksInPath) + rest;
 }
 
-function reachesDropbox(path) {
+// Only paths under the home directory are resolved, and none with a `..` component: the
+// command has not been approved yet, and looking a path up can mount a network share or
+// wake a disk (paths under /net, /Network, /Volumes or an automount point).
+function reachesDropbox(path, home) {
+  if (!home || path.indexOf(home + '/') !== 0) { return false; }
+  if (/(^|\/)\.\.(\/|$)/.test(path)) { return false; }
   return resolvePath(path).indexOf('Library/CloudStorage/Dropbox') !== -1;
 }
 
 // Whether a word of the command that contains a slash, or the cwd, reaches a Dropbox
-// folder once symbolic links are resolved. Only the first MAX_LINK_WORDS words are looked at.
+// folder once symbolic links are resolved. Only the first MAX_LINK_WORDS words are looked at,
+// and only paths under the home directory (see reachesDropbox).
 function linkedIntoDropbox(command, cwd, home) {
   var words = command.match(/[^\s;&|()`"'<>=]*\/[^\s;&|()`"'<>]*/g) || [];
   var i, w, path;
-  if (cwd && reachesDropbox(cwd)) { return true; }
+  if (cwd && reachesDropbox(cwd, home)) { return true; }
   for (i = 0; i < words.length && i < MAX_LINK_WORDS; i++) {
     w = words[i];
     if (w.indexOf('~/') === 0) {
@@ -154,7 +160,7 @@ function linkedIntoDropbox(command, cwd, home) {
     } else {
       path = cwd + '/' + w;
     }
-    if (reachesDropbox(path)) { return true; }
+    if (reachesDropbox(path, home)) { return true; }
   }
   return false;
 }

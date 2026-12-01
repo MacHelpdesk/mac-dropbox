@@ -161,11 +161,21 @@ LD="$TMPD/links"
 mkdir -p "$LD/Library/CloudStorage/Dropbox/proj"
 printf 'x\n' > "$LD/Library/CloudStorage/Dropbox/proj/a.txt"
 ln -s "$LD/Library/CloudStorage/Dropbox/proj" "$LD/link"
-bash_case deny    "cat $LD/link/a.txt"              "$THOME"
-bash_case deny    "pdftotext $LD/link/missing.pdf -" "$THOME"
-bash_case deny    'cat a.txt'                       "$LD/link"
-bash_case deny    'cat link/a.txt'                  "$LD"
-bash_case nothing "ls $LD/link"                     "$THOME"
+# Only paths under the home directory are resolved, so this tree is the home directory here.
+link_case() { # expected command cwd
+  fresh
+  OUT="$(printf '%s' "$(bash_json s1 "$2" "$3")" | HOME="$LD" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+  assert_eq "link [$2] -> $1" "$1/0" "$(kind)/$RC"
+}
+link_case deny    "cat $LD/link/a.txt"                "$LD"
+link_case deny    "pdftotext $LD/link/missing.pdf -"  "$LD"
+link_case deny    'cat a.txt'                         "$LD/link"
+link_case deny    'cat link/a.txt'                    "$LD"
+link_case deny    'cat ~/link/a.txt'                  "$LD"
+link_case nothing "ls $LD/link"                       "$LD"
+link_case nothing "cat $LD/../links/link/a.txt"       "$LD"
+# Outside the home directory nothing is looked up, so the same link does not count there.
+bash_case nothing "cat $LD/link/a.txt"                "$THOME"
 
 fresh
 run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"
