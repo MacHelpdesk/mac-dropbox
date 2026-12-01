@@ -10,8 +10,8 @@
 
 ## 3. download reads nothing when the materialization policy is off
 
-- [ ] 3.1 Test first for "download reads nothing when the materialization policy is off": add the tests tagged `spec-example: dropbox-local-files / two online-only files, policy off` (stdout has materialize_policy=off, stderr not empty, no stubbed read, both files still dataless, exit 5) and `spec-example: dropbox-local-files / policy unknown still downloads`; see the first fail. [after: 2.2]
-- [ ] 3.2 In download, after the online_only=0 check and before the free-space check, stop with exit 5 when the helper prints off, printing `materialize_policy=off` on stdout and one reason line on stderr; update the usage text's exit codes; the 3.1 tests and all of tests/test_local.sh pass. [after: 3.1]
+- [x] 3.1 Test first for "download reads nothing when the materialization policy is off": add the tests tagged `spec-example: dropbox-local-files / two online-only files, policy off` (stdout has materialize_policy=off, stderr not empty, no stubbed read, both files still dataless, exit 5) and `spec-example: dropbox-local-files / policy unknown still downloads`; see the first fail. [after: 2.2]
+- [x] 3.2 In download, after the online_only=0 check and before the free-space check, stop with exit 5 when the helper prints off, printing `materialize_policy=off` on stdout and one reason line on stderr; update the usage text's exit codes; the 3.1 tests and all of tests/test_local.sh pass. [after: 3.1]
 
 ## 4. The skill hands the download to the user when the materialization policy is off
 

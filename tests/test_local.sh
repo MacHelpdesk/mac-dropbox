@@ -347,6 +347,33 @@ assert_has "usage names download PATH" "dropbox-fix.sh download PATH" "$ERR"
 assert_eq "local-status without PATH: exit status" 64 "$rc"
 teardown
 
+# spec-example: dropbox-local-files / two online-only files, policy off
+setup
+mkfile a.pdf 1000 compressed,dataless
+mkfile sub/b.docx 500 dataless
+echo off > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "policy off: exit status" 5 "$rc"
+assert_has "policy off: reported on stdout" "materialize_policy=off" "$OUT"
+[ -s "$T/stderr" ] && ok "policy off: reason on stderr" || bad "policy off: reason on stderr" "stderr was empty"
+assert_eq  "policy off: no file read" 0 "$(reads)"
+assert_eq  "policy off: a.pdf still dataless" "compressed,dataless" "$(stat -f %Sf "$DBX/a.pdf")"
+assert_eq  "policy off: b.docx still dataless" "dataless" "$(stat -f %Sf "$DBX/sub/b.docx")"
+assert_no_reads_left "policy off"
+teardown
+
+# spec-example: dropbox-local-files / policy unknown still downloads
+setup
+mkfile a.pdf 1000 dataless
+echo garbage > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "policy unknown: exit status" 0 "$rc"
+assert_eq "policy unknown: a.pdf read once" 1 "$(reads a.pdf)"
+assert_eq "policy unknown: downloaded" 1 "$(sig downloaded)"
+assert_eq "policy unknown: still_online_only" 0 "$(sig still_online_only)"
+assert_no_reads_left "policy unknown"
+teardown
+
 # spec-example: dropbox-local-files / one word, no setter
 # Runs the real script with the real osascript: the value depends on who started this
 # shell, so the test accepts any of the four words but nothing else.
