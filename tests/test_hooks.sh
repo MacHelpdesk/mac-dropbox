@@ -49,7 +49,8 @@ LINE_BREAK='
 jesc() {
   local s
   s="$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  printf '%s' "${s//$LINE_BREAK/\\n}"
+  s="${s//$LINE_BREAK/\\n}"
+  printf '%s' "${s//$(printf '\t')/\\t}"
 }
 
 prompt_json() { # session prompt cwd [transcript]
@@ -72,6 +73,7 @@ run() { # mode json
 kind() {
   if [ -z "$OUT" ]; then echo nothing; return; fi
   case "$OUT" in
+    *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox-fix:dropbox-use'*) echo prime ;;
     *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox-fix:dropbox-fix'*) echo hint ;;
     *'"permissionDecision":"deny"'*'mac-dropbox-fix:dropbox-use'*)        echo deny ;;
     *) echo other ;;
@@ -105,14 +107,28 @@ prompt_case hint    '但現在dropbox沒同步欸'
 prompt_case hint    'Dropbox 卡住了'
 prompt_case hint    'My Dropbox is not syncing'
 prompt_case hint    'Dropbox 很吃 CPU'
-prompt_case nothing '把報告放到 Dropbox'
-prompt_case nothing 'Dropbox 裡的不動產估價表幫我整理一下'
+prompt_case prime   '把報告放到 Dropbox'
+prompt_case prime   'Dropbox 裡的不動產估價表幫我整理一下'
 prompt_case hint    'Dropbox 的同步數字一直不動'
 prompt_case nothing 'build 卡住了'
 
 fresh
 run prompt "$(prompt_json s1 'Dropbox 卡住了' "$THOME")"
 assert_eq "prompt hint is one JSON object" "yes" "$(is_json_object)"
+
+# --- spec-example: skill-trigger-hooks / prime once per session
+fresh
+run prompt "$(prompt_json s1 '把報告放到 Dropbox' "$THOME")";  k1="$(kind)"
+assert_eq "prime hint is one JSON object" "yes" "$(is_json_object)"
+run prompt "$(prompt_json s1 'Dropbox 裡還有一份' "$THOME")";  k2="$(kind)"
+run prompt "$(prompt_json s1 'Dropbox 卡住了' "$THOME")";      k3="$(kind)"
+assert_eq "prime: once per session, then the stuck hint" "prime nothing hint" "$k1 $k2 $k3"
+
+# --- spec-example: skill-trigger-hooks / slash command before a Dropbox prompt
+fresh
+run prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")"; k1="$(kind)"
+run prompt "$(prompt_json s1 'Dropbox 裡的報告' "$THOME")";                          k2="$(kind)"
+assert_eq "prime: a slash command silences it" "nothing nothing" "$k1 $k2"
 
 # --- spec-example: skill-trigger-hooks / commands and decisions
 bash_case deny    'cp -R ~/Library/CloudStorage/Dropbox/a /tmp/b' "$THOME"
@@ -130,6 +146,37 @@ bash_case nothing 'ls ~/Dropbox/tar'                              "$THOME"
 bash_case nothing 'ls ~/Library/CloudStorage/Dropbox'             "$THOME"
 bash_case nothing 'cp a.txt b.txt'                                "$THOME"
 bash_case nothing 'scp ~/Dropbox/x host:'                         "$THOME"
+
+# --- spec-example: skill-trigger-hooks / reading commands
+bash_case deny    'cat ~/Dropbox/a.txt'                              "$THOME"
+bash_case deny    'pdftotext ~/Library/CloudStorage/Dropbox/r.pdf -' "$THOME"
+bash_case deny    'head -5 notes.txt'                                "$DBX/work"
+bash_case deny    'shasum -a 256 ~/Dropbox/a.zip'                    "$THOME"
+bash_case nothing 'cat a.txt'                                        "$THOME"
+bash_case nothing 'open ~/Dropbox/a.pdf'                             "$THOME"
+bash_case nothing 'grep x ~/Dropbox/a.txt'                           "$THOME"
+
+# --- spec-example: skill-trigger-hooks / links into a Dropbox folder
+# A real tree under the temporary directory: the decision resolves symbolic links.
+LD="$TMPD/links"
+mkdir -p "$LD/Library/CloudStorage/Dropbox/proj"
+printf 'x\n' > "$LD/Library/CloudStorage/Dropbox/proj/a.txt"
+ln -s "$LD/Library/CloudStorage/Dropbox/proj" "$LD/link"
+# Only paths under the home directory are resolved, so this tree is the home directory here.
+link_case() { # expected command cwd
+  fresh
+  OUT="$(printf '%s' "$(bash_json s1 "$2" "$3")" | HOME="$LD" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+  assert_eq "link [$2] -> $1" "$1/0" "$(kind)/$RC"
+}
+link_case deny    "cat $LD/link/a.txt"                "$LD"
+link_case deny    "pdftotext $LD/link/missing.pdf -"  "$LD"
+link_case deny    'cat a.txt'                         "$LD/link"
+link_case deny    'cat link/a.txt'                    "$LD"
+link_case deny    'cat ~/link/a.txt'                  "$LD"
+link_case nothing "ls $LD/link"                       "$LD"
+link_case nothing "cat $LD/../links/link/a.txt"       "$LD"
+# Outside the home directory nothing is looked up, so the same link does not count there.
+bash_case nothing "cat $LD/link/a.txt"                "$THOME"
 
 fresh
 run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"
@@ -316,6 +363,14 @@ count_case 0 prompt "$(prompt_json s1 'hello' "$THOME")"               "prompt h
 count_case 0 prompt "$(prompt_json s1 'fix the \usepackage line' "$THOME")" "prompt with a literal backslash-u"
 count_case 1 prompt "$(prompt_json s1 'hello' "$DBX/work")"            "prompt hello inside the Dropbox folder"
 count_case 1 bash   "$(bash_json s1 'cp ~/Dropbox/a /tmp/a' "$THOME")" "cp from Dropbox"
+count_case 1 bash   "$(bash_json s1 'cat /tmp/x' "$THOME")"           "cat with no Dropbox in the input"
+count_case 0 bash   "$(bash_json s1 'concat x' "$THOME")"             "a verb inside a longer word"
+# With the session's use marker in place, a matching command ends before osascript.
+fresh
+rm -f "$STUB_COUNT/count"; : > "$MARK/s1.use"
+printf '%s' "$(bash_json s1 'cat ~/Dropbox/a' "$THOME")" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" bash >/dev/null 2>&1
+c=0; [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
+assert_eq "cost: cat from Dropbox after the use marker -> osascript runs 0" 0 "$c"
 
 # --- spec-example: skill-trigger-hooks / hooks.json contents
 hooks_lines="$(osascript -l JavaScript -e '
@@ -365,6 +420,63 @@ for s in dropbox-fix dropbox-use; do
   table="$(awk '/^## 驗證到哪裡/ { on = 1; next } on && /^## / { exit } on' "$REPO_ROOT/plugin/skills/$s/SKILL.md" | grep '^|')"
   assert_has "disclosure: $s verification table has a hook row" "hook" "$table"
 done
+
+# --- spec-example: skill-trigger-hooks / verbs after a line break and markers recorded after a quick-exit state
+NL_TAB="$(printf '\t')"
+bash_case deny "echo hi${LINE_BREAK}cp ~/Dropbox/a /tmp/b" "$THOME"
+bash_case deny "x=1;${NL_TAB}cat ~/Dropbox/a.txt"         "$THOME"
+markers() { (cd "$MARK" && ls -1 | sed -n 's/^s1\.//p' | sort | tr '\n' ' ' | sed 's/ $//'); }
+fresh; : > "$MARK/s1.fix"; : > "$MARK/s1.prime"
+run prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")"
+assert_eq "quick exit: slash command after fix and prime records use" "nothing fix prime use" "$(kind) $(markers)"
+fresh; : > "$MARK/s1.use"
+run bash "$(bash_json s1 'bash dropbox-fix.sh probe' "$THOME")"
+assert_eq "quick exit: dropbox-fix.sh after use records fix" "nothing fix use" "$(kind) $(markers)"
+fresh
+run bash "$(bash_json s1 'bash dropbox-fix.sh probe' "$THOME")"
+assert_eq "bash: dropbox-fix.sh records fix but not prime" "nothing fix" "$(kind) $(markers)"
+
+# --- spec-example: skill-trigger-hooks / a link that leaves the home directory
+H2="$TMPD/home2"; O2="$TMPD/outside2"
+mkdir -p "$H2" "$O2/Library/CloudStorage/Dropbox/p"
+printf 'x\n' > "$O2/Library/CloudStorage/Dropbox/p/a.txt"
+ln -s "$O2/Library/CloudStorage/Dropbox/p" "$H2/out"
+fresh
+OUT="$(printf '%s' "$(bash_json s1 "cat $H2/out/a.txt" "$H2")" | HOME="$H2" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+assert_eq "link leaving home -> nothing" "nothing/0" "$(kind)/$RC"
+
+# --- spec-example: skill-trigger-hooks / link targets with `..`, links to the home directory, loops and long commands
+H3="$TMPD/home3"
+mkdir -p "$H3/Library/CloudStorage/Dropbox/proj" "$H3/Documents" "$TMPD/outside/Library/CloudStorage/Dropbox/p"
+printf 'x\n' > "$H3/Library/CloudStorage/Dropbox/proj/a.txt"
+ln -s ../Library/CloudStorage/Dropbox/proj "$H3/Documents/rel"
+ln -s "$H3" "$H3/homelink"
+ln -s ../../outside/Library/CloudStorage/Dropbox/p "$H3/Documents/esc"
+ln -s lb "$H3/la"; ln -s la "$H3/lb"
+LONGWORD="$(printf '%9000s' '' | tr ' ' a)"
+h3_case() { # expected command
+  fresh
+  # A link loop that is not cut off would hang here; the alarm turns that into a failure.
+  OUT="$(printf '%s' "$(bash_json s1 "$2" "$H3")" | HOME="$H3" DROPBOX_FIX_HINT_DIR="$MARK" perl -e 'alarm shift; exec @ARGV' 20 /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+  label="${2//$H3/H}"; label="${label//$LONGWORD/<9000 letters>}"
+  assert_eq "link: $label -> $1" "$1/0" "$(kind)/$RC"
+}
+h3_case deny    "cat $H3/Documents/rel/a.txt"
+h3_case deny    "cat $H3/homelink/Documents/rel/a.txt"
+h3_case nothing "cat $H3/Documents/esc/a.txt"
+h3_case nothing "cat $H3/la/a.txt"
+h3_case nothing "cat $LONGWORD $H3/Documents/rel/a.txt"
+h3_case nothing "cat $H3/Documents/../Documents/rel/a.txt"
+
+# --- spec-example: skill-trigger-hooks / the cwd of a long command is still looked at
+fresh
+OUT="$(printf '%s' "$(bash_json s1 "cat $LONGWORD a.txt" "$H3/Documents/rel")" | HOME="$H3" DROPBOX_FIX_HINT_DIR="$MARK" perl -e 'alarm shift; exec @ARGV' 20 /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+assert_eq "link: long command, cwd a link into Dropbox -> deny" "deny/0" "$(kind)/$RC"
+
+# The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
+js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
+sh_verbs="$(sed -n "s/^VERB_RE='.*(\([a-z0-9|]*\)).*/\1/p" "$SCRIPT" | tr '|' '\n' | sort | tr '\n' ' ')"
+assert_eq "verbs: hint.js and the skill-hint.sh prefilter list the same verbs" "$js_verbs" "$sh_verbs"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
