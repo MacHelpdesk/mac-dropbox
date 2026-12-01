@@ -5,13 +5,13 @@
 
 ## 2. Bash side
 
-- [ ] 2.1 Test first for "the first batch file command in a Dropbox folder is refused once" and "a path that reaches a Dropbox folder through a symbolic link counts": add the tests tagged `spec-example: skill-trigger-hooks / reading commands` and `spec-example: skill-trigger-hooks / links into a Dropbox folder` (the links test builds its tree under the test's temporary directory); see them fail. [after: 1.2]
-- [ ] 2.2 In hint.js add the reading verbs and the symbolic-link resolution (nearest existing ancestor, at most 32 words); reword the refusal in skill-hint.sh to cover reading; the 2.1 tests and every earlier test pass. [after: 2.1]
+- [x] 2.1 Test first for "the first batch file command in a Dropbox folder is refused once" and "a path that reaches a Dropbox folder through a symbolic link counts": add the tests tagged `spec-example: skill-trigger-hooks / reading commands` and `spec-example: skill-trigger-hooks / links into a Dropbox folder` (the links test builds its tree under the test's temporary directory); see them fail. [after: 1.2]
+- [x] 2.2 In hint.js add the reading verbs and the symbolic-link resolution (nearest existing ancestor, at most 32 words); reword the refusal in skill-hint.sh to cover reading; the 2.1 tests and every earlier test pass. [after: 2.1]
 
 ## 3. Prefilter
 
-- [ ] 3.1 Test first for "input without the word dropbox starts no second process": update the test tagged `spec-example: skill-trigger-hooks / osascript invocations counted by a stub` with the new rows; see the new rows fail. [after: 2.2]
-- [ ] 3.2 In skill-hint.sh make the bash-mode prefilter a whole-word verb check with `[[ =~ ]]` and the marker quick exit per mode; all of tests/test_hooks.sh passes. [after: 3.1]
+- [x] 3.1 Test first for "input without the word dropbox starts no second process": update the test tagged `spec-example: skill-trigger-hooks / osascript invocations counted by a stub` with the new rows; see the new rows fail. [after: 2.2]
+- [x] 3.2 In skill-hint.sh make the bash-mode prefilter a whole-word verb check with `[[ =~ ]]` and the marker quick exit per mode; all of tests/test_hooks.sh passes. [after: 3.1]
 
 ## 4. Docs and release
 

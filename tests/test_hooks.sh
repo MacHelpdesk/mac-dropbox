@@ -146,6 +146,27 @@ bash_case nothing 'ls ~/Library/CloudStorage/Dropbox'             "$THOME"
 bash_case nothing 'cp a.txt b.txt'                                "$THOME"
 bash_case nothing 'scp ~/Dropbox/x host:'                         "$THOME"
 
+# --- spec-example: skill-trigger-hooks / reading commands
+bash_case deny    'cat ~/Dropbox/a.txt'                              "$THOME"
+bash_case deny    'pdftotext ~/Library/CloudStorage/Dropbox/r.pdf -' "$THOME"
+bash_case deny    'head -5 notes.txt'                                "$DBX/work"
+bash_case deny    'shasum -a 256 ~/Dropbox/a.zip'                    "$THOME"
+bash_case nothing 'cat a.txt'                                        "$THOME"
+bash_case nothing 'open ~/Dropbox/a.pdf'                             "$THOME"
+bash_case nothing 'grep x ~/Dropbox/a.txt'                           "$THOME"
+
+# --- spec-example: skill-trigger-hooks / links into a Dropbox folder
+# A real tree under the temporary directory: the decision resolves symbolic links.
+LD="$TMPD/links"
+mkdir -p "$LD/Library/CloudStorage/Dropbox/proj"
+printf 'x\n' > "$LD/Library/CloudStorage/Dropbox/proj/a.txt"
+ln -s "$LD/Library/CloudStorage/Dropbox/proj" "$LD/link"
+bash_case deny    "cat $LD/link/a.txt"              "$THOME"
+bash_case deny    "pdftotext $LD/link/missing.pdf -" "$THOME"
+bash_case deny    'cat a.txt'                       "$LD/link"
+bash_case deny    'cat link/a.txt'                  "$LD"
+bash_case nothing "ls $LD/link"                     "$THOME"
+
 fresh
 run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"
 assert_eq "bash refusal is one JSON object" "yes" "$(is_json_object)"
@@ -331,6 +352,14 @@ count_case 0 prompt "$(prompt_json s1 'hello' "$THOME")"               "prompt h
 count_case 0 prompt "$(prompt_json s1 'fix the \usepackage line' "$THOME")" "prompt with a literal backslash-u"
 count_case 1 prompt "$(prompt_json s1 'hello' "$DBX/work")"            "prompt hello inside the Dropbox folder"
 count_case 1 bash   "$(bash_json s1 'cp ~/Dropbox/a /tmp/a' "$THOME")" "cp from Dropbox"
+count_case 1 bash   "$(bash_json s1 'cat /tmp/x' "$THOME")"           "cat with no Dropbox in the input"
+count_case 0 bash   "$(bash_json s1 'concat x' "$THOME")"             "a verb inside a longer word"
+# With the session's use marker in place, a matching command ends before osascript.
+fresh
+rm -f "$STUB_COUNT/count"; : > "$MARK/s1.use"
+printf '%s' "$(bash_json s1 'cat ~/Dropbox/a' "$THOME")" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" bash >/dev/null 2>&1
+c=0; [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
+assert_eq "cost: cat from Dropbox after the use marker -> osascript runs 0" 0 "$c"
 
 # --- spec-example: skill-trigger-hooks / hooks.json contents
 hooks_lines="$(osascript -l JavaScript -e '

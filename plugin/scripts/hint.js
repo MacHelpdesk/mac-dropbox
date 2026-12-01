@@ -7,7 +7,8 @@
 //   VERDICT  none        nothing to say
 //            hint-fix    a prompt reports Dropbox stuck or not syncing
 //            hint-prime  a prompt names Dropbox without a stuck term
-//            hint-use    a Bash command copies, moves or archives in a Dropbox folder
+//            hint-use    a Bash command reads, copies, moves or archives in a Dropbox folder
+//                        (also through a symbolic link into one)
 //            using-fix   the session is already using the dropbox-fix skill
 //            using-use   the session is already using the dropbox-use skill
 //   SESSION  the session id when it is safe as a file name, otherwise "-"
@@ -29,7 +30,9 @@ var STUCK_TERMS = [
   /not\s+sync/i, /n['’]t\s+sync/i, /stopped\s+syncing/i, /out\s+of\s+sync/i,
   /sync(ing)?\s+(issue|problem|error)/i, /stuck/i
 ];
-var VERBS = ['cp', 'mv', 'rsync', 'ditto', 'tar', 'zip'];
+var VERBS = ['cp', 'mv', 'rsync', 'ditto', 'tar', 'zip',
+  'cat', 'head', 'tail', 'less', 'more', 'pdftotext', 'pdfinfo', 'textutil', 'unzip', 'shasum', 'md5'];
+var MAX_LINK_WORDS = 32;
 var USE_SUBCOMMANDS = ['local-status', 'download'];
 var SESSION_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -109,11 +112,59 @@ function ownScript(command) {
   return viaName ? skillOf(viaName) : 'using-fix';
 }
 
+// Resolves symbolic links in a path. A path that does not exist is not resolved at all by
+// stringByResolvingSymlinksInPath, so the nearest existing ancestor is resolved and the
+// rest of the path is kept as written.
+function resolvePath(path) {
+  var fm = $.NSFileManager.defaultManager;
+  var head = path;
+  var rest = '';
+  var cut;
+  while (head.length > 1 && !fm.fileExistsAtPath(head)) {
+    cut = head.lastIndexOf('/');
+    if (cut <= 0) { return path; }
+    rest = head.substring(cut) + rest;
+    head = head.substring(0, cut);
+  }
+  return ObjC.unwrap($(head).stringByResolvingSymlinksInPath) + rest;
+}
+
+function reachesDropbox(path) {
+  return resolvePath(path).indexOf('Library/CloudStorage/Dropbox') !== -1;
+}
+
+// Whether a word of the command that contains a slash, or the cwd, reaches a Dropbox
+// folder once symbolic links are resolved. Only the first MAX_LINK_WORDS words are looked at.
+function linkedIntoDropbox(command, cwd, home) {
+  var words = command.match(/[^\s;&|()`"'<>=]*\/[^\s;&|()`"'<>]*/g) || [];
+  var i, w, path;
+  if (cwd && reachesDropbox(cwd)) { return true; }
+  for (i = 0; i < words.length && i < MAX_LINK_WORDS; i++) {
+    w = words[i];
+    if (w.indexOf('~/') === 0) {
+      if (!home) { continue; }
+      path = home + w.substring(1);
+    } else if (w.indexOf('$HOME/') === 0 || w.indexOf('${HOME}/') === 0) {
+      if (!home) { continue; }
+      path = home + w.substring(w.indexOf('/'));
+    } else if (w.charAt(0) === '/') {
+      path = w;
+    } else if (w.charAt(0) === '$' || !cwd) {
+      continue;
+    } else {
+      path = cwd + '/' + w;
+    }
+    if (reachesDropbox(path)) { return true; }
+  }
+  return false;
+}
+
 function bashVerdict(command, cwd, home) {
   var own = ownScript(command);
   if (own) { return own; }
   if (!hasVerb(command)) { return 'none'; }
   if (namesDropbox(command, home) || insideDropbox(cwd, home)) { return 'hint-use'; }
+  if (linkedIntoDropbox(command, cwd, home)) { return 'hint-use'; }
   return 'none';
 }
 
