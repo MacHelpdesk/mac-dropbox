@@ -466,6 +466,12 @@ h3_case deny    "cat $H3/homelink/Documents/rel/a.txt"
 h3_case nothing "cat $H3/Documents/esc/a.txt"
 h3_case nothing "cat $H3/la/a.txt"
 h3_case nothing "cat $LONGWORD $H3/Documents/rel/a.txt"
+h3_case nothing "cat $H3/Documents/../Documents/rel/a.txt"
+
+# --- spec-example: skill-trigger-hooks / the cwd of a long command is still looked at
+fresh
+OUT="$(printf '%s' "$(bash_json s1 "cat $LONGWORD a.txt" "$H3/Documents/rel")" | HOME="$H3" DROPBOX_FIX_HINT_DIR="$MARK" perl -e 'alarm shift; exec @ARGV' 20 /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+assert_eq "link: long command, cwd a link into Dropbox -> deny" "deny/0" "$(kind)/$RC"
 
 # The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
 js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
