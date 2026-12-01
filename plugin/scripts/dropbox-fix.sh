@@ -45,6 +45,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 KB="${DROPBOX_FIX_KB:-$HERE/../data/problems.json}"
 LOCAL_KB="${DROPBOX_FIX_LOCAL_KB:-$HOME/.config/mac-dropbox-fix/problems.local.json}"
 KBJS="$HERE/kb.js"
+IOPOLICY_JS="$HERE/iopolicy.js"
 
 PROVIDER="com.getdropbox.dropbox.fileprovider"
 EXTENSION_PATTERN='DropboxFileProvider\.appex/Contents/MacOS/DropboxFileProvider'
@@ -343,6 +344,18 @@ dropbox_path() { # path
   printf '%s\n' "$phys"
 }
 
+# Whether this process may make File Provider download a file: the value iopolicy.js
+# prints (default, off, on). Anything else, or a failed run, is "unknown". The policy is
+# inherited, so osascript reports the value of the shell running this script.
+materialize_policy() {
+  local v
+  v="$(osascript -l JavaScript "$IOPOLICY_JS" 2>/dev/null)" || v=""
+  case "$v" in
+    default|off|on) printf '%s\n' "$v" ;;
+    *) echo unknown ;;
+  esac
+}
+
 local_status() { # path
   local free phys
   [ -n "${1:-}" ] || usage
@@ -354,6 +367,7 @@ local_status() { # path
   echo "online_only=$ONLINE"
   echo "online_only_bytes=$ONLINE_BYTES"
   [ -n "$free" ] && echo "free_bytes=$free"
+  echo "materialize_policy=$(materialize_policy)"
   return 0
 }
 

@@ -1,12 +1,12 @@
 ## 1. Reading the policy
 
-- [ ] 1.1 Test first for "the materialization policy is read without changing it": in tests/test_local.sh add the test tagged `spec-example: dropbox-local-files / one word, no setter`, which runs plugin/scripts/iopolicy.js with the real osascript and checks the output is one of default, off, on, unknown and the source has no setiopolicy_np; see it fail because the script does not exist.
-- [ ] 1.2 Add plugin/scripts/iopolicy.js (JXA, ES5, output through one `out` helper like kb.js) that binds getiopolicy_np, maps 0/1/2 to default/off/on and anything else or a failed call to unknown; the 1.1 test passes. [after: 1.1]
+- [x] 1.1 Test first for "the materialization policy is read without changing it": in tests/test_local.sh add the test tagged `spec-example: dropbox-local-files / one word, no setter`, which runs plugin/scripts/iopolicy.js with the real osascript and checks the output is one of default, off, on, unknown and the source has no setiopolicy_np; see it fail because the script does not exist.
+- [x] 1.2 Add plugin/scripts/iopolicy.js (JXA, ES5, output through one `out` helper like kb.js) that binds getiopolicy_np, maps 0/1/2 to default/off/on and anything else or a failed call to unknown; the 1.1 test passes. [after: 1.1]
 
 ## 2. local-status reports the policy
 
-- [ ] 2.1 Test first for "local-status reports online-only files by the dataless flag": add an osascript stub to the test setup that answers iopolicy.js from $STUB_STATE/policy (default when absent) and passes everything else to the real osascript; update the test tagged `spec-example: dropbox-local-files / two of three files online-only` to expect `materialize_policy=default` as the fifth line, and add the test tagged `spec-example: dropbox-local-files / policy off is reported`; see both fail. [after: 1.2]
-- [ ] 2.2 In plugin/scripts/dropbox-fix.sh add a `materialize_policy` helper that runs iopolicy.js and prints unknown when it fails or prints something other than the four words, and make local_status print `materialize_policy=<value>` last; the 2.1 tests and every other test in tests/test_local.sh pass. [after: 2.1]
+- [x] 2.1 Test first for "local-status reports online-only files by the dataless flag": add an osascript stub to the test setup that answers iopolicy.js from $STUB_STATE/policy (default when absent) and passes everything else to the real osascript; update the test tagged `spec-example: dropbox-local-files / two of three files online-only` to expect `materialize_policy=default` as the fifth line, and add the test tagged `spec-example: dropbox-local-files / policy off is reported`; see both fail. [after: 1.2]
+- [x] 2.2 In plugin/scripts/dropbox-fix.sh add a `materialize_policy` helper that runs iopolicy.js and prints unknown when it fails or prints something other than the four words, and make local_status print `materialize_policy=<value>` last; the 2.1 tests and every other test in tests/test_local.sh pass. [after: 2.1]
 
 ## 3. download reads nothing when the materialization policy is off
 

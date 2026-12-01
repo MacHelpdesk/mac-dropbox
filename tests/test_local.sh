@@ -115,7 +115,20 @@ awk -F'\t' -v OFS='\t' -v n="$name" '
 ' "$STUB_STATE/flags" > "$STUB_STATE/flags.new" && mv "$STUB_STATE/flags.new" "$STUB_STATE/flags"
 exit 0
 EOF
-  chmod +x "$T/bin/stat" "$T/bin/df" "$T/bin/dd"
+  # osascript answers iopolicy.js from $STUB_STATE/policy (default when the file is
+  # missing) and passes every other script to the real osascript.
+  cat > "$T/bin/osascript" <<'EOF'
+#!/bin/bash
+for a in "$@"; do
+  case "$a" in
+    */iopolicy.js)
+      if [ -f "$STUB_STATE/policy" ]; then cat "$STUB_STATE/policy"; else echo default; fi
+      exit 0 ;;
+  esac
+done
+exec /usr/bin/osascript "$@"
+EOF
+  chmod +x "$T/bin/stat" "$T/bin/df" "$T/bin/dd" "$T/bin/osascript"
   OLD_PATH="$PATH"
   PATH="$T/bin:$PATH"
   export PATH
@@ -157,10 +170,21 @@ assert_eq "local-status: files"             3       "$(sig files)"
 assert_eq "local-status: online_only"       2       "$(sig online_only)"
 assert_eq "local-status: online_only_bytes" 1500    "$(sig online_only_bytes)"
 assert_eq "local-status: free_bytes"        5120000 "$(sig free_bytes)"
-assert_eq "local-status: key order" "files online_only online_only_bytes free_bytes" \
+assert_eq "local-status: materialize_policy" default "$(sig materialize_policy)"
+assert_eq "local-status: key order" "files online_only online_only_bytes free_bytes materialize_policy" \
   "$(printf '%s\n' "$OUT" | sed 's/=.*//' | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "local-status: no file read"      0       "$(reads)"
 assert_no_reads_left "local-status"
+teardown
+
+# spec-example: dropbox-local-files / policy off is reported
+setup
+mkfile a.pdf 1000 dataless
+echo off > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "local-status off: exit status" 0 "$rc"
+assert_eq "local-status off: last line" "materialize_policy=off" "$(printf '%s\n' "$OUT" | tail -1)"
+assert_eq "local-status off: no file read" 0 "$(reads)"
 teardown
 
 # spec-example: dropbox-local-files / path scope cases
