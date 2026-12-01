@@ -445,6 +445,28 @@ fresh
 OUT="$(printf '%s' "$(bash_json s1 "cat $H2/out/a.txt" "$H2")" | HOME="$H2" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
 assert_eq "link leaving home -> nothing" "nothing/0" "$(kind)/$RC"
 
+# --- spec-example: skill-trigger-hooks / link targets with .., links to the home directory, loops and long commands
+H3="$TMPD/home3"
+mkdir -p "$H3/Library/CloudStorage/Dropbox/proj" "$H3/Documents" "$TMPD/outside/Library/CloudStorage/Dropbox/p"
+printf 'x\n' > "$H3/Library/CloudStorage/Dropbox/proj/a.txt"
+ln -s ../Library/CloudStorage/Dropbox/proj "$H3/Documents/rel"
+ln -s "$H3" "$H3/homelink"
+ln -s ../../outside/Library/CloudStorage/Dropbox/p "$H3/Documents/esc"
+ln -s lb "$H3/la"; ln -s la "$H3/lb"
+LONGWORD="$(printf '%9000s' '' | tr ' ' a)"
+h3_case() { # expected command
+  fresh
+  # A link loop that is not cut off would hang here; the alarm turns that into a failure.
+  OUT="$(printf '%s' "$(bash_json s1 "$2" "$H3")" | HOME="$H3" DROPBOX_FIX_HINT_DIR="$MARK" perl -e 'alarm shift; exec @ARGV' 20 /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+  label="${2//$H3/H}"; label="${label//$LONGWORD/<9000 letters>}"
+  assert_eq "link: $label -> $1" "$1/0" "$(kind)/$RC"
+}
+h3_case deny    "cat $H3/Documents/rel/a.txt"
+h3_case deny    "cat $H3/homelink/Documents/rel/a.txt"
+h3_case nothing "cat $H3/Documents/esc/a.txt"
+h3_case nothing "cat $H3/la/a.txt"
+h3_case nothing "cat $LONGWORD $H3/Documents/rel/a.txt"
+
 # The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
 js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
 sh_verbs="$(sed -n "s/^VERB_RE='.*(\([a-z0-9|]*\)).*/\1/p" "$SCRIPT" | tr '|' '\n' | sort | tr '\n' ' ')"

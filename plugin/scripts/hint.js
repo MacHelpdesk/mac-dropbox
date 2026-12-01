@@ -33,6 +33,7 @@ var STUCK_TERMS = [
 var VERBS = ['cp', 'mv', 'rsync', 'ditto', 'tar', 'zip',
   'cat', 'head', 'tail', 'less', 'more', 'pdftotext', 'pdfinfo', 'textutil', 'unzip', 'shasum', 'md5'];
 var MAX_LINK_WORDS = 32;
+var MAX_LINK_COMMAND = 8192;
 var USE_SUBCOMMANDS = ['local-status', 'download'];
 var SESSION_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -118,10 +119,13 @@ var MAX_LINK_HOPS = 16;
 
 // Whether a path under the home directory reaches a Dropbox folder through symbolic links.
 // The command has not been approved yet, so the target of a link is never looked up: each
-// component after the home directory is read as a link (readlink), and a link whose target
-// leaves the home directory or contains `..` ends the walk without counting. Looking a
-// target up could mount a network share, wake a disk, or block on a stuck File Provider
-// domain. The walk stops as soon as the path is inside a Dropbox folder.
+// component after the home directory is read as a link (readlink). A link target is walked
+// the same way: a relative target continues from the directory holding the link, an
+// absolute target must be the home directory or lie under it, and a `..` component drops
+// the last component resolved so far (that path holds no links, so this is what the kernel
+// does). The walk ends without counting when it would leave the home directory or follow
+// more than MAX_LINK_HOPS links. Looking a target up could mount a network share, wake a
+// disk, or block on a stuck File Provider domain. The walk stops once inside a Dropbox folder.
 function reachesDropbox(path, home) {
   var fm = $.NSFileManager.defaultManager;
   var cur = home;
@@ -133,16 +137,24 @@ function reachesDropbox(path, home) {
     if (cur.indexOf(DROPBOX_MARK) !== -1) { return true; }
     comp = rest.shift();
     if (comp === '' || comp === '.') { continue; }
+    if (comp === '..') {
+      if (cur === home) { return false; }
+      cur = cur.substring(0, cur.lastIndexOf('/'));
+      continue;
+    }
     next = cur + '/' + comp;
     target = fm.destinationOfSymbolicLinkAtPathError(next, $());
     if (target.isNil()) { cur = next; continue; }
     hops += 1;
     if (hops > MAX_LINK_HOPS) { return false; }
     target = ObjC.unwrap(target);
-    if (target.charAt(0) !== '/') { target = cur + '/' + target; }
-    if (DOTDOT.test(target) || target.indexOf(home + '/') !== 0) { return false; }
-    rest = target.substring(home.length + 1).split('/').concat(rest);
-    cur = home;
+    if (target.charAt(0) === '/') {
+      if (target !== home && target.indexOf(home + '/') !== 0) { return false; }
+      rest = target.substring(home.length + 1).split('/').concat(rest);
+      cur = home;
+    } else {
+      rest = target.split('/').concat(rest);
+    }
   }
   return cur.indexOf(DROPBOX_MARK) !== -1;
 }
@@ -151,9 +163,12 @@ function reachesDropbox(path, home) {
 // folder once symbolic links are resolved. Only the first MAX_LINK_WORDS words are looked at,
 // and only paths under the home directory (see reachesDropbox).
 function linkedIntoDropbox(command, cwd, home) {
-  var words = command.match(/[^\s;&|()`"'<>=]*\/[^\s;&|()`"'<>]*/g) || [];
-  var i, w, path;
+  var words, i, w, path;
   if (cwd && reachesDropbox(cwd, home)) { return true; }
+  // The word regex backtracks on a long word without a slash; a command this long is not
+  // looked at for links.
+  if (command.length > MAX_LINK_COMMAND) { return false; }
+  words = command.match(/[^\s;&|()`"'<>=]*\/[^\s;&|()`"'<>]*/g) || [];
   for (i = 0; i < words.length && i < MAX_LINK_WORDS; i++) {
     w = words[i];
     if (w.indexOf('~/') === 0) {
