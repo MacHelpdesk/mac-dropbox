@@ -105,7 +105,7 @@ bash tests/test_hooks.sh       # hook 腳本、hooks.json、文件裡對 hook �
 - **每一行輸出都帶來源**（`shipped` 或 `local`）。skill 靠它決定確認指令能不能直接執行；新增會印出條目的子命令時要帶上。
 - **腳本維持 bash 3.2 相容**（macOS 內建的 `/bin/bash`）：不用關聯陣列、不用 `local -n`。執行期不依賴 `jq`、`python3`、`timeout`，這些 macOS 都沒有內建或不保證存在；`python3` 只出現在 CI 與 `scripts/` 的開發用檢查。
 - **`download` 的每一次讀取都有上限**。讀取在背景跑，`DROPBOX_FIX_READ_WAIT` 秒後 TERM，有上限地等，再 KILL；任何地方都不可以無限期 `wait` 一個讀取（真的佔位檔讀取卡在核心裡時，TERM 不一定馬上生效）。`read_one` 要直接呼叫，不可以放在 `$(...)` 裡：它設定的 `READ_PID` 要留在主 shell，`cleanup` 才結束得了它。
-- **`download` 能不能下載看 `materialize_policy`，不看讀取的錯誤文字**。`off` 時讀取回 `EDEADLK`，錯誤說明會隨語言變，所以先用 `iopolicy.js` 量 policy，`off` 就不讀。不要在腳本裡把 policy 改成 `on` 再讀：2026-12-01 試過一次，讀取卡住約 4 分鐘仍沒下載完，原因沒查出（當天 Dropbox 本身也慢，#16）。`off` 是系統預設、會從上層程序繼承，不是 Claude Code 關掉的；文件裡不要寫成後者。
+- **`download` 能不能下載看 `materialize_policy`，不看讀取的錯誤文字**。`off` 時讀取回 `EDEADLK`，錯誤說明會隨語言變，所以先用 `iopolicy.js` 量 policy，`off` 就不讀。不要在腳本裡把 policy 改成 `on` 再讀：2026-12-01 試過一次，讀取卡住約 4 分鐘仍沒下載完，原因沒查出（當天 Dropbox 本身也慢，#16）。`man getiopolicy_np` 寫明 `off` 是系統預設、會從上層程序繼承；量過的程序（Claude Code 的 shell、launchd 起的程序、App 開的終端機）都是 `off`，由誰決定沒查出。文件裡不要寫成「Claude Code 關掉的」，也不要寫成「確定不是 Claude Code」：兩者都沒量過。
 - **僅線上只看 `dataless` flag，不看大小**。佔位檔的 `st_size` 是完整大小。`find` 不加 `-L`；直接給的檔案路徑是 symlink 時拒絕。
 - **`download` 印出的路徑要過 `relative`**：控制字元換成 `?`，否則檔名能在 stdout 多造一行 `key=value`。不要改用 `printf %q`，它會把中文檔名變成跳脫碼。
 - **hook 任何失敗都放行，而且每個 session 最多擋一次**。`skill-hint.sh` 的結束碼一律是 0；先用 noclobber 建立記號檔，建立成功才印出擋下的 JSON。不要把這個順序倒過來，也不要加會讓它在失敗時擋下的路徑。**`skill-hint.sh` 不可以刪記號檔**（依時間清理也不行）：記號被刪，接回來的舊 session 就會被擋第二次。記號目錄只有兩個來源：`DROPBOX_FIX_HINT_DIR`（測試用）與 `CLAUDE_PLUGIN_DATA/hints`，都沒有就什麼都不印。`hooks.json` 的每個 hook 都要有 `timeout`（`PreToolUse` 的預設是 600 秒）。

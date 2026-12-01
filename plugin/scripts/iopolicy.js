@@ -1,4 +1,4 @@
-// iopolicy.js — prints whether this process may make File Provider download a file.
+// iopolicy.js — prints this process's dataless materialization I/O policy.
 //
 // Runs under the JavaScript engine that ships with macOS:
 //   osascript -l JavaScript iopolicy.js
@@ -7,7 +7,7 @@
 // IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES (sys/resource.h):
 //   default  0  follow the system default, which man getiopolicy_np gives as OFF
 //   off      1  reading an online-only file fails with EDEADLK, nothing is downloaded
-//   on       2  the read is passed to File Provider (whether it completes was not measured)
+//   on       2  per man getiopolicy_np the read is passed to File Provider (not measured)
 //   unknown     any other value, or the call could not be made
 //
 // The policy is inherited from the parent process, so the value printed here is the

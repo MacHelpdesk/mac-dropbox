@@ -134,6 +134,12 @@ for f in "$SKILL" "$README"; do
     assert_lacks "measured: ${f##*/} does not attribute the policy to Claude Code ($bad)" "$bad" "$(cat "$f")"
   done
 done
+# spec-example: dropbox-use-skill / the description names the error and attribution is checked by pattern
+assert_has "description: names Resource deadlock avoided" "Resource deadlock avoided" "$(grep -m1 '^description:' "$SKILL")"
+for f in "$SKILL" "$README"; do
+  hit="$(grep -nE 'Claude Code[^。]{0,20}(繼承|關掉|關閉|沿用)' "$f" | head -1)"
+  assert_eq "measured: ${f##*/} has no Claude Code attribution pattern" "" "$hit"
+done
 open_row="$(rows "$(section "## 驗證到哪裡")" | grep '`open`')"
 assert_has   "measured: the open row says it was tried" "試過一次" "$open_row"
 assert_lacks "measured: the open row does not say untried" "未試" "$open_row"

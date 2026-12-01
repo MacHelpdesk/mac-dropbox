@@ -6,13 +6,14 @@
 
 ### Scripts
 
+- `dropbox-use` 的描述加上「讀 Dropbox 資料夾裡的檔案遇到 Resource deadlock avoided 時也用」。
 - 新增 `plugin/scripts/iopolicy.js`：印出這個程序的 policy，`default`、`off`、`on` 或 `unknown`。只讀，不改 policy。
 - `local-status` 多印最後一行 `materialize_policy=<值>`。
 - `download` 遇到 `materialize_policy=off` 時一個檔都不讀，印出 `materialize_policy=off`，結束碼 5。其他值照原本的流程。
 
 ### Skill
 
-- `dropbox-use`：「只讀一兩個檔案時，一般的讀取本來就會讓檔案下載」改成實測到的條件（只有 `materialize_policy` 不是 `off` 時才成立）。量到 `off` 時不跑 `download`，請使用者在 Finder「設為離線存取」，下載完再量一次。結束碼表加上 5。
+- `dropbox-use`：「只讀一兩個檔案時，一般的讀取本來就會讓檔案下載」改成依 `materialize_policy` 分開說：`off` 時讀取立刻失敗（已實測），不是 `off` 時依 `man getiopolicy_np` 會交給 File Provider 下載（沒有實測）。量到 `off` 時不跑 `download`，請使用者在 Finder「設為離線存取」，下載完再量一次。結束碼表加上 5。
 
 ### 試過、沒有採用的做法
 
