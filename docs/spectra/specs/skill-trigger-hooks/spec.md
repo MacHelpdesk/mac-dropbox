@@ -342,3 +342,10 @@ For the Bash decision, `hint.js` SHALL treat a word of the command that contains
 | cat H/Documents/esc/a.txt | nothing |
 | cat H/la/a.txt | nothing |
 | cat followed by 9000 letters and then H/Documents/rel/a.txt | nothing |
+| cat H/Documents/../Documents/rel/a.txt | nothing |
+
+##### Example: the cwd of a long command is still looked at
+
+- **GIVEN** the home directory `H` of the previous Example
+- **WHEN** the Bash command `cat` followed by 9000 letters and then `a.txt` is given with cwd `H/Documents/rel` and home `H`
+- **THEN** the command is refused once
