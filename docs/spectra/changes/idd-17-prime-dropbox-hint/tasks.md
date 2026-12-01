@@ -1,7 +1,7 @@
 ## 1. Prompt side
 
-- [ ] 1.1 Test first for "a stuck-Dropbox prompt gets one hint naming dropbox-fix" and "a prompt that names Dropbox gets one hint listing both skills": in tests/test_hooks.sh add a `prime` kind, update the test tagged `spec-example: skill-trigger-hooks / prompts and hints`, and add the tests tagged `spec-example: skill-trigger-hooks / prime once per session` and `spec-example: skill-trigger-hooks / slash command before a Dropbox prompt`; see them fail.
-- [ ] 1.2 In hint.js add the `hint-prime` verdict; in skill-hint.sh print the prime hint after creating the `prime` marker, and make a slash command create the `prime` marker too; the 1.1 tests pass. [after: 1.1]
+- [x] 1.1 Test first for "a stuck-Dropbox prompt gets one hint naming dropbox-fix" and "a prompt that names Dropbox gets one hint listing both skills": in tests/test_hooks.sh add a `prime` kind, update the test tagged `spec-example: skill-trigger-hooks / prompts and hints`, and add the tests tagged `spec-example: skill-trigger-hooks / prime once per session` and `spec-example: skill-trigger-hooks / slash command before a Dropbox prompt`; see them fail.
+- [x] 1.2 In hint.js add the `hint-prime` verdict; in skill-hint.sh print the prime hint after creating the `prime` marker, and make a slash command create the `prime` marker too; the 1.1 tests pass. [after: 1.1]
 
 ## 2. Bash side
 

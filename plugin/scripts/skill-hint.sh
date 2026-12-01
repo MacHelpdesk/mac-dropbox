@@ -80,7 +80,7 @@ case "$SESSION" in
 esac
 
 # Creates the marker for one skill. Succeeds only when this call created it.
-mark() { # fix|use
+mark() { # fix|use|prime
   mkdir -p "$MARK_DIR" 2>/dev/null || return 1
   [ -d "$MARK_DIR" ] || return 1
   # noclobber refuses only an existing regular file; a symbolic link or a pipe at the
@@ -91,13 +91,20 @@ mark() { # fix|use
 }
 
 case "$VERDICT" in
-  using-fix) mark fix ;;
-  using-use) mark use ;;
+  using-fix) mark fix; mark prime ;;
+  using-use) mark use; mark prime ;;
   hint-fix)
     [ "$MODE" = prompt ] || exit 0
     mark fix || exit 0
     cat <<'JSON'
 {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"mac-dropbox-fix：這則訊息提到 Dropbox 卡住或不同步。這個 plugin 的 skill `mac-dropbox-fix:dropbox-fix` 會先量測 Dropbox 與 macOS File Provider 的狀態，再對照已知問題的知識庫找出原因；skill 清單裡它的描述可能沒有列出。這則說明每個 session 只出現一次。"}}
+JSON
+    ;;
+  hint-prime)
+    [ "$MODE" = prompt ] || exit 0
+    mark prime || exit 0
+    cat <<'JSON'
+{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"mac-dropbox-fix：這則訊息提到 Dropbox。這個 plugin 有兩個 skill（用 Skill 工具載入；skill 清單裡它們的描述可能沒有列出）：`mac-dropbox-fix:dropbox-fix` 在 Dropbox 卡住、不同步時，量測 Dropbox 與 macOS File Provider 的狀態並找出原因；`mac-dropbox-fix:dropbox-use` 在讀取、複製、搬移或打包 Dropbox 資料夾裡的檔案之前，先量哪些檔案已經在這台 Mac 上。這則說明每個 session 只出現一次。"}}
 JSON
     ;;
   hint-use)

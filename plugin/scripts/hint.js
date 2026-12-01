@@ -6,6 +6,7 @@
 // Prints one line: VERDICT SESSION
 //   VERDICT  none        nothing to say
 //            hint-fix    a prompt reports Dropbox stuck or not syncing
+//            hint-prime  a prompt names Dropbox without a stuck term
 //            hint-use    a Bash command copies, moves or archives in a Dropbox folder
 //            using-fix   the session is already using the dropbox-fix skill
 //            using-use   the session is already using the dropbox-use skill
@@ -54,7 +55,7 @@ function promptVerdict(prompt) {
   for (i = 0; i < STUCK_TERMS.length; i++) {
     if (STUCK_TERMS[i].test(prompt)) { return 'hint-fix'; }
   }
-  return 'none';
+  return 'hint-prime';
 }
 
 // A verb counts at a command position: at the start, or after whitespace, a separator,

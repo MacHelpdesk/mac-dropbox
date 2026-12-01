@@ -72,6 +72,7 @@ run() { # mode json
 kind() {
   if [ -z "$OUT" ]; then echo nothing; return; fi
   case "$OUT" in
+    *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox-fix:dropbox-use'*) echo prime ;;
     *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox-fix:dropbox-fix'*) echo hint ;;
     *'"permissionDecision":"deny"'*'mac-dropbox-fix:dropbox-use'*)        echo deny ;;
     *) echo other ;;
@@ -105,14 +106,28 @@ prompt_case hint    '但現在dropbox沒同步欸'
 prompt_case hint    'Dropbox 卡住了'
 prompt_case hint    'My Dropbox is not syncing'
 prompt_case hint    'Dropbox 很吃 CPU'
-prompt_case nothing '把報告放到 Dropbox'
-prompt_case nothing 'Dropbox 裡的不動產估價表幫我整理一下'
+prompt_case prime   '把報告放到 Dropbox'
+prompt_case prime   'Dropbox 裡的不動產估價表幫我整理一下'
 prompt_case hint    'Dropbox 的同步數字一直不動'
 prompt_case nothing 'build 卡住了'
 
 fresh
 run prompt "$(prompt_json s1 'Dropbox 卡住了' "$THOME")"
 assert_eq "prompt hint is one JSON object" "yes" "$(is_json_object)"
+
+# --- spec-example: skill-trigger-hooks / prime once per session
+fresh
+run prompt "$(prompt_json s1 '把報告放到 Dropbox' "$THOME")";  k1="$(kind)"
+assert_eq "prime hint is one JSON object" "yes" "$(is_json_object)"
+run prompt "$(prompt_json s1 'Dropbox 裡還有一份' "$THOME")";  k2="$(kind)"
+run prompt "$(prompt_json s1 'Dropbox 卡住了' "$THOME")";      k3="$(kind)"
+assert_eq "prime: once per session, then the stuck hint" "prime nothing hint" "$k1 $k2 $k3"
+
+# --- spec-example: skill-trigger-hooks / slash command before a Dropbox prompt
+fresh
+run prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")"; k1="$(kind)"
+run prompt "$(prompt_json s1 'Dropbox 裡的報告' "$THOME")";                          k2="$(kind)"
+assert_eq "prime: a slash command silences it" "nothing nothing" "$k1 $k2"
 
 # --- spec-example: skill-trigger-hooks / commands and decisions
 bash_case deny    'cp -R ~/Library/CloudStorage/Dropbox/a /tmp/b' "$THOME"
