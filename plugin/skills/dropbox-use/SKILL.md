@@ -49,7 +49,7 @@ Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔
 
 | # | 動作 | 怎麼做 |
 |---|---|---|
-| 1 | 把資料夾設為離線存取，避免下載完又被系統回收成僅線上 | 在 Finder 對資料夾按右鍵，選 Dropbox 選單的「設為離線存取」（繁體中文介面的文字；同一個選單裡的「設為僅供線上存取」是反方向，會移除本機的下載） |
+| 1 | 把資料夾或檔案設為離線存取：避免下載完又被系統回收成僅線上；`local-status` 量到 `materialize_policy=off` 時，也靠它下載 | 在 Finder 對資料夾或檔案按右鍵，選 Dropbox 選單的「設為離線存取」（繁體中文介面的文字；同一個選單裡的「設為僅供線上存取」是反方向，會移除本機的下載） |
 
 ### 不做：只有這四件
 
@@ -66,7 +66,7 @@ Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔
 dropbox-fix.sh local-status PATH
 ```
 
-把輸出原樣給使用者看。四個值：
+把輸出原樣給使用者看。五個值：
 
 | 鍵 | 意思 |
 |---|---|
@@ -74,16 +74,20 @@ dropbox-fix.sh local-status PATH
 | `online_only` | 其中僅線上的檔案數（檔案帶 `dataless` flag；不看大小） |
 | `online_only_bytes` | 僅線上檔案的大小加總，也就是要下載的量 |
 | `free_bytes` | PATH 所在磁碟的剩餘空間（讀不到時這一行不會出現） |
+| `materialize_policy` | 這個程序能不能讓 File Provider 下載檔案：`default`、`on` 可以；`off` 不行，讀僅線上的檔會立刻回 `Resource deadlock avoided`；`unknown` 是量不到 |
+
+這個值會從啟動它的程序繼承。從 Claude Code 的 Bash 工具跑時，量到的是 Claude Code 開出的 shell 的值。
 
 結束碼 1：路徑不存在，或不在 Dropbox 資料夾裡。把 stderr 的原因告訴使用者，停在這裡。
 
 ## Step 2：說明，要下載就先問
 
 - `online_only=0`：檔案都在這台 Mac 上，不需要下載，直接進 Step 4。
+- `online_only` 大於 0 而且 `materialize_policy=off`：這個程序下載不了任何檔案，`download` 會拒絕（結束碼 5），不要跑它，也不要試別的讀法。照〈只說明步驟，由使用者自己做〉請使用者在 Finder 對那些檔案或資料夾選「設為離線存取」，等他說下載完了，再跑一次 `local-status`，`online_only=0` 才進 Step 4。
 - `free_bytes` 小於 `online_only_bytes`：空間不夠，`download` 會拒絕（結束碼 4）。告訴使用者兩個數字，請他先清出空間，或縮小 PATH。
 - 其餘情況，使用者原本的工作要讀取、複製或搬移這些檔案時，照〈行為界線〉先問。
 
-只讀一兩個檔案時不需要這個 skill：一般的讀取本來就會讓那個檔案下載。
+只讀一兩個檔案時，只有 `materialize_policy` 不是 `off`，一般的讀取才會讓那個檔案下載；是 `off` 時照上面第二點處理。
 
 ## Step 3：下載並再量一次
 
@@ -96,6 +100,7 @@ dropbox-fix.sh download PATH
 | 0 | 僅線上的檔案都下載了 | 進 Step 4 |
 | 2 | 還有檔案是僅線上，輸出逐一列出 `online_only_file=` | 把清單給使用者看，不要對這些檔案做原本的工作 |
 | 4 | 剩餘空間不夠，一個檔都沒讀 | 見 Step 2 |
+| 5 | `materialize_policy=off`：這個程序下載不了檔案，一個檔都沒讀 | 見 Step 2 的第二點，交給使用者在 Finder 下載 |
 | 1 | 路徑錯誤 | 見 Step 1 |
 
 stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>: <路徑>`，讀完印 `done in`、`failed after` 或 `stopped after` 加秒數，長時間沒有結果時可以看出卡在哪個檔。
@@ -137,5 +142,12 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 | 離線時 `download` 停得下來（`stopped=timeouts`） | 未驗證（只在替身測試裡驗過） |
 | Finder 右鍵選單裡 Dropbox 的「設為離線存取」與「設為僅供線上存取」 | 選單文字已核對（macOS 27.3、Dropbox 280.3.5020，繁體中文介面，2026-11-14）；英文介面的文字未核對 |
 | 下載後被系統回收成僅線上 | 未驗證 |
+| 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：兩台機器各一次 |
+| 從 Claude Code 的 Bash 工具開出的 shell，`materialize_policy` 是 `off` | 已實測一次（macOS 27.3，2026-12-01，一台機器）；其他 Claude Code 版本與啟動方式未驗證 |
+| `local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測一次（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：一個僅線上檔，結束後仍是僅線上 |
+| `materialize_policy=off` 時，使用者在 Finder「設為離線存取」能把檔案下載下來 | 未驗證 |
+| 程序自己把 policy 改成 `on` 再讀 | 試過一次（2026-12-01）：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出；所以不用 |
+| 從 launchd 另起一個程序讀（`launchctl submit`） | 試過一次（2026-12-01）：回 `Operation not permitted`；所以不用 |
+| 交給 `open`（LaunchServices）讀 | 未試：會在使用者的桌面開 App |
 | plugin 的 hook：每則訊息與每個 Bash 指令都會啟動一支很短的腳本；Bash 指令要在 Dropbox 資料夾裡複製、搬移或打包時，每個 session 第一次先擋下並說明這個 skill | 已實測（Claude Code 2.1.327、macOS 27.3，2026-11-18 與 11-19）：擋下 5 次，都發生在指令執行之前，重送都照常執行；用現在的說明文字，3 次中 3 次先載入這個 skill。次數很少，hook 不保證模型一定載入。判斷規則只在 `tests/test_hooks.sh` 驗過 |
 | 其他 macOS 版本、其他 Dropbox 版本 | 未驗證 |

@@ -114,5 +114,17 @@ verified="$(printf '%s\n' "$copying" | grep -E '\| verified')"
 assert_eq "copying: verified lines name the macOS and Dropbox versions" "" \
   "$(printf '%s\n' "$verified" | grep . | grep -vE 'macOS [0-9][0-9.]*.*Dropbox [0-9][0-9.]*')"
 
+# spec-example: dropbox-use-skill / off hand-off wording
+whole="$(cat "$SKILL")"
+step2="$(section "## Step 2")"
+assert_has   "off: the skill names materialize_policy=off" "materialize_policy=off" "$whole"
+assert_has   "off: Step 2 handles materialize_policy=off"  "materialize_policy=off" "$step2"
+assert_has   "off: Step 2 gives the user the Finder offline step" "設為離線存取" \
+  "$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
+assert_eq    "off: the download exit-code table has a row for 5" 1 \
+  "$(rows "$(section "## Step 3")" | grep -c '^| 5 |')"
+assert_lacks "off: no unconditional claim that a plain read downloads" \
+  "一般的讀取本來就會讓那個檔案下載" "$whole"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

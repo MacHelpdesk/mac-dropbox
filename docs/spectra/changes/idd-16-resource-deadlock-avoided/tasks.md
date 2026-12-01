@@ -15,8 +15,8 @@
 
 ## 4. The skill hands the download to the user when the materialization policy is off
 
-- [ ] 4.1 Test first for "the skill hands the download to the user when the materialization policy is off": in tests/test_skill_use.sh add the test tagged `spec-example: dropbox-use-skill / off hand-off wording`; see it fail on the current skill text. [after: 3.2]
-- [ ] 4.2 Edit plugin/skills/dropbox-use/SKILL.md: replace the unconditional sentence about plain reads with the measured condition; in Step 1 add the materialize_policy key; in Step 2 route materialize_policy=off to the user's Finder offline step and a second local-status instead of download; add exit code 5 to the Step 3 table; record in the verification table the 2026-12-01 measurement and the untested items (Finder hand-off under off, open). The 4.1 test and all of tests/test_skill_use.sh pass. [after: 4.1]
+- [x] 4.1 Test first for "the skill hands the download to the user when the materialization policy is off": in tests/test_skill_use.sh add the test tagged `spec-example: dropbox-use-skill / off hand-off wording`; see it fail on the current skill text. [after: 3.2]
+- [x] 4.2 Edit plugin/skills/dropbox-use/SKILL.md: replace the unconditional sentence about plain reads with the measured condition; in Step 1 add the materialize_policy key; in Step 2 route materialize_policy=off to the user's Finder offline step and a second local-status instead of download; add exit code 5 to the Step 3 table; record in the verification table the 2026-12-01 measurement and the untested items (Finder hand-off under off, open). The 4.1 test and all of tests/test_skill_use.sh pass. [after: 4.1]
 
 ## 5. Docs and release
 
