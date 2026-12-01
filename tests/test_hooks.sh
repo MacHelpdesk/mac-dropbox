@@ -49,7 +49,8 @@ LINE_BREAK='
 jesc() {
   local s
   s="$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  printf '%s' "${s//$LINE_BREAK/\\n}"
+  s="${s//$LINE_BREAK/\\n}"
+  printf '%s' "${s//$(printf '\t')/\\t}"
 }
 
 prompt_json() { # session prompt cwd [transcript]
@@ -419,6 +420,30 @@ for s in dropbox-fix dropbox-use; do
   table="$(awk '/^## 驗證到哪裡/ { on = 1; next } on && /^## / { exit } on' "$REPO_ROOT/plugin/skills/$s/SKILL.md" | grep '^|')"
   assert_has "disclosure: $s verification table has a hook row" "hook" "$table"
 done
+
+# --- spec-example: skill-trigger-hooks / verbs after a line break and markers recorded after a quick-exit state
+NL_TAB="$(printf '\t')"
+bash_case deny "echo hi${LINE_BREAK}cp ~/Dropbox/a /tmp/b" "$THOME"
+bash_case deny "x=1;${NL_TAB}cat ~/Dropbox/a.txt"         "$THOME"
+markers() { (cd "$MARK" && ls -1 | sed -n 's/^s1\.//p' | sort | tr '\n' ' ' | sed 's/ $//'); }
+fresh; : > "$MARK/s1.fix"; : > "$MARK/s1.prime"
+run prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")"
+assert_eq "quick exit: slash command after fix and prime records use" "nothing fix prime use" "$(kind) $(markers)"
+fresh; : > "$MARK/s1.use"
+run bash "$(bash_json s1 'bash dropbox-fix.sh probe' "$THOME")"
+assert_eq "quick exit: dropbox-fix.sh after use records fix" "nothing fix use" "$(kind) $(markers)"
+fresh
+run bash "$(bash_json s1 'bash dropbox-fix.sh probe' "$THOME")"
+assert_eq "bash: dropbox-fix.sh records fix but not prime" "nothing fix" "$(kind) $(markers)"
+
+# --- spec-example: skill-trigger-hooks / a link that leaves the home directory
+H2="$TMPD/home2"; O2="$TMPD/outside2"
+mkdir -p "$H2" "$O2/Library/CloudStorage/Dropbox/p"
+printf 'x\n' > "$O2/Library/CloudStorage/Dropbox/p/a.txt"
+ln -s "$O2/Library/CloudStorage/Dropbox/p" "$H2/out"
+fresh
+OUT="$(printf '%s' "$(bash_json s1 "cat $H2/out/a.txt" "$H2")" | HOME="$H2" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+assert_eq "link leaving home -> nothing" "nothing/0" "$(kind)/$RC"
 
 # The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
 js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"

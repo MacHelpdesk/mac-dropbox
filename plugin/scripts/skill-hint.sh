@@ -44,7 +44,7 @@ HERE="${0%/*}"
 INPUT=""
 IFS= read -r -d '' INPUT
 
-VERB_RE='(^|[^A-Za-z0-9_])(cp|mv|rsync|ditto|tar|zip|cat|head|tail|less|more|pdftotext|pdfinfo|textutil|unzip|shasum|md5)([^A-Za-z0-9_]|$)'
+VERB_RE='(^|[^A-Za-z0-9_]|\\[ntr])(cp|mv|rsync|ditto|tar|zip|cat|head|tail|less|more|pdftotext|pdfinfo|textutil|unzip|shasum|md5)([^A-Za-z0-9_]|$)'
 case "$INPUT" in
   *'\u00'[0-9A-Fa-f][0-9A-Fa-f]*) ;;
   *)
@@ -74,11 +74,18 @@ fi
 SID_RE='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"'
 if [[ $INPUT =~ $SID_RE ]]; then
   QUICK="${BASH_REMATCH[1]}"
-  if [ "$MODE" = bash ]; then
-    [ -e "$MARK_DIR/$QUICK.use" ] && exit 0
-  elif [ -e "$MARK_DIR/$QUICK.fix" ] && [ -e "$MARK_DIR/$QUICK.prime" ]; then
-    exit 0
-  fi
+  # A plugin slash command or a run of dropbox-fix.sh has to reach hint.js to record its
+  # marker, so it never takes the quick exit.
+  case "$INPUT" in
+    *'/mac-dropbox-fix:'*|*'/dropbox-fix'*|*'/dropbox-use'*|*'dropbox-fix.sh'*) ;;
+    *)
+      if [ "$MODE" = bash ]; then
+        [ -e "$MARK_DIR/$QUICK.use" ] && exit 0
+      elif [ -e "$MARK_DIR/$QUICK.fix" ] && [ -e "$MARK_DIR/$QUICK.prime" ]; then
+        exit 0
+      fi
+      ;;
+  esac
 fi
 
 VERDICT_LINE="$(printf '%s' "$INPUT" | osascript -l JavaScript "$HERE/hint.js" "$MODE" "${HOME:-}" 2>/dev/null)" || exit 0
@@ -101,8 +108,8 @@ mark() { # fix|use|prime
 }
 
 case "$VERDICT" in
-  using-fix) mark fix; mark prime ;;
-  using-use) mark use; mark prime ;;
+  using-fix) mark fix; [ "$MODE" = prompt ] && mark prime ;;
+  using-use) mark use; [ "$MODE" = prompt ] && mark prime ;;
   hint-fix)
     [ "$MODE" = prompt ] || exit 0
     mark fix || exit 0

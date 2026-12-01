@@ -8,7 +8,7 @@
 
 - `UserPromptSubmit`：訊息提到 Dropbox、但沒有「卡住、不同步」這一類的詞時，附上一段說明，列出 `dropbox-fix` 與 `dropbox-use` 各自什麼時候用。每個 session 最多一次；使用者已經用 `/mac-dropbox-fix:…` 叫出 skill 時不附。
 - `PreToolUse`（Bash）：動詞清單加上讀取的 `cat`、`head`、`tail`、`less`、`more`、`pdftotext`、`pdfinfo`、`textutil`、`unzip`、`shasum`、`md5`；擋下時的說明涵蓋讀取。
-- 指令裡的路徑與工作目錄，解開捷徑後落在 Dropbox 資料夾裡也算。只查家目錄底下、不含 `..` 的路徑，最多 32 個：指令還沒被核准，查其他路徑可能掛載網路磁碟或叫醒外接硬碟。
+- 指令裡的路徑與工作目錄，解開捷徑後落在 Dropbox 資料夾裡也算。只查家目錄底下、不含 `..` 的路徑，最多 32 個，而且逐段讀捷徑、不查捷徑指向的目標；捷徑指向家目錄以外就不算：指令還沒被核准，查其他路徑可能掛載網路磁碟、叫醒外接硬碟，或卡在出問題的 File Provider 上。
 
 ### Scripts
 

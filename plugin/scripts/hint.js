@@ -112,30 +112,39 @@ function ownScript(command) {
   return viaName ? skillOf(viaName) : 'using-fix';
 }
 
-// Resolves symbolic links in a path. A path that does not exist is not resolved at all by
-// stringByResolvingSymlinksInPath, so the nearest existing ancestor is resolved and the
-// rest of the path is kept as written.
-function resolvePath(path) {
-  var fm = $.NSFileManager.defaultManager;
-  var head = path;
-  var rest = '';
-  var cut;
-  while (head.length > 1 && !fm.fileExistsAtPath(head)) {
-    cut = head.lastIndexOf('/');
-    if (cut <= 0) { return path; }
-    rest = head.substring(cut) + rest;
-    head = head.substring(0, cut);
-  }
-  return ObjC.unwrap($(head).stringByResolvingSymlinksInPath) + rest;
-}
+var DROPBOX_MARK = 'Library/CloudStorage/Dropbox';
+var DOTDOT = /(^|\/)\.\.(\/|$)/;
+var MAX_LINK_HOPS = 16;
 
-// Only paths under the home directory are resolved, and none with a `..` component: the
-// command has not been approved yet, and looking a path up can mount a network share or
-// wake a disk (paths under /net, /Network, /Volumes or an automount point).
+// Whether a path under the home directory reaches a Dropbox folder through symbolic links.
+// The command has not been approved yet, so the target of a link is never looked up: each
+// component after the home directory is read as a link (readlink), and a link whose target
+// leaves the home directory or contains `..` ends the walk without counting. Looking a
+// target up could mount a network share, wake a disk, or block on a stuck File Provider
+// domain. The walk stops as soon as the path is inside a Dropbox folder.
 function reachesDropbox(path, home) {
-  if (!home || path.indexOf(home + '/') !== 0) { return false; }
-  if (/(^|\/)\.\.(\/|$)/.test(path)) { return false; }
-  return resolvePath(path).indexOf('Library/CloudStorage/Dropbox') !== -1;
+  var fm = $.NSFileManager.defaultManager;
+  var cur = home;
+  var hops = 0;
+  var rest, comp, next, target;
+  if (!home || path.indexOf(home + '/') !== 0 || DOTDOT.test(path)) { return false; }
+  rest = path.substring(home.length + 1).split('/');
+  while (rest.length > 0) {
+    if (cur.indexOf(DROPBOX_MARK) !== -1) { return true; }
+    comp = rest.shift();
+    if (comp === '' || comp === '.') { continue; }
+    next = cur + '/' + comp;
+    target = fm.destinationOfSymbolicLinkAtPathError(next, $());
+    if (target.isNil()) { cur = next; continue; }
+    hops += 1;
+    if (hops > MAX_LINK_HOPS) { return false; }
+    target = ObjC.unwrap(target);
+    if (target.charAt(0) !== '/') { target = cur + '/' + target; }
+    if (DOTDOT.test(target) || target.indexOf(home + '/') !== 0) { return false; }
+    rest = target.substring(home.length + 1).split('/').concat(rest);
+    cur = home;
+  }
+  return cur.indexOf(DROPBOX_MARK) !== -1;
 }
 
 // Whether a word of the command that contains a slash, or the cwd, reaches a Dropbox
