@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0 — 2026-12-01
+
+在 Claude Code 裡讀不到 Dropbox 的僅線上檔時，量得出原因，也知道接下來怎麼做（#16）。從 Claude Code 的 Bash 工具讀僅線上的檔，會立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒就失敗。原因是發出讀取的程序關掉了僅線上檔的自動下載：macOS 的 I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` 是 `OFF`，從 Claude Code 繼承下來，子程序也一樣。
+
+### Scripts
+
+- 新增 `plugin/scripts/iopolicy.js`：印出這個程序的 policy，`default`、`off`、`on` 或 `unknown`。只讀，不改 policy。
+- `local-status` 多印最後一行 `materialize_policy=<值>`。
+- `download` 遇到 `materialize_policy=off` 時一個檔都不讀，印出 `materialize_policy=off`，結束碼 5。其他值照原本的流程。
+
+### Skill
+
+- `dropbox-use`：「只讀一兩個檔案時，一般的讀取本來就會讓檔案下載」改成實測到的條件（只有 `materialize_policy` 不是 `off` 時才成立）。量到 `off` 時不跑 `download`，請使用者在 Finder「設為離線存取」，下載完再量一次。結束碼表加上 5。
+
+### 試過、沒有採用的做法
+
+- 程序自己把 policy 改成 `on` 再讀：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出（試過一次）。
+- 用 `launchctl submit` 從 launchd 另起一個程序讀：回 `Operation not permitted`（試過一次）。
+- 交給 `open`（LaunchServices）讀：沒試，它會在使用者的桌面開 App。
+
+### 實測範圍
+
+macOS 27.3、Dropbox 281.3.5423，2026-12-01。
+
+- 已實測：從 Claude Code 讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗（兩台機器各一次）。
+- 已實測一次（一台機器）：從 Claude Code 開出的 shell，policy 是 `off`；`local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束，檔案仍是僅線上。
+- 未驗證：`off` 時在 Finder「設為離線存取」能把檔案下載下來；其他 Claude Code 版本與啟動方式。
+- 只在測試裡驗過：`tests/test_local.sh` 112 項、`tests/test_skill_use.sh` 32 項。
+
 ## 0.3.0 — 2026-11-18
 
 plugin 帶兩個 hook，在用得上 skill 的時候告訴 Claude（#9）。裝了很多 skill 的機器上，skill 清單只剩名稱，兩個 skill 幾乎不會自己被載入。

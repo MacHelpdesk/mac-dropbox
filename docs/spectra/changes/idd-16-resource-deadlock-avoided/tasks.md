@@ -20,5 +20,5 @@
 
 ## 5. Docs and release
 
-- [ ] 5.1 Update README.md (local-status output example, download exit codes, verification table), CLAUDE.md (Scripts table entry for iopolicy.js; local-status and download rows), CHANGELOG.md (0.4.0 entry) and plugin/.claude-plugin/plugin.json version 0.4.0; verify with `bash scripts/check-version-bump.sh` if it runs locally, `python3 -m json.tool plugin/.claude-plugin/plugin.json`, and `claude plugin validate plugin`. [after: 4.2]
-- [ ] 5.2 Run every test script under tests/ and `bash -n` on every shell script; all pass. [after: 5.1]
+- [x] 5.1 Update README.md (local-status output example, download exit codes, verification table), CLAUDE.md (Scripts table entry for iopolicy.js; local-status and download rows), CHANGELOG.md (0.4.0 entry) and plugin/.claude-plugin/plugin.json version 0.4.0; verify with `bash scripts/check-version-bump.sh` if it runs locally, `python3 -m json.tool plugin/.claude-plugin/plugin.json`, and `claude plugin validate plugin`. [after: 4.2]
+- [x] 5.2 Run every test script under tests/ and `bash -n` on every shell script; all pass. [after: 5.1]
