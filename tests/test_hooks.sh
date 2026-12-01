@@ -445,7 +445,7 @@ fresh
 OUT="$(printf '%s' "$(bash_json s1 "cat $H2/out/a.txt" "$H2")" | HOME="$H2" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
 assert_eq "link leaving home -> nothing" "nothing/0" "$(kind)/$RC"
 
-# --- spec-example: skill-trigger-hooks / link targets with .., links to the home directory, loops and long commands
+# --- spec-example: skill-trigger-hooks / link targets with `..`, links to the home directory, loops and long commands
 H3="$TMPD/home3"
 mkdir -p "$H3/Library/CloudStorage/Dropbox/proj" "$H3/Documents" "$TMPD/outside/Library/CloudStorage/Dropbox/p"
 printf 'x\n' > "$H3/Library/CloudStorage/Dropbox/proj/a.txt"
