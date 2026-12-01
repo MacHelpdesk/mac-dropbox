@@ -4,7 +4,7 @@ Dropbox 在 Mac 上卡住不同步時，量測 Dropbox 與 macOS File Provider �
 
 與 [`mac-printer-setup`](https://github.com/MacHelpdesk/mac-printer-setup)、[`mac-network-test`](https://github.com/MacHelpdesk/mac-network-test) 同一個系列：先量測，再判讀，最後才動手。
 
-> **狀態：v0.3.0。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，各一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少，見〈驗證到哪裡〉。
+> **狀態：v0.5.0。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，各一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少；0.4.0 讓它們也認出提到 Dropbox 的訊息、讀取指令與捷徑，這部分只在測試裡驗過。0.5.0 讓 `local-status` 量出這個程序能不能下載檔案（`materialize_policy`）：從 Claude Code 開出的 shell 量到 `off`，這時 `download` 不讀檔，改由你在 Finder 下載。見〈驗證到哪裡〉。
 
 ## 它解決什麼
 
@@ -21,8 +21,9 @@ Dropbox 在 Mac 上分成兩半：選單列的主程式，以及由 macOS 的 `f
 
 | 你遇到的 | 原因 | 用哪個 |
 |---|---|---|
-| `ls` 看起來檔案都在、大小也對，讀起來卻很慢，或複製到一半卡住 | 檔案是僅線上的佔位檔，內容還在雲端；讀它才會下載 | `dropbox-use`（先 `local-status` 量，再決定要不要 `download`） |
+| `ls` 看起來檔案都在、大小也對，讀起來卻很慢，或複製到一半卡住 | 檔案是僅線上的佔位檔，內容還在雲端；能讓 Dropbox 下載的程序讀它時才會下載（見下面「`Resource deadlock avoided`」那一列） | `dropbox-use`（先 `local-status` 量，再決定要不要 `download`） |
 | 想先把整個資料夾下載下來再整理 | 這版 macOS 的 `fileproviderctl` 沒有下載的指令 | `download` 逐檔讀取，讓 Dropbox 下載 |
+| 在 Claude Code 裡讀僅線上的檔，立刻回 `Resource deadlock avoided`；`download` 每個檔約 1 秒就失敗（量過一次） | 發出讀取的程序的 `materialize_policy` 是 `off`：讀僅線上的檔不會讓 Dropbox 下載。`man getiopolicy_np` 寫明 `off` 是系統預設、會從上層程序繼承；量過的程序（Claude Code 的 shell、launchd 起的程序、App 開的終端機）都是 `off`，由誰決定沒查出 | `dropbox-use`：`local-status` 量到 `off` 時，請你在 Finder「設為離線存取」 |
 
 範圍是封閉的：Mac 上以 File Provider 運作的 Dropbox（資料夾在 `~/Library/CloudStorage` 底下），只處理兩件事：不同步時的量測與處理，以及動檔案之前確認它們在不在這台 Mac 上。Dropbox 帳號、空間額度、分享連結、選擇性同步的設定、Dropbox 的網頁與 API、其他雲端服務都不處理。
 
@@ -33,7 +34,7 @@ Dropbox 在 Mac 上分成兩半：選單列的主程式，以及由 macOS 的 `f
 | skill | `/mac-dropbox-fix:dropbox-fix` | 不同步時：量測 → 對照知識庫 → 向你說明 → 依界線處理 → 再量一次並記錄 |
 | skill | `/mac-dropbox-fix:dropbox-use` | 動檔案之前：量哪些是僅線上 → 要下載就先問 → 下載並再量一次 → 說明複製方法的驗證狀態 |
 | 知識庫 | `plugin/data/problems.json` | 每筆問題的症狀、量得到的訊號、原因、解法、試過無效的做法、驗證到哪裡 |
-| 腳本 | `plugin/scripts/dropbox-fix.sh` | 量測、比對、檢查與下載僅線上的檔案；會改動東西的子命令見下文 |
+| 腳本 | `plugin/scripts/dropbox-fix.sh`、`plugin/scripts/iopolicy.js` | 量測、比對、檢查與下載僅線上的檔案；會改動東西的子命令見下文 |
 | hook | `plugin/hooks/hooks.json`、`plugin/scripts/skill-hint.sh` | 在用得上 skill 的時候告訴 Claude 有這個 skill；見〈plugin 會自己做的事〉 |
 
 ## 安裝
@@ -62,7 +63,7 @@ plugin/scripts/dropbox-fix.sh list       # 知識庫裡的每一筆
 plugin/scripts/dropbox-fix.sh show <id>  # 一筆的完整內容
 plugin/scripts/dropbox-fix.sh validate   # 檢查知識庫與你自己的條目
 
-plugin/scripts/dropbox-fix.sh local-status <路徑>     # 路徑底下幾個檔、幾個僅線上、要下載多少、剩多少空間
+plugin/scripts/dropbox-fix.sh local-status <路徑>     # 路徑底下幾個檔、幾個僅線上、要下載多少、剩多少空間、能不能下載
 
 plugin/scripts/dropbox-fix.sh restart-fileproviderd   # 會改動東西，見下一節
 plugin/scripts/dropbox-fix.sh download <路徑>         # 會下載檔案，見下一節
@@ -75,7 +76,10 @@ files=5
 online_only=5
 online_only_bytes=209715307
 free_bytes=31457280000
+materialize_policy=default
 ```
+
+`materialize_policy` 是發出量測的程序讀僅線上的檔時會不會讓 Dropbox 下載：`off` 不會，讀取立刻回 `Resource deadlock avoided`（已實測）；`on` 依 `man getiopolicy_np` 讓這個程序能 materialize dataless 檔，讀取會不會下載完沒有實測；`default` 依 `man getiopolicy_np` 等同系統預設的 `off`；`unknown` 是量不到。這個值會從上層程序繼承，系統預設是 `off`。2026-12-01 在 macOS 27.3 上，Claude Code 的 Bash 工具與 launchd 起的一般程序量到的都是 `off`；哪些程序會是 `on`，沒有量到。
 
 `probe` 的輸出長這樣：
 
@@ -104,17 +108,17 @@ total_indexable=1283295
 
 | 事件 | 什麼時候有動作 | 做什麼 |
 |---|---|---|
-| `UserPromptSubmit`（你送出每一則訊息時） | 訊息提到 Dropbox，而且有「卡住、不同步」這一類的詞 | 隨訊息附上一段說明，告訴 Claude 有 `mac-dropbox-fix:dropbox-fix`。你的訊息照常送出 |
-| `PreToolUse`（Claude 執行每一個 Bash 指令之前） | 指令用到 `cp`、`mv`、`rsync`、`ditto`、`tar`、`zip`，而且指令或工作目錄指向 Dropbox 資料夾 | **這個指令這一次不執行**，改把 `mac-dropbox-fix:dropbox-use` 的說明回給 Claude。Claude 可以先載入 skill 量一下，或直接再送一次 |
+| `UserPromptSubmit`（你送出每一則訊息時） | 訊息提到 Dropbox | 有「卡住、不同步」這一類的詞時，隨訊息附上一段說明，告訴 Claude 有 `mac-dropbox-fix:dropbox-fix`；沒有的話，附上的說明列出兩個 skill 各自什麼時候用。你的訊息照常送出 |
+| `PreToolUse`（Claude 執行每一個 Bash 指令之前） | 指令用到 `cp`、`mv`、`rsync`、`ditto`、`tar`、`zip`，或讀取的 `cat`、`head`、`tail`、`less`、`more`、`pdftotext`、`pdfinfo`、`textutil`、`unzip`、`shasum`、`md5`，而且指令或工作目錄指向 Dropbox 資料夾（包括家目錄底下經由捷徑進到 Dropbox 資料夾的路徑） | **這個指令這一次不執行**，改把 `mac-dropbox-fix:dropbox-use` 的說明回給 Claude。Claude 可以先載入 skill 量一下，或直接再送一次 |
 
 - **每個 session 最多各一次。** 說明出現過、或指令被擋過一次之後，同一個 session 不會再有第二次；指令重送就照常執行。
-- **成本。** 每則訊息與每個 Bash 指令都會啟動一次 `skill-hint.sh`。輸入裡沒有 `dropbox` 字樣（Bash 那一半再加上沒有上面六個動詞）時，它在第一步就結束，實測約 6 ms；有的話才用 `osascript` 解讀輸入，約 52 ms（macOS 27.3，各 10 次平均）。這裡的「輸入」是 Claude Code 交給 hook 的整份資料，裡面有工作目錄與對話紀錄檔的路徑：**在 Dropbox 資料夾裡開的 session，每則訊息都會走到 `osascript` 那一步**；Bash 那一半的六個動詞是在整份資料裡找字樣（指令、說明文字、路徑都算），所以這種 session 裡像 `npm start`（含 `tar`）這樣的指令也會走到。粗篩之前腳本不啟動其他程式。
+- **成本。** 每則訊息與每個 Bash 指令都會啟動一次 `skill-hint.sh`。訊息那一半：輸入裡沒有 `dropbox` 字樣時，它在第一步就結束。Bash 那一半：輸入裡沒有上面列的任何一個動詞（以整個字比對）時，它在第一步就結束；捷徑路徑不一定含 `dropbox` 字樣，所以這一半不再要求這個字。第一步就結束約 5.5 ms；要用 `osascript` 解讀輸入時約 51 ms（macOS 27.3，2026-12-02，各 10 次平均）。所以在一個 session 第一次被擋之前，含 `cat`、`head` 這類動詞的 Bash 指令每次多約 45 ms；被擋過之後，記號檔讓它在第一步就結束（實測約 5.8 ms）。這裡的「輸入」是 Claude Code 交給 hook 的整份資料，裡面有工作目錄與對話紀錄檔的路徑：**在 Dropbox 資料夾裡開的 session，每則訊息都會走到 `osascript` 那一步**，直到兩種說明都出現過；動詞是在整份資料裡找（指令、說明文字、路徑都算）。粗篩之前腳本不啟動其他程式。
 - **出錯時放行。** 輸入讀不懂、`osascript` 失敗、記號檔寫不了、逾時（10 秒），訊息與指令都照常進行，不會因為 hook 壞掉而被擋。
 - **已經在用 skill 就不打擾。** 指令在執行 plugin 自己的 `dropbox-fix.sh`（或把它的路徑存進變數），或訊息是 `/mac-dropbox-fix:…` 開頭時，不擋、不附說明。`dropbox-fix.sh` 只是別的指令的參數（例如被打包的檔案）時不算。
-- **會誤判。** 判斷只看指令的文字，不解析 shell 語法。會多擋的情況：指令裡同時出現動詞與 Dropbox 路徑、其實沒有動到 Dropbox 檔案；工作目錄在 Dropbox 資料夾裡、指令有那六個動詞之一但沒有寫任何 Dropbox 路徑（例如 `git mv`）。會漏掉的情況：Dropbox 路徑先存進變數、在另一個指令才用到；動詞經過別名或函式；程式名稱用引號包住或前面加反斜線；Dropbox 路徑後面直接接萬用字元；路徑的大小寫與實際不同；同一行裡既執行 `dropbox-fix.sh` 又複製（整行放行）。多擋的只會發生一次，重送就執行。
+- **會誤判。** 判斷只看指令的文字，不解析 shell 語法。會多擋的情況：指令裡同時出現動詞與 Dropbox 路徑、其實沒有動到 Dropbox 檔案；工作目錄在 Dropbox 資料夾裡、指令有上面列的動詞之一但沒有寫任何 Dropbox 路徑（例如 `git mv`）。會漏掉的情況：Dropbox 路徑先存進變數、在另一個指令才用到；動詞經過別名或函式；程式名稱用引號包住或前面加反斜線；Dropbox 路徑後面直接接萬用字元；路徑的大小寫與實際不同；同一行裡既執行 `dropbox-fix.sh` 又複製（整行放行）；家目錄以外的捷徑、捷徑指向家目錄以外、指令裡寫成含 `..` 的路徑、指令裡第 33 個以後的路徑、超過 8192 個字元的指令裡的路徑、要經過超過 16 個捷徑的路徑、沒有 `/` 的捷徑名稱（例如工作目錄外的 `cat link.pdf`）（指令還沒被核准，這些路徑一律不去查，以免掛載網路磁碟或叫醒外接硬碟）；捷徑本身指向的 `../…` 會照常解開，只要結果仍在家目錄底下；`open` 與 `grep` 這類不在清單裡的讀取。多擋的只會發生一次，重送就執行。
 - **只擋 Bash 工具的指令。** 用其他工具讀寫 Dropbox 資料夾裡的檔案不在範圍內。
-- **寫入的東西。** 每個 session 最多兩個空的記號檔，放在 Claude Code 給這個 plugin 的資料目錄（`CLAUDE_PLUGIN_DATA`）底下的 `hints/`，檔名是 session 的代號。hook 不會刪這些檔：記號在，同一個 session 才不會被擋第二次，隔多久接回來都一樣。想清掉可以自己刪 `hints/` 資料夾，影響只是進行中的 session 可能再被告知一次。Claude Code 沒有提供這個資料目錄時，hook 什麼都不做。hook 不讀你的檔案內容，不連網路。
-- 詞表、動詞與路徑的寫法是封閉列舉，在 `plugin/scripts/hint.js` 開頭。不想要這兩個 hook，目前的做法是停用這個 plugin，兩個 skill 也會一起停用。只關掉這個 plugin 的 hook、留下 skill 的做法，沒有驗證過。
+- **寫入的東西。** 每個 session 最多三個空的記號檔，放在 Claude Code 給這個 plugin 的資料目錄（`CLAUDE_PLUGIN_DATA`）底下的 `hints/`，檔名是 session 的代號。hook 不會刪這些檔：記號在，同一個 session 才不會被擋第二次，隔多久接回來都一樣。想清掉可以自己刪 `hints/` 資料夾，影響只是進行中的 session 可能再被告知一次。Claude Code 沒有提供這個資料目錄時，hook 什麼都不做。hook 不讀你的檔案內容，不連網路；為了認出捷徑，它會查家目錄底下、指令裡寫到的路徑指向哪裡（只查路徑，不讀內容）。
+- 詞表、動詞與路徑的寫法是封閉列舉，在 `plugin/scripts/hint.js` 開頭；動詞清單另外寫在 `plugin/scripts/skill-hint.sh` 的粗篩裡，兩處要一致（測試會檢查）。不想要這兩個 hook，目前的做法是停用這個 plugin，兩個 skill 也會一起停用。只關掉這個 plugin 的 hook、留下 skill 的做法，沒有驗證過。
 
 ## 會改動東西的兩個子命令
 
@@ -122,6 +126,7 @@ total_indexable=1283295
 
 `download` 逐檔讀取路徑底下僅線上的檔案，讓 Dropbox 把它們下載到這台 Mac；會用掉網路與磁碟空間，但不修改、搬移或刪除任何檔案。
 
+- `materialize_policy=off` 時一個檔都不讀，印出 `materialize_policy=off`，結束碼 5：這種程序讀了也只會失敗。
 - 剩餘空間小於要下載的總量時，一個檔都不讀，結束碼 4。
 - 每個檔讀 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒讀完就停掉這次讀取。實測一次：200 MB 的檔第一輪被停掉之後，第二輪 1 秒就讀完。
 - 上一輪有檔案下載成功才跑下一輪，最多三輪；連續三個檔逾時就停（`stopped=timeouts`），這通常是沒有網路。
@@ -189,13 +194,17 @@ plugin/scripts/dropbox-fix.sh validate
 | 結束殘留的 sqlite3、解除帳號連結重新登入 | 來自更早的事故紀錄，沒有用這個工具重新做過 |
 | `open -a Dropbox` | 未驗證 |
 | 連結兩個 Dropbox 帳號的 Mac | 不支援：`probe` 只回報有幾個 domain |
-| `local-status` 分得出本機與僅線上的檔 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：設為僅供線上存取的 5 個檔量到 `online_only=5` |
-| `download` 在真的 Dropbox 資料夾上下載 | 已實測一次：5 個檔、200 MB，712 秒，結束碼 0，沒有留下讀取程序；大檔第一輪 300 秒被停、第二輪 1 秒讀完 |
+| `local-status` 分得出本機與僅線上的檔 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：設為僅供線上存取的 5 個檔量到 `online_only=5`；當時還沒有 `materialize_policy`，那一次的 policy 沒量 |
+| `download` 在真的 Dropbox 資料夾上下載 | 已實測一次：5 個檔、200 MB，712 秒，結束碼 0，沒有留下讀取程序；大檔第一輪 300 秒被停、第二輪 1 秒讀完；當時還沒有 `materialize_policy`，policy 沒量 |
 | `cp -p` 帶著原檔的 Dropbox 屬性複製 | 已實測一次：90 秒內 Dropbox 換上副本自己的屬性，沒有衝突的複本；副本有沒有出現在 dropbox.com 沒在網頁上核對 |
-| `local-status`、`download` 的輸出、結束碼、空間檢查、逾時、重試與停止規則；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 92 項、`tests/test_skill_use.sh` 27 項） |
+| `local-status`、`download` 的輸出、結束碼、空間檢查、逾時、重試與停止規則；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 43 項） |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次：之後沒有殘留的讀取程序 |
 | 離線時 `download` 停得下來；「設為離線存取」之後檔案還會不會被回收 | 未驗證（追蹤在 #3） |
-| hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 82 項） |
+| 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：直接讀取在兩個 session 各一次，`download` 每檔約 1 秒失敗只在第一個 session 量過。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有看到這個錯誤，也沒量 policy |
+| Claude Code 的 Bash 工具與 launchd 起的一般程序，`materialize_policy` 都是 `off`；`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：policy 在 Claude Code 的 shell 兩個 session、launchd 起的程序一次；由 App 啟動的終端機，裡面的 shell 也是 `off`；結束碼 5 一次。哪些程序是 `on` 未驗證 |
+| `materialize_policy=off` 時，在 Finder「設為離線存取」能把檔案下載下來 | 未驗證 |
+| 程序自己把 policy 改成 `on` 再讀；從 launchd 另起一個程序讀；交給 `open` 由 App 開檔 | 都試過一次（2026-12-01），這一版都不用。第一種：讀取卡住約 4 分鐘沒下載完，當天 Dropbox 本身也慢，原因沒查出。第二種：回 `Operation not permitted`。第三種（交給 LaunchServices 由 App 開檔）：第一個僅線上檔約 2 分鐘內可讀，第二個在 10 分鐘以上之後那次量測時已下載、中間沒量，是不是 App 開檔觸發的沒有確定；會在使用者的桌面開 App |
+| hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 117 項） |
 | hook 在真的 Claude Code 裡：`UserPromptSubmit` 的說明送到模型；`PreToolUse` 在指令執行前擋下，同一個 session 第二次照常執行 | 已實測（Claude Code 2.1.327、macOS 27.3，`claude -p --plugin-dir plugin`，2026-11-18 與 11-19）：說明送到 2 次；擋下 5 次，每次重送都照常執行。兩個情境在最後的程式上各重跑過一次 |
 | 模型收到 hook 的說明之後載入對應的 skill | 已實測，次數很少（同上的版本，模型是 Sonnet）：訊息情境 2 次中 2 次載入 `dropbox-fix`，但訊息本身就提到 Dropbox 不同步，分不出是不是說明的作用；用現在的說明文字，3 次中 3 次先載入 `dropbox-use` 再跑 `local-status`（備份整個資料夾 1 次、複製單一路徑 2 次）。hook 不保證模型一定載入 |
 | 從 marketplace 安裝後的 hook、subagent 裡的 hook、工作目錄在 Dropbox 資料夾裡的實際 session | 未驗證 |
@@ -204,7 +213,7 @@ plugin/scripts/dropbox-fix.sh validate
 ## 需求
 
 - macOS（實測 27.3），內建的 `fileproviderctl`、`pgrep`、`osascript`；`local-status` 與 `download` 另外用到內建的 `find`、`stat`、`df`、`dd`
-- 不需要另外安裝任何東西；讀 JSON 用的是 macOS 內建的 JavaScript（`osascript -l JavaScript`）
+- 不需要另外安裝任何東西；讀 JSON 與量 `materialize_policy` 用的是 macOS 內建的 JavaScript（`osascript -l JavaScript`）
 - 不需要管理者權限
 
 ## 相關

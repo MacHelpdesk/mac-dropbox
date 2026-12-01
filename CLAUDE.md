@@ -58,7 +58,7 @@ mac-dropbox-fix/
 │   ├── skills/dropbox-use/SKILL.md
 │   ├── data/problems.json     # 知識庫
 │   ├── hooks/hooks.json       # 兩個 hook：UserPromptSubmit、PreToolUse(Bash)
-│   └── scripts/dropbox-fix.sh、kb.js、skill-hint.sh、hint.js
+│   └── scripts/dropbox-fix.sh、kb.js、iopolicy.js、skill-hint.sh、hint.js
 ├── tests/test_probe.sh、test_kb.sh、test_local.sh、test_skill_use.sh、test_hooks.sh、test_privacy.sh、fixtures/
 ├── docs/spectra/              # Spectra 的規格與 change
 ├── scripts/                   # 開發用的檢查腳本，不會被安裝
@@ -73,13 +73,14 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 |---|---|---|
 | `plugin/scripts/dropbox-fix.sh` `probe`／`match`／`list`／`show`／`validate` | 量測、比對、讀知識庫 | 不會 |
 | `plugin/scripts/dropbox-fix.sh restart-fileproviderd` | 對目前使用者的 `fileproviderd` 送結束訊號，等新的出現 | 會：所有雲端資料夾短暫重連 |
-| `plugin/scripts/dropbox-fix.sh local-status PATH` | Dropbox 資料夾裡的檔數、僅線上的檔數與大小、剩餘空間 | 不會 |
-| `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載 | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
+| `plugin/scripts/dropbox-fix.sh local-status PATH` | Dropbox 資料夾裡的檔數、僅線上的檔數與大小、剩餘空間、`materialize_policy` | 不會 |
+| `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載；`materialize_policy=off` 時不讀，結束碼 5 | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
 | `plugin/scripts/kb.js` | 由 `dropbox-fix.sh` 呼叫，用 `osascript -l JavaScript` 讀 JSON | 不會 |
+| `plugin/scripts/iopolicy.js` | 由 `dropbox-fix.sh` 呼叫，印出這個程序的 dataless materialization policy（`default`／`off`／`on`／`unknown`）；只讀，不呼叫 `setiopolicy_np` | 不會 |
 | `plugin/scripts/skill-hint.sh prompt`／`bash` | hook 的入口：從 stdin 讀 hook 的輸入，印出零個或一個 JSON 物件，結束碼一律是 0 | 會：在 plugin 的資料目錄寫空的記號檔；`bash` 模式每個 session 會讓一個指令被擋一次 |
 | `plugin/scripts/hint.js` | 由 `skill-hint.sh` 呼叫，解讀 hook 的輸入並判斷；詞表、動詞、路徑的封閉列舉在檔案開頭 | 不會 |
 
-測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`）與 `stat`、`df`、`dd`（`test_local.sh`），不碰真的 daemon 與 Dropbox：
+測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`）與 `stat`、`df`、`dd`、`osascript` 跑 `iopolicy.js` 的那一次（`test_local.sh`），不碰真的 daemon 與 Dropbox：
 
 ```bash
 bash tests/test_probe.sh
@@ -106,12 +107,14 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則與允�
 - **每一行輸出都帶來源**（`shipped` 或 `local`）。skill 靠它決定確認指令能不能直接執行；新增會印出條目的子命令時要帶上。
 - **腳本維持 bash 3.2 相容**（macOS 內建的 `/bin/bash`）：不用關聯陣列、不用 `local -n`。執行期不依賴 `jq`、`python3`、`timeout`，這些 macOS 都沒有內建或不保證存在；`python3` 只出現在 CI 與 `scripts/` 的開發用檢查。
 - **`download` 的每一次讀取都有上限**。讀取在背景跑，`DROPBOX_FIX_READ_WAIT` 秒後 TERM，有上限地等，再 KILL；任何地方都不可以無限期 `wait` 一個讀取（真的佔位檔讀取卡在核心裡時，TERM 不一定馬上生效）。`read_one` 要直接呼叫，不可以放在 `$(...)` 裡：它設定的 `READ_PID` 要留在主 shell，`cleanup` 才結束得了它。
+- **`download` 能不能下載看 `materialize_policy`，不看讀取的錯誤文字**。`off` 時讀取回 `EDEADLK`，錯誤說明會隨語言變，所以先用 `iopolicy.js` 量 policy，`off` 就不讀。不要在腳本裡把 policy 改成 `on` 再讀：2026-12-01 試過一次，讀取卡住約 4 分鐘仍沒下載完，原因沒查出（當天 Dropbox 本身也慢，#16）。`man getiopolicy_np` 寫明 `off` 是系統預設、會從上層程序繼承；量過的程序（Claude Code 的 shell、launchd 起的程序、App 開的終端機）都是 `off`，由誰決定沒查出。文件裡不要寫成「Claude Code 關掉的」，也不要寫成「確定不是 Claude Code」：兩者都沒量過。
 - **僅線上只看 `dataless` flag，不看大小**。佔位檔的 `st_size` 是完整大小。`find` 不加 `-L`；直接給的檔案路徑是 symlink 時拒絕。
 - **`download` 印出的路徑要過 `relative`**：控制字元換成 `?`，否則檔名能在 stdout 多造一行 `key=value`。不要改用 `printf %q`，它會把中文檔名變成跳脫碼。
 - **hook 任何失敗都放行，而且每個 session 最多擋一次**。`skill-hint.sh` 的結束碼一律是 0；先用 noclobber 建立記號檔，建立成功才印出擋下的 JSON。不要把這個順序倒過來，也不要加會讓它在失敗時擋下的路徑。**`skill-hint.sh` 不可以刪記號檔**（依時間清理也不行）：記號被刪，接回來的舊 session 就會被擋第二次。記號目錄只有兩個來源：`DROPBOX_FIX_HINT_DIR`（測試用）與 `CLAUDE_PLUGIN_DATA/hints`，都沒有就什麼都不印。`hooks.json` 的每個 hook 都要有 `timeout`（`PreToolUse` 的預設是 600 秒）。
+- **hook 解開捷徑時只查家目錄底下、指令裡沒寫 `..` 的路徑，逐段讀捷徑（readlink），不查捷徑指向的目標**：指令還沒被核准，查 `/net`、`/Volumes` 這類路徑可能掛載網路磁碟或叫醒外接硬碟，查卡住的 File Provider 會跟著卡住（#17）。捷徑目標裡的 `..` 在逐段走的時候往上一層，不要先對整串字做正規化（`..` 前面那一段可能是捷徑）。上限：16 個捷徑、8192 個字元的指令、32 個路徑。
 - **hook 只比對解碼後的 `prompt`、`tool_input.command`、`cwd`**。原始輸入裡的 `transcript_path` 與 `description` 也可能含 Dropbox；`skill-hint.sh` 對原始輸入做的只是「要不要啟動 `osascript`」的粗篩；原始輸入裡有 `\u00` 加兩個十六進位數字時一律交給 `hint.js`，因為這種跳脫可以把粗篩要找的字藏起來；粗篩之前只用 bash 內建指令（不用 `cat`、`dirname`）。測試用的家目錄是固定的假字串，不可以改回暫存目錄底下的路徑（路徑裡剛好有動詞字樣時，計數的測試會失敗）。
-- **改 `hint.js` 開頭的三個列舉（詞表、動詞、子命令）時**，同時改四處：規格 `skill-trigger-hooks`、`tests/test_hooks.sh`、README〈plugin 會自己做的事〉、CHANGELOG。擋下時的說明文字會影響模型載不載入 skill（實測過兩種寫法，結果不同），改了要用 `claude -p --plugin-dir plugin` 重跑。
-- **`kb.js` 與 `hint.js` 跑在 JXA**：沒有 `console.log` 以外的標準輸出函式，輸出一律走檔案開頭的 `out`／`err`。語法維持 ES5，JXA 對較新的語法支援不一致。
+- **改 `hint.js` 開頭的三個列舉（詞表、動詞、子命令）時**，動詞清單也要改 `skill-hint.sh` 的 `VERB_RE`（`tests/test_hooks.sh` 會比對兩處），並同時改四處：規格 `skill-trigger-hooks`、`tests/test_hooks.sh`、README〈plugin 會自己做的事〉、CHANGELOG。擋下時的說明文字會影響模型載不載入 skill（實測過兩種寫法，結果不同），改了要用 `claude -p --plugin-dir plugin` 重跑。
+- **`kb.js`、`iopolicy.js` 與 `hint.js` 跑在 JXA**：沒有 `console.log` 以外的標準輸出函式，輸出一律走檔案開頭的 `out`／`err`。語法維持 ES5，JXA 對較新的語法支援不一致。
 
 ## Git 流程
 

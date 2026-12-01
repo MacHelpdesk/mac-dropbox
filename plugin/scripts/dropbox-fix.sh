@@ -11,7 +11,8 @@
 #   dropbox-fix.sh validate                check problems.json and the personal additions
 #   dropbox-fix.sh restart-fileproviderd   restart this user's fileproviderd, see below
 #   dropbox-fix.sh local-status PATH       files under PATH, how many are online-only, their
-#                                          size and the free space, one key=value per line
+#                                          size, the free space and whether this process may
+#                                          download (materialize_policy), one key=value per line
 #   dropbox-fix.sh download PATH           read every online-only file under PATH so that
 #                                          File Provider downloads it, see below
 #
@@ -30,7 +31,9 @@
 # ~/Library/CloudStorage. A file is online-only when stat lists the dataless flag; its
 # size is never used for that, because online-only files report their full size.
 # download reads each online-only file, one at a time, so that File Provider downloads
-# it; it modifies, moves and deletes nothing. It refuses to start when the free space is
+# it; it modifies, moves and deletes nothing. It reads nothing when this process may not
+# make File Provider download a file (materialize_policy=off, exit 5): such a read fails
+# at once with "Resource deadlock avoided". It refuses to start when the free space is
 # smaller than the online-only total (exit 4), gives each read DROPBOX_FIX_READ_WAIT
 # seconds (default 300), retries only after a pass that made a file local (at most three
 # passes), and stops at once after three reads in a row time out. Files still online-only
@@ -45,6 +48,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 KB="${DROPBOX_FIX_KB:-$HERE/../data/problems.json}"
 LOCAL_KB="${DROPBOX_FIX_LOCAL_KB:-$HOME/.config/mac-dropbox-fix/problems.local.json}"
 KBJS="$HERE/kb.js"
+IOPOLICY_JS="$HERE/iopolicy.js"
 
 PROVIDER="com.getdropbox.dropbox.fileprovider"
 EXTENSION_PATTERN='DropboxFileProvider\.appex/Contents/MacOS/DropboxFileProvider'
@@ -343,6 +347,18 @@ dropbox_path() { # path
   printf '%s\n' "$phys"
 }
 
+# Whether this process may make File Provider download a file: the value iopolicy.js
+# prints (default, off, on). Anything else, or a failed run, is "unknown". The policy is
+# inherited, so osascript reports the value of the shell running this script.
+materialize_policy() {
+  local v
+  v="$(osascript -l JavaScript "$IOPOLICY_JS" 2>/dev/null)" || v=""
+  case "$v" in
+    default|off|on) printf '%s\n' "$v" ;;
+    *) echo unknown ;;
+  esac
+}
+
 local_status() { # path
   local free phys
   [ -n "${1:-}" ] || usage
@@ -354,6 +370,7 @@ local_status() { # path
   echo "online_only=$ONLINE"
   echo "online_only_bytes=$ONLINE_BYTES"
   [ -n "$free" ] && echo "free_bytes=$free"
+  echo "materialize_policy=$(materialize_policy)"
   return 0
 }
 
@@ -419,6 +436,13 @@ download() { # path
   if [ "$ONLINE" -eq 0 ]; then
     echo "online_only=0"
     return 0
+  fi
+  # With the policy off, the kernel refuses every read of an online-only file with
+  # EDEADLK instead of asking File Provider for it, so reading would only fail.
+  if [ "$(materialize_policy)" = off ]; then
+    echo "materialize_policy=off"
+    echo "this process may not make File Provider download a file (materialize_policy=off): reading an online-only file fails with \"Resource deadlock avoided\"; nothing was read" >&2
+    exit 5
   fi
   free="$(free_bytes "$phys")"
   if [ -z "$free" ]; then

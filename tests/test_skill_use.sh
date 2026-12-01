@@ -114,5 +114,37 @@ verified="$(printf '%s\n' "$copying" | grep -E '\| verified')"
 assert_eq "copying: verified lines name the macOS and Dropbox versions" "" \
   "$(printf '%s\n' "$verified" | grep . | grep -vE 'macOS [0-9][0-9.]*.*Dropbox [0-9][0-9.]*')"
 
+# spec-example: dropbox-use-skill / off hand-off wording
+whole="$(cat "$SKILL")"
+step2="$(section "## Step 2")"
+assert_has   "off: the skill names materialize_policy=off" "materialize_policy=off" "$whole"
+assert_has   "off: Step 2 handles materialize_policy=off"  "materialize_policy=off" "$step2"
+assert_has   "off: Step 2 gives the user the Finder offline step" "設為離線存取" \
+  "$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
+assert_eq    "off: the download exit-code table has a row for 5" 1 \
+  "$(rows "$(section "## Step 3")" | grep -c '^| 5 |')"
+assert_lacks "off: no unconditional claim that a plain read downloads" \
+  "一般的讀取本來就會讓那個檔案下載" "$whole"
+
+# spec-example: dropbox-use-skill / measured wording only
+README="$REPO_ROOT/README.md"
+readme="$(cat "$README")"
+for f in "$SKILL" "$README"; do
+  for bad in "從 Claude Code 繼承" "關掉了僅線上檔的自動下載"; do
+    assert_lacks "measured: ${f##*/} does not attribute the policy to Claude Code ($bad)" "$bad" "$(cat "$f")"
+  done
+done
+# spec-example: dropbox-use-skill / the description names the error and attribution is checked by pattern
+assert_has "description: names Resource deadlock avoided" "Resource deadlock avoided" "$(grep -m1 '^description:' "$SKILL")"
+for f in "$SKILL" "$README"; do
+  hit="$(grep -nE 'Claude Code[^。]{0,20}(繼承|關掉|關閉|沿用)' "$f" | head -1)"
+  assert_eq "measured: ${f##*/} has no Claude Code attribution pattern" "" "$hit"
+done
+open_row="$(rows "$(section "## 驗證到哪裡")" | grep '`open`')"
+assert_has   "measured: the open row says it was tried" "試過一次" "$open_row"
+assert_lacks "measured: the open row does not say untried" "未試" "$open_row"
+assert_lacks "measured: the skill has no unconditional read-downloads sentence" "讀它會觸發下載" "$whole"
+assert_lacks "measured: the README has no unconditional read-downloads sentence" "讀它才會下載" "$readme"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

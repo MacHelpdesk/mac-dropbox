@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.5.0 — 2026-12-02
+
+在 Claude Code 裡讀不到 Dropbox 的僅線上檔時，量得出原因，也知道接下來怎麼做（#16）。從 Claude Code 的 Bash 工具讀僅線上的檔，會立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒就失敗（量過一次）。發出讀取的程序，macOS 的 I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` 是 `OFF`：讀僅線上的檔不會讓 Dropbox 下載。`OFF` 是系統預設（`man getiopolicy_np`），會從上層程序繼承；Claude Code 的 Bash 工具與 launchd 起的一般程序量到的都是它。哪些程序會是 `ON`、由什麼決定，沒有量到。
+
+### Scripts
+
+- `dropbox-use` 的描述加上「讀 Dropbox 資料夾裡的檔案遇到 Resource deadlock avoided 時也用」。
+- 新增 `plugin/scripts/iopolicy.js`：印出這個程序的 policy，`default`、`off`、`on` 或 `unknown`。只讀，不改 policy。
+- `local-status` 多印最後一行 `materialize_policy=<值>`。
+- `download` 遇到 `materialize_policy=off` 時一個檔都不讀，印出 `materialize_policy=off`，結束碼 5。其他值照原本的流程。
+
+### Skill
+
+- `dropbox-use`：「只讀一兩個檔案時，一般的讀取本來就會讓檔案下載」改成依 `materialize_policy` 分開說：`off` 時讀取立刻失敗（已實測），不是 `off` 時，`man getiopolicy_np` 只寫 ON 會讓這個程序能 materialize dataless 檔（讀取會不會下載完沒有實測）。量到 `off` 時不跑 `download`，請使用者在 Finder「設為離線存取」，下載完再量一次。結束碼表加上 5。
+
+### 試過、沒有採用的做法
+
+- 程序自己把 policy 改成 `on` 再讀：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出；當天由 App 開檔也慢，可能只是 Dropbox 慢（試過一次）。
+- 用 `launchctl submit` 從 launchd 另起一個程序讀：回 `Operation not permitted`（試過一次）。
+- 交給 `open`（LaunchServices）由 App 開檔（試過一次）：第一個僅線上檔約 2 分鐘內可讀；第二個在 10 分鐘以上之後那次量測時已下載，中間沒量，是不是 App 開檔觸發的沒有確定。會在使用者的桌面開 App，這一版不用；要不要提供由維護者決定（#18）。
+
+### 實測範圍
+
+macOS 27.3、Dropbox 281.3.5423，2026-12-01。
+
+- 已實測：從 Claude Code 讀僅線上的檔立刻回 `Resource deadlock avoided`，直接讀取在兩個 session 各一次，`download` 每個檔約 1 秒失敗只在第一個 session 量過。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有這個錯誤，也沒量 policy。
+- 已實測：Claude Code 的 shell（兩個 session）、launchd 起的程序、由 App 啟動的終端機裡的 shell，policy 都是 `off`。已實測一次：`local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束，檔案仍是僅線上。
+- 未驗證：`off` 時在 Finder「設為離線存取」能把檔案下載下來；`on` 時讀取能不能下載完；哪些程序會是 `on`。
+- 只在測試裡驗過：`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 43 項。
+
+## 0.4.0 — 2026-12-02
+
+對話一提到 Dropbox 就讓 Claude 知道這個 plugin 的兩個 skill；讀取類指令與經由捷徑進到 Dropbox 資料夾的路徑也會被認出（#17）。2026-12-01 的實例：Claude 經由一個指向 Dropbox 資料夾的捷徑，用 `cat` 與 `pdftotext` 讀檔，指令裡沒有 `dropbox` 字樣，hook 沒有出聲。
+
+### Hook
+
+- `UserPromptSubmit`：訊息提到 Dropbox、但沒有「卡住、不同步」這一類的詞時，附上一段說明，列出 `dropbox-fix` 與 `dropbox-use` 各自什麼時候用。每個 session 最多一次；使用者已經用 `/mac-dropbox-fix:…` 叫出 skill 時不附。
+- `PreToolUse`（Bash）：動詞清單加上讀取的 `cat`、`head`、`tail`、`less`、`more`、`pdftotext`、`pdfinfo`、`textutil`、`unzip`、`shasum`、`md5`；擋下時的說明涵蓋讀取。
+- 指令裡的路徑與工作目錄，解開捷徑後落在 Dropbox 資料夾裡也算。只查家目錄底下、指令裡沒寫 `..` 的路徑，最多 32 個，超過 8192 個字元的指令不查；逐段讀捷徑、不查捷徑指向的目標，捷徑目標裡的 `..` 照路徑往上一層（相對捷徑 `../Library/CloudStorage/Dropbox/…` 會被認出），結果離開家目錄、或要經過超過 16 個捷徑就不算：指令還沒被核准，查其他路徑可能掛載網路磁碟、叫醒外接硬碟，或卡在出問題的 File Provider 上。
+
+### Scripts
+
+- `skill-hint.sh` 的粗篩：Bash 那一半改成以整個字比對動詞（bash 內建的 `[[ =~ ]]`），不再要求輸入含 `dropbox`；記號檔的提前結束改成依模式。
+- 記號檔多一種 `prime`。
+
+### 實測範圍
+
+macOS 27.3，2026-12-02。
+
+- 已實測：成本。第一步就結束約 5.5 ms；要用 `osascript` 時約 51 ms；被擋過之後約 5.8 ms（各 10 次平均）。
+- 只在測試裡驗過：判斷規則與記號檔（`tests/test_hooks.sh`）。
+- 未驗證：新的說明文字會不會讓模型載入 skill（沒有用 `claude -p --plugin-dir plugin` 重跑）；從 marketplace 安裝後的行為。
+
 ## 0.3.0 — 2026-11-18
 
 plugin 帶兩個 hook，在用得上 skill 的時候告訴 Claude（#9）。裝了很多 skill 的機器上，skill 清單只剩名稱，兩個 skill 幾乎不會自己被載入。
