@@ -113,7 +113,6 @@ function ownScript(command) {
   return viaName ? skillOf(viaName) : 'using-fix';
 }
 
-var DROPBOX_MARK = 'Library/CloudStorage/Dropbox';
 var DOTDOT = /(^|\/)\.\.(\/|$)/;
 var MAX_LINK_HOPS = 16;
 
@@ -125,16 +124,20 @@ var MAX_LINK_HOPS = 16;
 // the last component resolved so far (that path holds no links, so this is what the kernel
 // does). The walk ends without counting when it would leave the home directory or follow
 // more than MAX_LINK_HOPS links. Looking a target up could mount a network share, wake a
-// disk, or block on a stuck File Provider domain. The walk stops once inside a Dropbox folder.
+// disk, or block on a stuck File Provider domain. Nothing under Library/CloudStorage is read
+// as a link: inside a Dropbox folder the rest of the path is walked without reading links (so
+// `..` can still take it back out), and another provider's folder ends the walk. The path
+// counts when the walk ends inside a Dropbox folder.
 function reachesDropbox(path, home) {
   var fm = $.NSFileManager.defaultManager;
   var cur = home;
   var hops = 0;
+  var cloud = home + '/Library/CloudStorage';
+  var dropboxRoot = cloud + '/Dropbox';
   var rest, comp, next, target;
   if (!home || path.indexOf(home + '/') !== 0 || DOTDOT.test(path)) { return false; }
   rest = path.substring(home.length + 1).split('/');
   while (rest.length > 0) {
-    if (cur.indexOf(DROPBOX_MARK) !== -1) { return true; }
     comp = rest.shift();
     if (comp === '' || comp === '.') { continue; }
     if (comp === '..') {
@@ -143,6 +146,13 @@ function reachesDropbox(path, home) {
       continue;
     }
     next = cur + '/' + comp;
+    // Nothing under Library/CloudStorage is read as a link: inside a Dropbox folder the walk
+    // goes on without reading links, and another provider ends it.
+    if (next.indexOf(cloud + '/') === 0) {
+      if (next.indexOf(dropboxRoot) !== 0) { return false; }
+      cur = next;
+      continue;
+    }
     target = fm.destinationOfSymbolicLinkAtPathError(next, $());
     if (target.isNil()) { cur = next; continue; }
     hops += 1;
@@ -156,7 +166,7 @@ function reachesDropbox(path, home) {
       rest = target.split('/').concat(rest);
     }
   }
-  return cur.indexOf(DROPBOX_MARK) !== -1;
+  return cur.indexOf(dropboxRoot) === 0;
 }
 
 // Whether a word of the command that contains a slash, or the cwd, reaches a Dropbox

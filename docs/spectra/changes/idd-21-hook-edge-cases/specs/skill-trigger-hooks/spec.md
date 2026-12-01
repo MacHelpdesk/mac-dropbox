@@ -103,7 +103,7 @@ For the Bash decision, `hint.js` SHALL treat a word of the command that contains
 
 ##### Example: walking inside Library/CloudStorage and other link-walk cases
 
-- **GIVEN** the home directory `H` of the previous Example, plus a link `H/Documents/abs2` to the absolute path `H/Library/CloudStorage/Dropbox/proj`, a link `H/Documents/out2` to `../Library/CloudStorage/Dropbox/proj/../../../../..`, and a link `H/Documents/gd` to `../Library/CloudStorage/OtherDrive/x`
+- **GIVEN** the home directory `H` of the previous Example, plus a link `H/Documents/abs2` to the absolute path `H/Library/CloudStorage/Dropbox/proj`, a link `H/Documents/out2` to `../Library/CloudStorage/Dropbox/proj/../../../../..`, a link `H/Documents/gd` to `../Library/CloudStorage/OtherDrive/x`, and a link `H/Documents/gd2` to `../Library/CloudStorage/OtherDrive/../Dropbox/proj`
 - **WHEN** the Bash commands below are given with cwd `H`, home `H` and an empty marker directory each
 - **THEN** the outputs are as listed
 
@@ -114,3 +114,4 @@ For the Bash decision, `hint.js` SHALL treat a word of the command that contains
 | cat H//Documents/rel/a.txt | deny |
 | cat H/Documents/out2/a.txt | nothing |
 | cat H/Documents/gd/a.txt | nothing |
+| cat H/Documents/gd2/a.txt | nothing |

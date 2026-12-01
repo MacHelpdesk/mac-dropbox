@@ -20,7 +20,8 @@
 # Stage one is this file: in prompt mode, when the raw input does not mention dropbox, and
 # in bash mode, when no listed verb appears as a whole word, it exits without starting
 # another process. It also exits early when the session already has every marker its mode
-# could create. Input that carries
+# could create, unless the input starts a plugin slash command or runs dropbox-fix.sh (those
+# have to record their marker). Input that carries
 # \u00 and two hexadecimal digits always goes on, because such an escape can hide a letter
 # of those words. Stage two is
 # hint.js, which parses the JSON and matches decoded fields only.
@@ -44,7 +45,7 @@ HERE="${0%/*}"
 INPUT=""
 IFS= read -r -d '' INPUT
 
-VERB_RE='(^|[^A-Za-z0-9_]|\\[ntr])(cp|mv|rsync|ditto|tar|zip|cat|head|tail|less|more|pdftotext|pdfinfo|textutil|unzip|shasum|md5)([^A-Za-z0-9_]|$)'
+VERB_RE='(^|[^A-Za-z0-9_]|\\[ntrf])(cp|mv|rsync|ditto|tar|zip|cat|head|tail|less|more|pdftotext|pdfinfo|textutil|unzip|shasum|md5)([^A-Za-z0-9_]|$)'
 case "$INPUT" in
   *'\u00'[0-9A-Fa-f][0-9A-Fa-f]*) ;;
   *)
@@ -74,10 +75,11 @@ fi
 SID_RE='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"'
 if [[ $INPUT =~ $SID_RE ]]; then
   QUICK="${BASH_REMATCH[1]}"
-  # A plugin slash command or a run of dropbox-fix.sh has to reach hint.js to record its
-  # marker, so it never takes the quick exit.
+  # A plugin slash command (at the start of a JSON string value, so a path such as
+  # skills/dropbox-use does not match) or a run of dropbox-fix.sh has to reach hint.js to
+  # record its marker, so it never takes the quick exit.
   case "$INPUT" in
-    *'/mac-dropbox-fix:'*|*'/dropbox-fix'*|*'/dropbox-use'*|*'dropbox-fix.sh'*) ;;
+    *'"/mac-dropbox-fix:'*|*'"/dropbox-fix'*|*'"/dropbox-use'*|*'dropbox-fix.sh'*) ;;
     *)
       if [ "$MODE" = bash ]; then
         [ -e "$MARK_DIR/$QUICK.use" ] && exit 0
