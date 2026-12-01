@@ -8,7 +8,7 @@
 
 ### Requirement: The check flags email addresses outside the example domains
 
-`scripts/check-privacy.sh` SHALL search every tracked text file (except itself) for email addresses of the form local part, `@`, and a domain. The local part SHALL be one or more RFC 5322 atext characters (letters, digits and ``!#$%&'*+/=?^_`{|}~-``) or dots. The domain SHALL be taken as whole labels: one or more labels of letters, digits and hyphens each followed by a dot, then a top-level label of two or more letters that is not followed by a letter, a digit or a hyphen. A string whose last label is not all letters, or that has no top-level label, such as `user@localhost`, is not an address. Every address whose complete domain is not `example.com`, `example.org`, `example.net` or a subdomain of one of them, compared case-insensitively, SHALL make the check print a block headed `email address:` that lists each such address as `file:line:address`, and SHALL make it exit 1. The script SHALL judge each address on a line on its own, in either order, so an address at an example domain does not hide another address on the same line, and an example domain in a file's path does not hide an address in that file. The result SHALL NOT depend on git's colour configuration.
+`scripts/check-privacy.sh` SHALL search every tracked text file (except itself) for email addresses of the form local part, `@`, and a domain. The local part SHALL be one or more RFC 5322 atext characters (letters, digits and ``!#$%&'*+/=?^_`{|}~-``) or dots. The domain SHALL be taken as whole labels: one or more labels of letters, digits and hyphens each followed by a dot, then a top-level label of two or more letters that is not followed by a letter, a digit, a hyphen, or a dot that is itself followed by a letter, a digit or a hyphen. Punctuation after the top-level label (such as a sentence-ending dot, `,` or `>`) is not part of the address. A string whose last label is not all letters, or that has no top-level label, such as `user@localhost`, is not an address. Every address whose complete domain is not `example.com`, `example.org`, `example.net` or a subdomain of one of them, compared case-insensitively, SHALL make the check print a block headed `email address:` that lists each such address as `file:line:address`, and SHALL make it exit 1. The script SHALL judge each address on a line on its own, in either order, so an address at an example domain does not hide another address on the same line, and an example domain in a file's path does not hide an address in that file. The result SHALL NOT depend on git's colour configuration.
 
 #### Scenario: a real address fails the check
 
@@ -58,6 +58,10 @@
 | the local part `user`, `@`, and `EXAMPLE.COM` in capitals | 0 | example domains compare case-insensitively |
 | the local part `x`, `@`, and `Sub.Example.Org` in mixed case | 0 | subdomain, mixed case |
 | the local part `u`, `@`, and a domain `host.` followed by `test123` | 0 | the last label has digits, so this is not an address |
+| the local part `u`, `@`, and a domain `host.ab.` followed by `test123` | 0 | the last label has digits; `host.ab` is not taken as the domain |
+| the local part `u`, `@`, and `example.com`, then `.` and the end of the line | 0 | a sentence dot after an example address |
+| the local part `u`, `@`, and `example.com` inside `<` and `>`, then `,` | 0 | punctuation around an example address |
+| the local part `u`, `@`, and `gmail.com`, then `.` and the end of the line | 1 | a sentence dot after a real address |
 | an address at `example.com.evil.tw` or at `example.community` | 1 | the complete domain is not an example domain |
 
 ##### Example: git colour configuration does not change the result
