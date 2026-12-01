@@ -59,7 +59,7 @@ mac-dropbox-fix/
 │   ├── data/problems.json     # 知識庫
 │   ├── hooks/hooks.json       # 兩個 hook：UserPromptSubmit、PreToolUse(Bash)
 │   └── scripts/dropbox-fix.sh、kb.js、iopolicy.js、skill-hint.sh、hint.js
-├── tests/test_probe.sh、test_kb.sh、test_local.sh、test_skill_use.sh、test_hooks.sh、fixtures/
+├── tests/test_probe.sh、test_kb.sh、test_local.sh、test_skill_use.sh、test_hooks.sh、test_privacy.sh、fixtures/
 ├── docs/spectra/              # Spectra 的規格與 change
 ├── scripts/                   # 開發用的檢查腳本，不會被安裝
 └── README.md、CLAUDE.md、AGENTS.md、CHANGELOG.md、LICENSE
@@ -88,11 +88,13 @@ bash tests/test_kb.sh
 bash tests/test_local.sh       # local-status、download
 bash tests/test_skill_use.sh   # dropbox-use 的四張表與複製標籤
 bash tests/test_hooks.sh       # hook 腳本、hooks.json、文件裡對 hook 的說明
+bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則與允許值
 ```
 
 ## 紀律
 
 - **隱私**：這是公開 repo。`fileproviderctl dump` 會印出 domain 的 UUID 與家目錄底下的路徑，這些都不寫進任何檔案。`tests/fixtures/` 的 dump 是手寫的合成檔，UUID 一律是全零，路徑沒有使用者名稱；不要把真實的 dump 貼進來再改。使用者的條目與紀錄只存在他自己的 `~/.config/mac-dropbox-fix/`。
+- **Spectra 會把 git 的信箱寫進 `.openspec.yaml`**（`created_by`、`archived_by` 寫成「名字 <信箱>」，信箱取自 git 的 `user.email`），Spectra 自己的設定沒有選項可以關掉。每次 `spectra new change` 或 `spectra archive` 之後，把信箱拿掉、只留名字；`scripts/check-privacy.sh` 會擋下忘了拿掉的（MacHelpdesk/mac-dropbox-fix#12）。它只看 git 追蹤的檔案，新檔要先 `git add` 再跑。封存的檔案在 `archive/` 底下，先跑 `/archive-first:archived-unlock`，改完重新上鎖。
 - **只寫實測過的行為**：知識庫每筆條目與每個解法都有 `evidence`，只有三種值。只有真的做過、再量一次確認解決的才寫 `verified`，並寫上日期與版本。README、skill、CHANGELOG 各有一張「驗證到哪裡」的表，改了行為就三處一起改。
 - **動作的界線寫在各 skill 的〈行為界線〉**，每個 skill 各有四張封閉列舉的表。知識庫解法的 `class` 只有 `direct`、`ask`、`user`，`kb.js` 的 `validate` 會擋其他值。
 - **新增一個 `class` 是 `direct` 或 `ask` 的解法時**，同時改三處：`problems.json`、skill〈行為界線〉對應的那張表、README。只改 JSON，skill 的表會比 JSON 嚴，那個解法實際上不會被執行。
