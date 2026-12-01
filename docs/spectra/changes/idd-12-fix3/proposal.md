@@ -1,6 +1,6 @@
 ## Why
 
-The verify of MacHelpdesk/mac-dropbox-fix#12 after fix round 2 found that the email rule still cuts a domain short when a dot follows a two-letter label: `u@host.ab.test123` is reported as `u@host.ab`, although its last label has digits and so it is not an address. The requirement's wording allows that reading ("a top-level label ... not followed by a letter, a digit or a hyphen" says nothing about a dot). It also found that no test covers an example address followed by punctuation, so removing the step that strips the character after the top-level label left every test passing.
+The verify of MacHelpdesk/mac-dropbox-fix#12 after fix round 2 found that the email rule still cuts a domain short when a dot follows a two-letter label: a local part, `@`, and the domain `host.ab.test123` is reported with the domain cut at `host.ab`, although the last label has digits and so it is not an address. The requirement's wording allows that reading ("a top-level label ... not followed by a letter, a digit or a hyphen" says nothing about a dot). It also found that no test covers an example address followed by punctuation, so removing the step that strips the character after the top-level label left every test passing.
 
 ## What Changes
 

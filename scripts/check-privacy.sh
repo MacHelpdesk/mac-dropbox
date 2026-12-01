@@ -9,7 +9,7 @@
 #   1. a full IPv4 address in a private range (10/8, 172.16/12, 192.168/16, 169.254/16)
 #   2. an absolute home path (/Users/<name>/ or /home/<name>/)
 #   3. a UUID other than 00000000-0000-0000-0000-000000000000
-#   4. an email address, except at the RFC 2606 example domains (example.com, example.org,
+#   4. an email address, except at the three example domains (example.com, example.org,
 #      example.net and their subdomains, in any letter case). The local part is RFC 5322
 #      atext and dots; the domain is taken as whole labels, so a top-level label that runs
 #      into digits is not an address and is not cut short. Spectra writes `created_by` and `archived_by` as
@@ -26,9 +26,11 @@ PRIVATE_IP='(^|[^0-9.])(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-
 HOME_PATH='/(Users|home)/[A-Za-z0-9._-]+/'
 UUID='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
 ZERO_UUID='00000000-0000-0000-0000-000000000000'
-# the match takes one character past the top-level label (or the end of the line), so the
-# label is never cut short; that character is removed before the example check
-EMAIL="[A-Za-z0-9.!#\$%&'*+/=?^_\`{|}~-]+@([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}([^A-Za-z0-9-]|\$)"
+# the match takes what follows the top-level label: an optional dot, then one character that
+# cannot continue a label (or the end of the line). So a label is never cut short, and a dot
+# counts as an end only when no label follows it (u@host.ab.test123 is not an address). That
+# trailing punctuation is removed before the example check.
+EMAIL="[A-Za-z0-9.!#\$%&'*+/=?^_\`{|}~-]+@([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}(\\.?([^A-Za-z0-9.-]|\$))"
 EXAMPLE_EMAIL='@([A-Za-z0-9-]+\.)*example\.(com|org|net)$'
 
 found=0
@@ -54,7 +56,7 @@ fi
 # the example pattern is anchored at the end of each `path:line:address` output line, so an
 # example domain in a file's path cannot hide a real address inside that file
 emails="$(git grep --no-color -n -I -o -E "$EMAIL" -- . ':(exclude)scripts/check-privacy.sh' 2>/dev/null \
-  | sed -E 's/[^A-Za-z0-9-]$//' | grep -viE "$EXAMPLE_EMAIL")"
+  | sed -E 's/[^A-Za-z]+$//' | grep -viE "$EXAMPLE_EMAIL")"
 if [ -n "$emails" ]; then
   printf 'email address:\n%s\n\n' "$emails"
   found=1
