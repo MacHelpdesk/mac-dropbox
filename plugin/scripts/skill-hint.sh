@@ -91,7 +91,10 @@ if [[ $INPUT =~ $SID_RE ]]; then
   fi
 fi
 
-VERDICT_LINE="$(printf '%s' "$INPUT" | osascript -l JavaScript "$HERE/hint.js" "$MODE" "${HOME:-}" 2>/dev/null)" || exit 0
+# Absolute paths, not PATH: a project-writable PATH entry could stand in for them and read
+# the hook input (#11). DROPBOX_FIX_OSASCRIPT exists for the tests.
+OSASCRIPT="${DROPBOX_FIX_OSASCRIPT:-/usr/bin/osascript}"
+VERDICT_LINE="$(printf '%s' "$INPUT" | "$OSASCRIPT" -l JavaScript "$HERE/hint.js" "$MODE" "${HOME:-}" 2>/dev/null)" || exit 0
 VERDICT="${VERDICT_LINE%% *}"
 SESSION="${VERDICT_LINE#* }"
 
@@ -101,7 +104,7 @@ esac
 
 # Creates the marker for one skill. Succeeds only when this call created it.
 mark() { # fix|use|prime
-  mkdir -p "$MARK_DIR" 2>/dev/null || return 1
+  /bin/mkdir -p "$MARK_DIR" 2>/dev/null || return 1
   [ -d "$MARK_DIR" ] || return 1
   # noclobber refuses only an existing regular file; a symbolic link or a pipe at the
   # marker path would otherwise count as newly created.

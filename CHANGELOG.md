@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.1 — 2026-12-02
+
+hook 認得的指令寫法（#11）。
+
+### Hook
+
+- 認得：程式名稱用引號包住（`"/bin/cp"`）或前面加反斜線（`\cp`）、Dropbox 路徑後面直接接萬用字元、Dropbox 路徑的大小寫與實際不同（APFS 預設不分大小寫）、用 `sh -c`／`bash -c`／`zsh -c` 執行的 `dropbox-fix.sh`（算已經在用 skill）。
+- `skill-hint.sh` 用絕對路徑執行 `/usr/bin/osascript` 與 `/bin/mkdir`，不經過 `PATH`。
+- 不改、寫明為邊界：同一行既執行 `dropbox-fix.sh` 又複製時整行放行；參數或訊息文字裡的動詞也算命令位置（收窄會漏掉 `sudo cp`）。
+
+### 實測範圍
+
+- 只在測試裡驗過：`tests/test_hooks.sh` 140 項。
+
 ## 0.8.0 — 2026-12-02
 
 ### Scripts

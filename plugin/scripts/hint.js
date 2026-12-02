@@ -63,31 +63,35 @@ function promptVerdict(prompt) {
 }
 
 // A verb counts at a command position: at the start, or after whitespace, a separator,
-// an opening parenthesis, a backquote or a quote. An absolute path may stand in front of it
-// there, so /bin/cp counts; scp does not, and neither does the last segment of ~/Dropbox/tar.
+// an opening parenthesis, a backquote or a quote. An absolute path and a backslash may stand
+// in front of it there, so /bin/cp and \cp count, and a closing quote may follow it, so a
+// quoted "/bin/cp" counts; scp does not, and neither does the last segment of ~/Dropbox/tar.
 function hasVerb(command) {
-  var pattern = new RegExp('(^|[\\s;&|(`"\'])(/[^\\s;&|()`"\']*/)?(' + VERBS.join('|') + ')(\\s|$)');
+  var pattern = new RegExp('(^|[\\s;&|(`"\'])\\\\?(/[^\\s;&|()`"\']*/)?(' + VERBS.join('|') + ')["\']?(\\s|$)');
   return pattern.test(command);
 }
 
-// A Dropbox path form ends at a slash, whitespace, a quote, a shell separator, or the end.
+// A Dropbox path form ends at a slash, whitespace, a quote, a shell separator, a wildcard,
+// or the end. Letter case does not matter: the home volume is usually case-insensitive.
 function namesDropbox(command, home) {
-  var after = '(/|\\s|["\']|[;)|&<>`]|$)';
+  var after = '(/|\\s|["\']|[;)|&<>`*?[]|$)';
   var forms = ['~/Dropbox', '\\$HOME/Dropbox', '\\$\\{HOME\\}/Dropbox'];
   var i;
-  if (command.indexOf('Library/CloudStorage/Dropbox') !== -1) { return true; }
+  if (command.toLowerCase().indexOf('library/cloudstorage/dropbox') !== -1) { return true; }
   if (home) { forms.push(escapeRegExp(home) + '/Dropbox'); }
   for (i = 0; i < forms.length; i++) {
-    if (new RegExp(forms[i] + after).test(command)) { return true; }
+    if (new RegExp(forms[i] + after, 'i').test(command)) { return true; }
   }
   return false;
 }
 
 function insideDropbox(cwd, home) {
   if (!cwd) { return false; }
-  if (cwd.indexOf('Library/CloudStorage/Dropbox') !== -1) { return true; }
+  var low = cwd.toLowerCase(), root;
+  if (low.indexOf('library/cloudstorage/dropbox') !== -1) { return true; }
   if (!home) { return false; }
-  return cwd === home + '/Dropbox' || cwd.indexOf(home + '/Dropbox/') === 0;
+  root = (home + '/Dropbox').toLowerCase();
+  return low === root || low.indexOf(root + '/') === 0;
 }
 
 // Whether the command runs the plugin's own script, and for which skill. Running means the
@@ -105,8 +109,10 @@ function ownScript(command) {
   var shell = '(?:(?:/bin/)?(?:ba|z)?sh\\s+)?';
   var skillOf = function (match) { return USE_SUBCOMMANDS.indexOf(match[1]) !== -1 ? 'using-use' : 'using-fix'; };
   var ran = new RegExp(position + env + shell + token + sub + end).exec(command);
+  var viaC = new RegExp(position + env + '(?:/bin/)?(?:ba|z)?sh\\s+-c\\s+["\']\\s*[^\\s"\'=;&|()`]*dropbox-fix\\.sh' + sub + '(?=\\s|$|[;&|)"\'])').exec(command);
   var assigned, viaName;
   if (ran) { return skillOf(ran); }
+  if (viaC) { return skillOf(viaC); }
   assigned = new RegExp(position + '([A-Za-z_][A-Za-z0-9_]*)=' + token + end).exec(command);
   if (!assigned) { return ''; }
   viaName = new RegExp(position + env + shell + '"?\\$\\{?' + assigned[1] + '\\}?"?' + sub + end).exec(command);
