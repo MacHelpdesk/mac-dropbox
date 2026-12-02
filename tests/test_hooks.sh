@@ -50,7 +50,8 @@ jesc() {
   local s
   s="$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   s="${s//$LINE_BREAK/\\n}"
-  printf '%s' "${s//$(printf '\t')/\\t}"
+  s="${s//$(printf '\t')/\\t}"
+  printf '%s' "${s//$(printf '\f')/\\f}"
 }
 
 prompt_json() { # session prompt cwd [transcript]
@@ -472,6 +473,41 @@ h3_case nothing "cat $H3/Documents/../Documents/rel/a.txt"
 fresh
 OUT="$(printf '%s' "$(bash_json s1 "cat $LONGWORD a.txt" "$H3/Documents/rel")" | HOME="$H3" DROPBOX_FIX_HINT_DIR="$MARK" perl -e 'alarm shift; exec @ARGV' 20 /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
 assert_eq "link: long command, cwd a link into Dropbox -> deny" "deny/0" "$(kind)/$RC"
+
+# --- spec-example: skill-trigger-hooks / quick-exit exemption and the form-feed boundary
+ex_case() { # name mode json markers-before expected-kind expected-markers expected-count
+  fresh
+  local m; for m in $4; do : > "$MARK/s1.$m"; done
+  rm -f "$STUB_COUNT/count"
+  OUT="$(printf '%s' "$3" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" "$2" 2>/dev/null)"
+  local c=0; [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
+  assert_eq "exemption: $1" "$5 / $6 / $7" "$(kind) / $(markers) / $c"
+}
+FF="$(printf '\f')"
+ex_case "/dropbox-use after fix and prime records use" prompt "$(prompt_json s1 '/dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
+ex_case "/dropbox-fix after prime and use records fix"  prompt "$(prompt_json s1 '/dropbox-fix' "$THOME")" "prime use" nothing "fix prime use" 1
+ex_case "a cwd under skills/dropbox-use takes the quick exit" bash "$(bash_json s1 'cat notes.txt' "$THOME/skills/dropbox-use")" "use" nothing "use" 0
+ex_case "a slash command after a leading space records use" prompt "$(prompt_json s1 ' /dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
+ex_case "a verb after a form feed is refused" bash "$(bash_json s1 "x=1;${FF}cat ~/Dropbox/a.txt" "$THOME")" "" deny "use" 1
+
+# --- spec-example: skill-trigger-hooks / walking inside Library/CloudStorage and other link-walk cases
+ln -s "$H3/Library/CloudStorage/Dropbox/proj" "$H3/Documents/abs2"
+ln -s ../Library/CloudStorage/Dropbox/proj/../../../../.. "$H3/Documents/out2"
+ln -s ../Library/CloudStorage/OtherDrive/x "$H3/Documents/gd"
+ln -s ../Library/CloudStorage/OtherDrive/../Dropbox/proj "$H3/Documents/gd2"
+h3_case deny    "cat $H3/Documents/abs2/a.txt"
+h3_case deny    "cat $H3/./Documents/rel/a.txt"
+h3_case deny    "cat $H3//Documents/rel/a.txt"
+h3_case nothing "cat $H3/Documents/out2/a.txt"
+h3_case nothing "cat $H3/Documents/gd/a.txt"
+h3_case nothing "cat $H3/Documents/gd2/a.txt"
+mkdir -p "$H3/Library/CloudStorage/Dropbox-Personal/p"
+ln -s ../Library/CloudStorage/Dropbox/proj/../../../../Documents "$H3/Documents/back"
+ln -s ../Library/CloudStorage/Dropbox-Personal/p "$H3/Documents/pers"
+h3_case nothing "cat $H3/Documents/back/a.txt"
+h3_case deny    "cat $H3/Documents/pers/a.txt"
+mkdir -p "$H3/Library/CloudStorage/OtherDrive"; ln -s ../Dropbox/proj "$H3/Library/CloudStorage/OtherDrive/L"
+h3_case nothing "cat $H3/library/cloudstorage/OtherDrive/L/a.txt"
 
 # The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
 js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"

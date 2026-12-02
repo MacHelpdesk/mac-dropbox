@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.1 — 2026-12-02
+
+hook 的邊角（#21，#17 三輪 verify 留下的項目）。
+
+### Hook
+
+- 提前結束的例外只認 JSON 字串值開頭的 slash 指令（`"/mac-dropbox-fix:`、`"/dropbox-fix`、`"/dropbox-use`）與 `dropbox-fix.sh`（引號與斜線之間可以有空白或 `\n` 這類跳脫，與 `hint.js` 一致）；工作目錄在 `…/skills/dropbox-use` 這類路徑時不再多跑一次 `osascript`。
+- 原始 JSON 的 `\f` 也算字邊界。
+- 解開捷徑時，`~/Library/CloudStorage` 底下的路徑（不分大小寫）一律不讀捷徑：進了 Dropbox 資料夾之後只做字串上的處理（`..` 往上一層，結果要仍在家目錄底下、在 Dropbox 資料夾裡才算），其他雲端服務的資料夾直接不算。捷徑目標走進 Dropbox 資料夾後又離開家目錄的，不再算數。
+
+### Spec
+
+- requirement「input without the word dropbox starts no second process」改名為「input without a word the mode looks for starts no second process」（bash 模式看的是動詞）。
+
+### 實測範圍
+
+- 只在測試裡驗過：`tests/test_hooks.sh` 131 項。
+- 未驗證：說明文字會不會讓模型載入 skill（#23）。
+
 ## 0.5.0 — 2026-12-02
 
 在 Claude Code 裡讀不到 Dropbox 的僅線上檔時，量得出原因，也知道接下來怎麼做（#16）。從 Claude Code 的 Bash 工具讀僅線上的檔，會立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒就失敗（量過一次）。發出讀取的程序，macOS 的 I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` 是 `OFF`：讀僅線上的檔不會讓 Dropbox 下載。`OFF` 是系統預設（`man getiopolicy_np`），會從上層程序繼承；Claude Code 的 Bash 工具與 launchd 起的一般程序量到的都是它。哪些程序會是 `ON`、由什麼決定，沒有量到。
