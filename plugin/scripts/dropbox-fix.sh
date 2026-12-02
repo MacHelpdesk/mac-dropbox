@@ -466,9 +466,12 @@ download() { # path
   # Another pass runs only while fewer than three have run and the last one made a
   # file local; otherwise it would repeat the same reads. Three timed-out reads in a
   # row look like an offline Mac: the run stops at once and the rest stays unread.
+  # Three reads in a row that fail within two seconds without making the file local
+  # mean Dropbox is refusing them (#6): going on would only fail every file the same way.
   cp "$TMPD/online" "$TMPD/todo"
   pass=0
   timeouts=0
+  fast=0
   stopped=""
   while [ "$pass" -lt 3 ]; do
     pass=$((pass + 1))
@@ -497,7 +500,16 @@ download() { # path
       else
         made=$((made + 1))
       fi
+      if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ $((SECONDS - t0)) -le 2 ] && is_online "$f"; then
+        fast=$((fast + 1))
+      else
+        fast=0
+      fi
       [ "$timeouts" -ge 3 ] && stopped=timeouts
+      if [ "$fast" -ge 3 ]; then
+        stopped=fast_failures
+        echo "three reads in a row failed at once: Dropbox is refusing them, they did not time out; check Dropbox itself before trying again" >&2
+      fi
     done < "$TMPD/todo"
     mv "$TMPD/next" "$TMPD/todo"
     [ -z "$stopped" ] || break

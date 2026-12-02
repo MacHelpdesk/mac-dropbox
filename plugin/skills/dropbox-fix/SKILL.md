@@ -10,7 +10,7 @@ allowed-tools:
 
 Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及由 macOS 的 `fileproviderd` 帶起來的延伸 `DropboxFileProvider`，實際搬檔案的是延伸。「卡住」常常是延伸根本沒在跑，或 `fileproviderd` 那一側出了狀況，而主程式看起來一切正常。所以這個 skill 不從 Dropbox 的畫面猜，先量兩邊的狀態，再拿量到的訊號去對一份已知問題的清單。
 
-**實測範圍**：標「verified」的條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過（2026-11-13），每一筆只實測過一次。標「reported」的來自更早的事故紀錄，步驟沒有用這個工具重新跑過。標「unverified」的沒有實測。跟使用者說明時，把這個狀態一起說出來。
+**實測範圍**：標「verified」的條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過（2026-11-13）；`fileprovider-domain-startup-locked` 在 Dropbox 281.3.5375 上又發生一次（2026-11-18），其餘每一筆只實測過一次。標「reported」的來自更早的事故紀錄，步驟沒有用這個工具重新跑過。標「unverified」的沒有實測。跟使用者說明時，把這個狀態一起說出來。
 
 ## Step 0：建立任務清單
 
@@ -41,7 +41,7 @@ Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及�
 | # | 動作 |
 |---|---|
 | 1 | `dropbox-fix.sh` 的 `probe`、`match`、`list`、`show`、`validate`（都只讀） |
-| 2 | 隨 plugin 發布的條目（來源欄是 `shipped`）裡 `confirm` 列的指令。目前只有三支程式：`pgrep`、`log show`、`sample`，都不改動設定；`sample` 會在暫存資料夾留一份報告檔 |
+| 2 | 隨 plugin 發布的條目（來源欄是 `shipped`）裡 `confirm` 列的指令。目前只有三支程式：`pgrep`、`/usr/bin/log show`（寫完整路徑：zsh 的 `log` 是內建指令，#7）、`sample`，都不改動設定；`sample` 會在暫存資料夾留一份報告檔 |
 | 3 | `open -a Dropbox`（只在 `dropbox_app=not_running` 時） |
 | 4 | 在 `~/.config/mac-dropbox/records/` 寫一份這次的紀錄 |
 | 5 | 在 `~/.config/mac-dropbox/problems.local.json` 新增一筆條目（見〈新增條目〉），寫完跑 `validate` |
@@ -166,7 +166,7 @@ dropbox-fix.sh match
 |---|---|
 | `probe` 讀得出 domain 啟動失敗（資料庫被鎖）與正常兩種狀態 | 已實測（macOS 27.3） |
 | `probe` 在 domain 正常、dump 有上百萬行時，幾秒內讀到需要的欄位並結束 dump（量到 1 到 3 秒） | 已實測 |
-| 對 `fileproviderd` 送結束訊號後，launchd 在 12 秒內啟動新的，Dropbox 的延伸隨後被叫起來，同步恢復 | 已實測一次。當時是手動送訊號；`restart-fileproviderd` 子命令做的是同一件事，本身只在測試裡用替身指令驗過 |
+| 對 `fileproviderd` 送結束訊號後，launchd 在 12 秒內啟動新的，Dropbox 的延伸隨後被叫起來，同步恢復 | 已實測兩次。第一次（2026-11-13）手動送訊號，12 秒內出現新的；第二次（2026-11-18、Dropbox 281.3.5375）用 `restart-fileproviderd` 子命令，1 秒後出現新的、約 30 秒後 domain 是 alive，同步是否恢復沒有回報 |
 | `launchctl kickstart -k` 重啟 `fileproviderd` | 已實測：被 SIP 擋下，不能用 |
 | 其餘訊號（sync anchor、殘留的 sqlite3、沒有程序、dump 沒回應或出錯、超過一個 domain）的判讀 | 只在測試裡用合成的 dump 與替身指令驗過 |
 | 結束殘留的 sqlite3、解除帳號連結重新登入 | 來自更早的事故紀錄（reported），沒有用這個工具重新做過 |

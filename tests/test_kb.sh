@@ -182,6 +182,19 @@ if grep -q '來源：隨 plugin 發布' "$T/out"; then ok "show: says the entry 
 run show no-such-problem >/dev/null 2>&1; rc=$?
 assert_eq "show: unknown id" 1 "$rc"
 
+# spec-example: knowledge-base / confirm commands checked against builtins
+firsts="$(osascript -l JavaScript -e 'function run(a){var s=$.NSString.stringWithContentsOfFileEncodingError(a[0],4,null).js;var d=JSON.parse(s),o=[];d.problems.forEach(function(p){(p.confirm||[]).forEach(function(c){o.push(c.split(/\s+/)[0]);});});return o.join("\n");}' "$KB")"
+builtins=""
+while IFS= read -r w; do
+  [ -n "$w" ] || continue
+  case "$(zsh -fc "whence -w -- '$w'" 2>/dev/null)" in *": builtin"*|*": reserved"*) builtins="$builtins $w" ;; esac
+  case "$(/bin/bash -c "type -t -- '$w'" 2>/dev/null)" in builtin|keyword) builtins="$builtins $w" ;; esac
+done <<EOF2
+$firsts
+EOF2
+assert_eq "kb: no shipped confirm command starts with a shell builtin" "" "$builtins"
+[ -n "$firsts" ] && ok "kb: confirm commands were read" || bad "kb: confirm commands were read" "none"
+
 # --- personal additions in ~/.config/mac-dropbox/problems.local.json ----------
 mkdir -p "$HOME/.config/mac-dropbox"
 cat > "$HOME/.config/mac-dropbox/problems.local.json" <<'EOF'
