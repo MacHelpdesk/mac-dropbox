@@ -209,6 +209,13 @@ if run list 2>/dev/null | grep -q '^local-example'; then ok "local: entries are 
 mv "$HOME/.config/mac-dropbox" "$HOME/.config/mac-dropbox-fix"
 if run list 2>/dev/null | grep -q '^local-example'; then ok "local: the pre-0.7.0 folder is still read"; else bad "local: the pre-0.7.0 folder is still read" "missing"; fi
 mv "$HOME/.config/mac-dropbox-fix" "$HOME/.config/mac-dropbox"
+# Both folders hold a file: the new one is read, the old one is not.
+mkdir -p "$HOME/.config/mac-dropbox-fix"
+sed 's/"id": "local-example"/"id": "old-folder-entry"/' "$HOME/.config/mac-dropbox/problems.local.json" > "$HOME/.config/mac-dropbox-fix/problems.local.json"
+lst="$(run list 2>/dev/null)"
+case "$lst" in *local-example*) ok "local: with both folders the new file is read" ;; *) bad "local: with both folders the new file is read" "missing" ;; esac
+case "$lst" in *old-folder-entry*) bad "local: with both folders the old file is not read" "listed" ;; *) ok "local: with both folders the old file is not read" ;; esac
+rm -r "$HOME/.config/mac-dropbox-fix"
 assert_eq "local: match marks where the entry comes from" local "$(run match "$T/s" 2>/dev/null | head -1 | cut -f3)"
 assert_eq "local: list marks where the entry comes from"  local "$(run list 2>/dev/null | grep '^local-example' | cut -f3)"
 run show local-example >"$T/out" 2>/dev/null

@@ -123,11 +123,13 @@ dropbox-fix.sh match
 
 沒有解決就照實說，不要改口說「應該好了」；回到 Step 4 看下一個解法，或說明知識庫的解法都試過了。
 
+寫之前先看：舊資料夾 `~/.config/mac-dropbox-fix/`（0.7.0 之前的名稱）還在、而 `~/.config/mac-dropbox/` 還不存在時，先請使用者照 README 把舊資料夾搬過去，搬好再寫；否則新資料夾一建立，舊資料夾就搬不進來，舊條目也不再被讀到。
+
 寫一份紀錄到 `~/.config/mac-dropbox/records/`，檔名 `YYYY-MM-DDTHHMM±HHMM.md`，內容是：處理前後的訊號、比對到的條目、做了什麼、結果。這份紀錄只留在使用者的電腦上。
 
 ## 新增條目
 
-遇到知識庫沒有的問題，解決之後記進 `~/.config/mac-dropbox/problems.local.json`：
+遇到知識庫沒有的問題，解決之後記進 `~/.config/mac-dropbox/problems.local.json`（舊資料夾還沒搬時，先照上一節請使用者搬）：
 
 ```json
 {

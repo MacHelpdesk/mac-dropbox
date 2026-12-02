@@ -7,7 +7,7 @@ plugin 改名為 `mac-dropbox`（#27）：它涵蓋 Mac 上 Dropbox 的兩件事
 ### 要你做的
 
 - 移除舊的 `mac-dropbox-fix@mac-helpdesk`，安裝 `mac-dropbox@mac-helpdesk`。
-- 把 `~/.config/mac-dropbox-fix/` 搬到 `~/.config/mac-dropbox/`。沒搬之前，腳本在新資料夾沒有 `problems.local.json` 時仍讀舊的。
+- 把 `~/.config/mac-dropbox-fix/` 搬到 `~/.config/mac-dropbox/`（新資料夾已經存在時要自己合併，見 README）。沒搬之前，腳本在新資料夾沒有 `problems.local.json` 時仍讀舊的；兩邊都有時只讀新的。
 
 ### 改了什麼
 
@@ -17,7 +17,7 @@ plugin 改名為 `mac-dropbox`（#27）：它涵蓋 Mac 上 Dropbox 的兩件事
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_hooks.sh` 133 項、`tests/test_kb.sh` 44 項。
+- 只在測試裡驗過：`tests/test_hooks.sh` 133 項、`tests/test_kb.sh` 46 項。
 - 未驗證：從 marketplace 以新名稱安裝後的行為。
 
 ## 0.6.0 — 2026-12-02

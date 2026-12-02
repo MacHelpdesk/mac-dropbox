@@ -49,8 +49,10 @@ Dropbox 在 Mac 上分成兩半：選單列的主程式，以及由 macOS 的 `f
 ```
 /plugin uninstall mac-dropbox-fix@mac-helpdesk
 /plugin install mac-dropbox@mac-helpdesk
-mv ~/.config/mac-dropbox-fix ~/.config/mac-dropbox
+[ -e ~/.config/mac-dropbox ] || mv ~/.config/mac-dropbox-fix ~/.config/mac-dropbox
 ```
+
+新資料夾已經存在時（例如升級後 skill 已經寫過一份紀錄），上面那行不會搬，請自己把舊資料夾的 `records/` 與 `problems.local.json` 合併進新資料夾：兩邊都有 `problems.local.json` 時，腳本只讀新的那份。
 
 ## 使用
 
