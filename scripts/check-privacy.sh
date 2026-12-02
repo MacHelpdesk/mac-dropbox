@@ -19,11 +19,12 @@
 # The rules apply to the contents and to the names of tracked files. Outside a git work
 # tree, or when git cannot search it, the script exits 2 instead of passing (#15).
 #
-# Known boundaries (#15), not fixed: binary files are skipped (-I); nothing runs this
-# before a commit (to do so, link it as .git/hooks/pre-commit: ln -s
-# ../../scripts/check-privacy.sh .git/hooks/pre-commit); an @2x image name, an SSH
-# remote such as git@ and RFC 2606 .test/.invalid addresses are flagged; a quoted local
-# part and a non-ASCII domain are not.
+# Known boundaries (#15), not fixed: binary files are skipped (-I), including text files
+# that .gitattributes marks binary; nothing runs this before a commit (to do so, write a
+# .git/hooks/pre-commit that runs scripts/check-privacy.sh: git runs hooks from the top
+# of the work tree); an @2x image name, an SSH remote such as git@, a doubled @ and RFC
+# 2606 .test/.invalid addresses are flagged; a quoted local part, a non-ASCII domain, a
+# host without a dot, a file name with a line break, and this script itself are not.
 #
 # Usage: scripts/check-privacy.sh        (from the repo root)
 
@@ -44,13 +45,8 @@ EXAMPLE_EMAIL='@([A-Za-z0-9-]+\.)*example\.(com|org|net)$'
 
 # Without a work tree, or when git cannot search it, every rule below would read nothing
 # and the check would pass: stop instead (#15).
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
   echo "not inside a git work tree: nothing was checked" >&2
-  exit 2
-fi
-git grep -q -I -e x -- . >/dev/null 2>&1
-if [ "$?" -gt 1 ]; then
-  echo "git grep could not search the tracked files: nothing was checked" >&2
   exit 2
 fi
 if ! names="$(git -c core.quotepath=off ls-files -- . ':(exclude)scripts/check-privacy.sh')"; then
@@ -58,10 +54,22 @@ if ! names="$(git -c core.quotepath=off ls-files -- . ':(exclude)scripts/check-p
   exit 2
 fi
 
+cannot_search() {
+  echo "git grep could not search the tracked files: nothing was checked" >&2
+  exit 2
+}
+# Each pattern is tried once on its own, so a failed search is caught before its output is
+# filtered by a pipeline.
+for pat in "$PRIVATE_IP" "$HOME_PATH" "$UUID" "$EMAIL"; do
+  git grep -q -I -E "$pat" -- . ':(exclude)scripts/check-privacy.sh' >/dev/null 2>&1
+  [ "$?" -le 1 ] || cannot_search
+done
+
 found=0
 report() { # label pattern
   local hits
   hits="$(git grep -n -I -E "$2" -- . ':(exclude)scripts/check-privacy.sh' 2>/dev/null)"
+  [ "$?" -le 1 ] || cannot_search
   if [ -n "$hits" ]; then
     printf '%s:\n%s\n\n' "$1" "$hits"
     found=1
@@ -95,9 +103,19 @@ name_report() { # label hits
   fi
 }
 name_report "private IPv4 address" "$(printf '%s\n' "$names" | grep -E "$PRIVATE_IP")"
-name_report "absolute home path" "$(printf '%s\n' "$names" | grep -E "$HOME_PATH")"
+name_report "absolute home path" "$(printf '%s\n' "$names" | sed 's|^|/|' | grep -E "$HOME_PATH" | sed 's|^/||')"
 name_report "UUID" "$(printf '%s\n' "$names" | sed "s/$ZERO_UUID//g" | grep -E "$UUID")"
-name_report "email address" "$(printf '%s\n' "$names" | grep -oE "$EMAIL" | sed -E 's/[^A-Za-z]+$//' | grep -viE "$EXAMPLE_EMAIL")"
+email_names=""
+while IFS= read -r n; do
+  [ -n "$n" ] || continue
+  real="$(printf '%s\n' "$n" | grep -oE "$EMAIL" | sed -E 's/[^A-Za-z]+$//' | grep -viE "$EXAMPLE_EMAIL")"
+  [ -z "$real" ] || email_names="$email_names$n
+"
+done <<EOF
+$names
+EOF
+name_report "email address" "${email_names%
+}"
 
 if [ "$found" -eq 0 ]; then
   echo "privacy check passed"
