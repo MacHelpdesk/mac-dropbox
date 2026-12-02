@@ -83,6 +83,8 @@ assert_has   "lists: download asked first"           "dropbox-fix.sh download"  
 assert_lacks "lists: local-status not asked first"   "dropbox-fix.sh local-status" "$(section "$ASK")"
 assert_has   "lists: Make Available Offline by the user" "設為離線存取"            "$(section "$USER_ONLY")"
 assert_lacks "lists: no subcommand in the user list" "dropbox-fix.sh"              "$(section "$USER_ONLY")"
+# spec-example: dropbox-use-skill / Claude does not run open
+assert_has   "lists: the open row says Claude does not run it" 'Claude 不替使用者跑 `open`' "$(rows "$(section "$USER_ONLY")" | grep '`open`')"
 assert_has   "lists: opening with open by the user" '`open`'                     "$(rows "$(section "$USER_ONLY")")"
 assert_has   "lists: nucleus.sqlite3 never touched"  "nucleus.sqlite3"             "$(section "$NEVER")"
 assert_lacks "lists: no subcommand in the never list" "dropbox-fix.sh"             "$(section "$NEVER")"
