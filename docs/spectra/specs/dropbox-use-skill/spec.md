@@ -76,7 +76,7 @@ Every copying method the skill describes SHALL be followed by one of `verified`,
 ---
 ### Requirement: the skill hands the download to the user when the materialization policy is off
 
-`plugin/skills/dropbox-use/SKILL.md` SHALL say that a plain read downloads an online-only file only when `local-status` reports a `materialize_policy` other than `off`, and SHALL NOT say without that condition that a plain read downloads the file. When `local-status` reports `materialize_policy=off` or `materialize_policy=default`, the skill SHALL tell Claude not to run `download` and to give the user the done-only-by-the-user step (Finder, make available offline), then run `local-status` again. The exit-code table for `download` SHALL have a row for exit code 5.
+`plugin/skills/dropbox-use/SKILL.md` SHALL say that a plain read downloads an online-only file only when `local-status` reports a `materialize_policy` other than `off`, and SHALL NOT say without that condition that a plain read downloads the file. When `local-status` reports `materialize_policy=off` or `materialize_policy=default`, the skill SHALL tell Claude not to run `download` and to give the user the done-only-by-the-user step (Finder, make available offline), then run `local-status` again. In that case the third task of Step 0 (download and measure again) SHALL be completed only after `local-status` reports `online_only=0`, with a note that the user downloaded the files. The exit-code table for `download` SHALL have a row for exit code 5.
 
 #### Scenario: policy off in the skill text
 
@@ -94,6 +94,12 @@ Every copying method the skill describes SHALL be followed by one of `verified`,
 - **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
 - **WHEN** a test reads Step 2
 - **THEN** the line that handles `materialize_policy=off` also names `materialize_policy=default`
+
+##### Example: Step 0 completes after the user downloads
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the Step 0 section
+- **THEN** it names `materialize_policy` `off` or `default`, `online_only=0`, and the note `由使用者下載`
 
 ---
 ### Requirement: the skill and README state only measured results about the cause and the workarounds
