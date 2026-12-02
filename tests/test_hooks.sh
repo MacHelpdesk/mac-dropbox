@@ -74,9 +74,9 @@ run() { # mode json
 kind() {
   if [ -z "$OUT" ]; then echo nothing; return; fi
   case "$OUT" in
-    *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox-fix:dropbox-use'*) echo prime ;;
-    *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox-fix:dropbox-fix'*) echo hint ;;
-    *'"permissionDecision":"deny"'*'mac-dropbox-fix:dropbox-use'*)        echo deny ;;
+    *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox:dropbox-use'*) echo prime ;;
+    *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox:dropbox-fix'*) echo hint ;;
+    *'"permissionDecision":"deny"'*'mac-dropbox:dropbox-use'*)        echo deny ;;
     *) echo other ;;
   esac
 }
@@ -127,7 +127,7 @@ assert_eq "prime: once per session, then the stuck hint" "prime nothing hint" "$
 
 # --- spec-example: skill-trigger-hooks / slash command before a Dropbox prompt
 fresh
-run prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")"; k1="$(kind)"
+run prompt "$(prompt_json s1 '/mac-dropbox:dropbox-use ~/Dropbox/a' "$THOME")"; k1="$(kind)"
 run prompt "$(prompt_json s1 'Dropbox 裡的報告' "$THOME")";                          k2="$(kind)"
 assert_eq "prime: a slash command silences it" "nothing nothing" "$k1 $k2"
 
@@ -273,7 +273,7 @@ assert_eq "in use: probe, then a stuck prompt" "nothing nothing" "$seq_out"
 
 # --- spec-example: skill-trigger-hooks / slash command before a stuck prompt
 fresh
-run prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-fix' "$THOME")"; seq_out="$(kind)"
+run prompt "$(prompt_json s1 '/mac-dropbox:dropbox-fix' "$THOME")"; seq_out="$(kind)"
 run prompt "$(prompt_json s1 'Dropbox 卡住了' "$THOME")"; seq_out="$seq_out $(kind)"
 assert_eq "in use: slash command, then a stuck prompt" "nothing nothing" "$seq_out"
 
@@ -428,7 +428,7 @@ bash_case deny "echo hi${LINE_BREAK}cp ~/Dropbox/a /tmp/b" "$THOME"
 bash_case deny "x=1;${NL_TAB}cat ~/Dropbox/a.txt"         "$THOME"
 markers() { (cd "$MARK" && ls -1 | sed -n 's/^s1\.//p' | sort | tr '\n' ' ' | sed 's/ $//'); }
 fresh; : > "$MARK/s1.fix"; : > "$MARK/s1.prime"
-run prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")"
+run prompt "$(prompt_json s1 '/mac-dropbox:dropbox-use ~/Dropbox/a' "$THOME")"
 assert_eq "quick exit: slash command after fix and prime records use" "nothing fix prime use" "$(kind) $(markers)"
 fresh; : > "$MARK/s1.use"
 run bash "$(bash_json s1 'bash dropbox-fix.sh probe' "$THOME")"
@@ -487,6 +487,8 @@ FF="$(printf '\f')"
 ex_case "/dropbox-use after fix and prime records use" prompt "$(prompt_json s1 '/dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
 ex_case "/dropbox-fix after prime and use records fix"  prompt "$(prompt_json s1 '/dropbox-fix' "$THOME")" "prime use" nothing "fix prime use" 1
 ex_case "a cwd under skills/dropbox-use takes the quick exit" bash "$(bash_json s1 'cat notes.txt' "$THOME/skills/dropbox-use")" "use" nothing "use" 0
+ex_case "the new prefix /mac-dropbox: records use" prompt "$(prompt_json s1 '/mac-dropbox:dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
+ex_case "the old prefix /mac-dropbox-fix: still records use" prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
 ex_case "a slash command after a leading space records use" prompt "$(prompt_json s1 ' /dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
 ex_case "a verb after a form feed is refused" bash "$(bash_json s1 "x=1;${FF}cat ~/Dropbox/a.txt" "$THOME")" "" deny "use" 1
 

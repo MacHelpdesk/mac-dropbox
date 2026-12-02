@@ -29,7 +29,7 @@ Changes can be parked（暫存）— temporarily moved out of `docs/spectra/chan
 
 <!-- SPECTRA:END -->
 
-# mac-dropbox-fix — CLAUDE.md
+# mac-dropbox — CLAUDE.md
 
 ## Purpose
 
@@ -43,15 +43,15 @@ Dropbox 在 Mac 上不同步時的量測與修復，以及在 Dropbox 資料夾�
 
 | Skill | 用途 |
 |-------|------|
-| `/mac-dropbox-fix:dropbox-fix` | 量測 → 對照知識庫 → 向使用者說明 → 依界線處理 → 再量一次並記錄；也負責把新問題記進使用者自己的條目 |
-| `/mac-dropbox-fix:dropbox-use` | 動檔案之前：`local-status` 量 → 要下載就先問 → `download` 並再量一次 → 說明複製方法的驗證狀態 |
+| `/mac-dropbox:dropbox-fix` | 量測 → 對照知識庫 → 向使用者說明 → 依界線處理 → 再量一次並記錄；也負責把新問題記進使用者自己的條目 |
+| `/mac-dropbox:dropbox-use` | 動檔案之前：`local-status` 量 → 要下載就先問 → `download` 並再量一次 → 說明複製方法的驗證狀態 |
 
 兩個 skill 各有一套〈行為界線〉，不互相類推：`dropbox-fix` 的表不適用於 `dropbox-use`，反之亦然。
 
 ## Repo 結構
 
 ```
-mac-dropbox-fix/
+mac-dropbox/
 ├── plugin/                    # 被安裝進 Claude Code 的部分
 │   ├── .claude-plugin/plugin.json
 │   ├── skills/dropbox-fix/SKILL.md
@@ -93,8 +93,8 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則與允�
 
 ## 紀律
 
-- **隱私**：這是公開 repo。`fileproviderctl dump` 會印出 domain 的 UUID 與家目錄底下的路徑，這些都不寫進任何檔案。`tests/fixtures/` 的 dump 是手寫的合成檔，UUID 一律是全零，路徑沒有使用者名稱；不要把真實的 dump 貼進來再改。使用者的條目與紀錄只存在他自己的 `~/.config/mac-dropbox-fix/`。
-- **Spectra 會把 git 的信箱寫進 `.openspec.yaml`**（`created_by`、`archived_by` 寫成「名字 <信箱>」，信箱取自 git 的 `user.email`），Spectra 自己的設定沒有選項可以關掉。每次 `spectra new change` 或 `spectra archive` 之後，把信箱拿掉、只留名字；`scripts/check-privacy.sh` 會擋下忘了拿掉的（MacHelpdesk/mac-dropbox-fix#12）。它只看 git 追蹤的檔案，新檔要先 `git add` 再跑。封存的檔案在 `archive/` 底下，先跑 `/archive-first:archived-unlock`，改完重新上鎖。
+- **隱私**：這是公開 repo。`fileproviderctl dump` 會印出 domain 的 UUID 與家目錄底下的路徑，這些都不寫進任何檔案。`tests/fixtures/` 的 dump 是手寫的合成檔，UUID 一律是全零，路徑沒有使用者名稱；不要把真實的 dump 貼進來再改。使用者的條目與紀錄只存在他自己的 `~/.config/mac-dropbox/`。
+- **Spectra 會把 git 的信箱寫進 `.openspec.yaml`**（`created_by`、`archived_by` 寫成「名字 <信箱>」，信箱取自 git 的 `user.email`），Spectra 自己的設定沒有選項可以關掉。每次 `spectra new change` 或 `spectra archive` 之後，把信箱拿掉、只留名字；`scripts/check-privacy.sh` 會擋下忘了拿掉的（MacHelpdesk/mac-dropbox#12）。它只看 git 追蹤的檔案，新檔要先 `git add` 再跑。封存的檔案在 `archive/` 底下，先跑 `/archive-first:archived-unlock`，改完重新上鎖。
 - **只寫實測過的行為**：知識庫每筆條目與每個解法都有 `evidence`，只有三種值。只有真的做過、再量一次確認解決的才寫 `verified`，並寫上日期與版本。README、skill、CHANGELOG 各有一張「驗證到哪裡」的表，改了行為就三處一起改。
 - **動作的界線寫在各 skill 的〈行為界線〉**，每個 skill 各有四張封閉列舉的表。知識庫解法的 `class` 只有 `direct`、`ask`、`user`，`kb.js` 的 `validate` 會擋其他值。
 - **新增一個 `class` 是 `direct` 或 `ask` 的解法時**，同時改三處：`problems.json`、skill〈行為界線〉對應的那張表、README。只改 JSON，skill 的表會比 JSON 嚴，那個解法實際上不會被執行。
@@ -112,6 +112,7 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則與允�
 - **`download` 印出的路徑要過 `relative`**：控制字元換成 `?`，否則檔名能在 stdout 多造一行 `key=value`。不要改用 `printf %q`，它會把中文檔名變成跳脫碼。
 - **hook 任何失敗都放行，而且每個 session 最多擋一次**。`skill-hint.sh` 的結束碼一律是 0；先用 noclobber 建立記號檔，建立成功才印出擋下的 JSON。不要把這個順序倒過來，也不要加會讓它在失敗時擋下的路徑。**`skill-hint.sh` 不可以刪記號檔**（依時間清理也不行）：記號被刪，接回來的舊 session 就會被擋第二次。記號目錄只有兩個來源：`DROPBOX_FIX_HINT_DIR`（測試用）與 `CLAUDE_PLUGIN_DATA/hints`，都沒有就什麼都不印。`hooks.json` 的每個 hook 都要有 `timeout`（`PreToolUse` 的預設是 600 秒）。
 - **hook 解開捷徑時只查家目錄底下、指令裡沒寫 `..` 的路徑，逐段讀捷徑（readlink），不查捷徑指向的目標**：指令還沒被核准，查 `/net`、`/Volumes` 這類路徑可能掛載網路磁碟或叫醒外接硬碟，查卡住的 File Provider 會跟著卡住（#17）。捷徑目標裡的 `..` 在逐段走的時候往上一層，不要先對整串字做正規化（`..` 前面那一段可能是捷徑）。上限：16 個捷徑、8192 個字元的指令、32 個路徑。`Library/CloudStorage/` 底下一律不 readlink：進了 Dropbox 資料夾之後只做字串上的處理，其他服務的資料夾直接停下、不算（#21）。
+- **0.7.0 起 plugin 叫 `mac-dropbox`（之前是 `mac-dropbox-fix`）**：hook 的 slash 前綴新舊兩種都認，`dropbox-fix.sh` 在新資料夾沒有 `problems.local.json` 時讀舊的 `~/.config/mac-dropbox-fix/`；這兩個過渡不要拿掉，除非決定不再支援舊名稱（#27）。
 - **hook 只比對解碼後的 `prompt`、`tool_input.command`、`cwd`**。原始輸入裡的 `transcript_path` 與 `description` 也可能含 Dropbox；`skill-hint.sh` 對原始輸入做的只是「要不要啟動 `osascript`」的粗篩；原始輸入裡有 `\u00` 加兩個十六進位數字時一律交給 `hint.js`，因為這種跳脫可以把粗篩要找的字藏起來；粗篩之前只用 bash 內建指令（不用 `cat`、`dirname`）。測試用的家目錄是固定的假字串，不可以改回暫存目錄底下的路徑（路徑裡剛好有動詞字樣時，計數的測試會失敗）。
 - **改 `hint.js` 開頭的三個列舉（詞表、動詞、子命令）時**，動詞清單也要改 `skill-hint.sh` 的 `VERB_RE`（`tests/test_hooks.sh` 會比對兩處），並同時改四處：規格 `skill-trigger-hooks`、`tests/test_hooks.sh`、README〈plugin 會自己做的事〉、CHANGELOG。擋下時的說明文字會影響模型載不載入 skill（實測過兩種寫法，結果不同），改了要用 `claude -p --plugin-dir plugin` 重跑。
 - **`kb.js`、`iopolicy.js` 與 `hint.js` 跑在 JXA**：沒有 `console.log` 以外的標準輸出函式，輸出一律走檔案開頭的 `out`／`err`。語法維持 ES5，JXA 對較新的語法支援不一致。

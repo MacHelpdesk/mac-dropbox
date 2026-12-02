@@ -30,7 +30,7 @@ Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及�
 
 - 腳本：`${CLAUDE_PLUGIN_ROOT}/scripts/dropbox-fix.sh`。這個路徑讀不到時，改用載入本 skill 時顯示的 base directory 往上兩層的 `scripts/dropbox-fix.sh`。下文寫成 `dropbox-fix.sh <子命令>`。
 - 知識庫：`${CLAUDE_PLUGIN_ROOT}/data/problems.json`，隨 plugin 發布，不要改它（它在 plugin 的快取裡，改了下次更新就不見）。
-- 使用者自己的條目：`~/.config/mac-dropbox-fix/problems.local.json`。腳本兩份一起讀。
+- 使用者自己的條目：`~/.config/mac-dropbox/problems.local.json`。腳本兩份一起讀。
 
 ## 行為界線
 
@@ -43,8 +43,8 @@ Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及�
 | 1 | `dropbox-fix.sh` 的 `probe`、`match`、`list`、`show`、`validate`（都只讀） |
 | 2 | 隨 plugin 發布的條目（來源欄是 `shipped`）裡 `confirm` 列的指令。目前只有三支程式：`pgrep`、`log show`、`sample`，都不改動設定；`sample` 會在暫存資料夾留一份報告檔 |
 | 3 | `open -a Dropbox`（只在 `dropbox_app=not_running` 時） |
-| 4 | 在 `~/.config/mac-dropbox-fix/records/` 寫一份這次的紀錄 |
-| 5 | 在 `~/.config/mac-dropbox-fix/problems.local.json` 新增一筆條目（見〈新增條目〉），寫完跑 `validate` |
+| 4 | 在 `~/.config/mac-dropbox/records/` 寫一份這次的紀錄 |
+| 5 | 在 `~/.config/mac-dropbox/problems.local.json` 新增一筆條目（見〈新增條目〉），寫完跑 `validate` |
 
 ### 先問，使用者在這次對話同意才做：只有這兩件
 
@@ -123,11 +123,11 @@ dropbox-fix.sh match
 
 沒有解決就照實說，不要改口說「應該好了」；回到 Step 4 看下一個解法，或說明知識庫的解法都試過了。
 
-寫一份紀錄到 `~/.config/mac-dropbox-fix/records/`，檔名 `YYYY-MM-DDTHHMM±HHMM.md`，內容是：處理前後的訊號、比對到的條目、做了什麼、結果。這份紀錄只留在使用者的電腦上。
+寫一份紀錄到 `~/.config/mac-dropbox/records/`，檔名 `YYYY-MM-DDTHHMM±HHMM.md`，內容是：處理前後的訊號、比對到的條目、做了什麼、結果。這份紀錄只留在使用者的電腦上。
 
 ## 新增條目
 
-遇到知識庫沒有的問題，解決之後記進 `~/.config/mac-dropbox-fix/problems.local.json`：
+遇到知識庫沒有的問題，解決之後記進 `~/.config/mac-dropbox/problems.local.json`：
 
 ```json
 {
@@ -156,7 +156,7 @@ dropbox-fix.sh match
 - 現有訊號分不出這個問題時（例如它跟另一筆的訊號完全相同），在 `symptoms` 與 `evidence.note` 寫清楚要另外看什麼，不要為了讓它比對得到而寫一個過寬的條件。
 - 條目裡不要有這台電腦的識別資訊：家目錄路徑、帳號、資料夾名稱、UUID。
 
-這個問題別人也可能遇到時，問使用者要不要回報給這個工具的 repo（`MacHelpdesk/mac-dropbox-fix` 的 issue）。那是公開的地方，使用者同意、而且內容拿掉識別資訊之後才開。
+這個問題別人也可能遇到時，問使用者要不要回報給這個工具的 repo（`MacHelpdesk/mac-dropbox` 的 issue）。那是公開的地方，使用者同意、而且內容拿掉識別資訊之後才開。
 
 ## 驗證到哪裡
 

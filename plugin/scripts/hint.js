@@ -52,7 +52,7 @@ function escapeRegExp(text) {
 }
 
 function promptVerdict(prompt) {
-  var slash = /^\s*\/(mac-dropbox-fix:)?dropbox-(fix|use)(\s|$)/.exec(prompt);
+  var slash = /^\s*\/(mac-dropbox:|mac-dropbox-fix:)?dropbox-(fix|use)(\s|$)/.exec(prompt);
   var i;
   if (slash) { return 'using-' + slash[2]; }
   if (!/dropbox/i.test(prompt)) { return 'none'; }

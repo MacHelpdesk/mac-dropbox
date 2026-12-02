@@ -40,13 +40,20 @@
 # at the end are listed (exit 2). Whether to run it is decided in the dropbox-use skill.
 #
 # The knowledge base is ../data/problems.json. A person's own additions go in
-# ~/.config/mac-dropbox-fix/problems.local.json; see README.md.
+# ~/.config/mac-dropbox/problems.local.json (before 0.7.0: ~/.config/mac-dropbox-fix/); see README.md.
 
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 KB="${DROPBOX_FIX_KB:-$HERE/../data/problems.json}"
-LOCAL_KB="${DROPBOX_FIX_LOCAL_KB:-$HOME/.config/mac-dropbox-fix/problems.local.json}"
+if [ -n "${DROPBOX_FIX_LOCAL_KB:-}" ]; then
+  LOCAL_KB="$DROPBOX_FIX_LOCAL_KB"
+elif [ ! -e "$HOME/.config/mac-dropbox/problems.local.json" ] && [ -e "$HOME/.config/mac-dropbox-fix/problems.local.json" ]; then
+  # the plugin was called mac-dropbox-fix before 0.7.0; read the old folder until it is moved
+  LOCAL_KB="$HOME/.config/mac-dropbox-fix/problems.local.json"
+else
+  LOCAL_KB="$HOME/.config/mac-dropbox/problems.local.json"
+fi
 KBJS="$HERE/kb.js"
 IOPOLICY_JS="$HERE/iopolicy.js"
 
