@@ -16,6 +16,15 @@
 #      "name <email>" from git config into docs/spectra/changes/**/.openspec.yaml; keep the
 #      name and remove the address (MacHelpdesk/mac-dropbox#12).
 #
+# The rules apply to the contents and to the names of tracked files. Outside a git work
+# tree, or when git cannot search it, the script exits 2 instead of passing (#15).
+#
+# Known boundaries (#15), not fixed: binary files are skipped (-I); nothing runs this
+# before a commit (to do so, link it as .git/hooks/pre-commit: ln -s
+# ../../scripts/check-privacy.sh .git/hooks/pre-commit); an @2x image name, an SSH
+# remote such as git@ and RFC 2606 .test/.invalid addresses are flagged; a quoted local
+# part and a non-ASCII domain are not.
+#
 # Usage: scripts/check-privacy.sh        (from the repo root)
 
 set -u
@@ -32,6 +41,22 @@ ZERO_UUID='00000000-0000-0000-0000-000000000000'
 # trailing punctuation is removed before the example check.
 EMAIL="[A-Za-z0-9.!#\$%&'*+/=?^_\`{|}~-]+@([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}(\\.*([^A-Za-z0-9.-]|\$))"
 EXAMPLE_EMAIL='@([A-Za-z0-9-]+\.)*example\.(com|org|net)$'
+
+# Without a work tree, or when git cannot search it, every rule below would read nothing
+# and the check would pass: stop instead (#15).
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "not inside a git work tree: nothing was checked" >&2
+  exit 2
+fi
+git grep -q -I -e x -- . >/dev/null 2>&1
+if [ "$?" -gt 1 ]; then
+  echo "git grep could not search the tracked files: nothing was checked" >&2
+  exit 2
+fi
+if ! names="$(git -c core.quotepath=off ls-files -- . ':(exclude)scripts/check-privacy.sh')"; then
+  echo "git ls-files could not list the tracked files: nothing was checked" >&2
+  exit 2
+fi
 
 found=0
 report() { # label pattern
@@ -61,6 +86,18 @@ if [ -n "$emails" ]; then
   printf 'email address:\n%s\n\n' "$emails"
   found=1
 fi
+
+# The same four rules on the tracked file names (#15).
+name_report() { # label hits
+  if [ -n "$2" ]; then
+    printf '%s (file name):\n%s\n\n' "$1" "$2"
+    found=1
+  fi
+}
+name_report "private IPv4 address" "$(printf '%s\n' "$names" | grep -E "$PRIVATE_IP")"
+name_report "absolute home path" "$(printf '%s\n' "$names" | grep -E "$HOME_PATH")"
+name_report "UUID" "$(printf '%s\n' "$names" | sed "s/$ZERO_UUID//g" | grep -E "$UUID")"
+name_report "email address" "$(printf '%s\n' "$names" | grep -oE "$EMAIL" | sed -E 's/[^A-Za-z]+$//' | grep -viE "$EXAMPLE_EMAIL")"
 
 if [ "$found" -eq 0 ]; then
   echo "privacy check passed"

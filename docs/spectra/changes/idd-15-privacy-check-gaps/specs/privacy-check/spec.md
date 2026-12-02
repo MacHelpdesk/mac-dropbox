@@ -30,7 +30,7 @@ The script SHALL apply its four rules to the paths of tracked files as well as t
 
 | Tracked path | Exit code |
 | --- | --- |
-| `notes/user@gmail.com.txt` | 1 |
-| `logs/10.1.2.3.log` | 1 |
+| a file under `notes/` named with a local part, `@`, and `gmail.com.txt` | 1 |
+| a file under `logs/` named with a private IPv4 address in 10/8 and `.log` | 1 |
 | `n@example.com/readme.txt` | 0 |
 | `00000000-0000-0000-0000-000000000000.json` | 0 |
