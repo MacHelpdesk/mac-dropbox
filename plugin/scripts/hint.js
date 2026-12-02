@@ -64,11 +64,14 @@ function promptVerdict(prompt) {
 
 // A verb counts at a command position: at the start, or after whitespace, a separator,
 // an opening parenthesis, a backquote or a quote. An absolute path and a backslash may stand
-// in front of it there, so /bin/cp and \cp count, and a closing quote may follow it, so a
-// quoted "/bin/cp" counts; scp does not, and neither does the last segment of ~/Dropbox/tar.
+// in front of it there, so /bin/cp and \cp count. A quoted absolute path to the program,
+// such as "/bin/cp", counts too; a quoted bare word such as "cat" does not, since it is
+// usually an argument. scp does not count, and neither does the last segment of ~/Dropbox/tar.
 function hasVerb(command) {
-  var pattern = new RegExp('(^|[\\s;&|(`"\'])\\\\?(/[^\\s;&|()`"\']*/)?(' + VERBS.join('|') + ')["\']?(\\s|$)');
-  return pattern.test(command);
+  var verbs = '(' + VERBS.join('|') + ')';
+  var plain = new RegExp('(^|[\\s;&|(`"\'])\\\\?(/[^\\s;&|()`"\']*/)?' + verbs + '(\\s|$)');
+  var quoted = new RegExp('(^|[\\s;&|(`])(["\'])/([^\\s;&|()`"\']*/)?' + verbs + '\\2(\\s|$)');
+  return plain.test(command) || quoted.test(command);
 }
 
 // A Dropbox path form ends at a slash, whitespace, a quote, a shell separator, a wildcard,

@@ -521,6 +521,11 @@ bash_case deny 'cat ~/dropbox/a.txt'           "$THOME"
 ex_case "bash -c runs the script: use" bash "$(bash_json s1 'bash -c "dropbox-fix.sh local-status ~/Dropbox/a"' "$THOME")" "" nothing "use" 1
 ex_case "sh -c runs the script: fix" bash "$(bash_json s1 "sh -c 'dropbox-fix.sh probe'" "$THOME")" "" nothing "fix" 1
 
+bash_case deny "sh -c 'cp ~/Dropbox/a /tmp' dropbox-fix.sh" "$THOME"
+bash_case deny "bash -c 'cp ~/Dropbox/a dropbox-fix.sh'"    "$THOME"
+bash_case nothing 'grep "cat" notes.txt'                   "$THOME"
+bash_case nothing "git commit -m 'fix cat' -- ~/Dropbox/a" "$THOME"
+
 # --- spec-example: skill-trigger-hooks / PATH does not choose the program
 fresh
 rm -f "$STUB_COUNT/count"
