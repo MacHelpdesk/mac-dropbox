@@ -83,6 +83,7 @@ assert_has   "lists: download asked first"           "dropbox-fix.sh download"  
 assert_lacks "lists: local-status not asked first"   "dropbox-fix.sh local-status" "$(section "$ASK")"
 assert_has   "lists: Make Available Offline by the user" "設為離線存取"            "$(section "$USER_ONLY")"
 assert_lacks "lists: no subcommand in the user list" "dropbox-fix.sh"              "$(section "$USER_ONLY")"
+assert_has   "lists: opening with open by the user" '`open`'                     "$(rows "$(section "$USER_ONLY")")"
 assert_has   "lists: nucleus.sqlite3 never touched"  "nucleus.sqlite3"             "$(section "$NEVER")"
 assert_lacks "lists: no subcommand in the never list" "dropbox-fix.sh"             "$(section "$NEVER")"
 
@@ -117,6 +118,11 @@ assert_eq "copying: verified lines name the macOS and Dropbox versions" "" \
 # spec-example: dropbox-use-skill / off hand-off wording
 whole="$(cat "$SKILL")"
 step2="$(section "## Step 2")"
+# spec-example: dropbox-use-skill / Step 0 completes after the user downloads
+step0="$(section "## Step 0")"
+for k in "\`default\`" "online_only=0" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
+# spec-example: dropbox-use-skill / default is handed off like off
+assert_has "default: the off line of Step 2 names default" "materialize_policy=default" "$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
 assert_has   "off: the skill names materialize_policy=off" "materialize_policy=off" "$whole"
 assert_has   "off: Step 2 handles materialize_policy=off"  "materialize_policy=off" "$step2"
 assert_has   "off: Step 2 gives the user the Finder offline step" "設為離線存取" \

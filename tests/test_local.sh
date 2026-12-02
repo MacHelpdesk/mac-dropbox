@@ -7,7 +7,9 @@
 #   - the free space comes from $STUB_STATE/free_kb, the Available column of `df -Pk`;
 #   - dd is the read that makes File Provider download a file: it records the read and
 #     clears the file's dataless flag, unless the file name is listed in
-#     $STUB_STATE/stubborn (stays dataless) or $STUB_STATE/hang (the read never returns).
+#     $STUB_STATE/stubborn (stays dataless) or $STUB_STATE/hang (the read never returns);
+#   - osascript answers iopolicy.js with the materialization policy in $STUB_STATE/policy
+#     (`on` when the file is missing, so download reads) and runs every other script for real.
 # Every test is tagged with the spec Example it checks: `spec-example: <capability> / <title>`.
 #
 # Usage: bash tests/test_local.sh   (from the repo root)
@@ -115,14 +117,14 @@ awk -F'\t' -v OFS='\t' -v n="$name" '
 ' "$STUB_STATE/flags" > "$STUB_STATE/flags.new" && mv "$STUB_STATE/flags.new" "$STUB_STATE/flags"
 exit 0
 EOF
-  # osascript answers iopolicy.js from $STUB_STATE/policy (default when the file is
+  # osascript answers iopolicy.js from $STUB_STATE/policy (on when the file is
   # missing) and passes every other script to the real osascript.
   cat > "$T/bin/osascript" <<'EOF'
 #!/bin/bash
 for a in "$@"; do
   case "$a" in
     */iopolicy.js)
-      if [ -f "$STUB_STATE/policy" ]; then cat "$STUB_STATE/policy"; else echo default; fi
+      if [ -f "$STUB_STATE/policy" ]; then cat "$STUB_STATE/policy"; else echo on; fi
       exit 0 ;;
   esac
 done
@@ -164,6 +166,7 @@ setup
 mkfile a.pdf 1000 compressed,dataless
 mkfile sub/b.docx 500 dataless
 mkfile c.txt 20 ""
+echo default > "$STUB_STATE/policy"
 OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"; rc=$?
 assert_eq "local-status: exit status"       0       "$rc"
 assert_eq "local-status: files"             3       "$(sig files)"
@@ -360,6 +363,26 @@ assert_eq  "policy off: no file read" 0 "$(reads)"
 assert_eq  "policy off: a.pdf still dataless" "compressed,dataless" "$(stat -f %Sf "$DBX/a.pdf")"
 assert_eq  "policy off: b.docx still dataless" "dataless" "$(stat -f %Sf "$DBX/sub/b.docx")"
 assert_no_reads_left "policy off"
+teardown
+
+# spec-example: dropbox-local-files / policy default
+setup
+mkfile a.pdf 1000 dataless
+echo default > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq  "policy default: exit status" 5 "$rc"
+assert_has "policy default: reported on stdout" "materialize_policy=default" "$OUT"
+assert_eq  "policy default: no file read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / policy off with too little space
+setup
+mkfile a.pdf 100000000 dataless
+echo 1 > "$STUB_STATE/free_kb"
+echo off > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "policy off, no space: exit status" 5 "$rc"
+assert_eq "policy off, no space: no file read" 0 "$(reads)"
 teardown
 
 # spec-example: dropbox-local-files / policy unknown still downloads
