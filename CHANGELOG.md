@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0 — 2026-12-02
+
+#16 留給維護者決定的事（#18）。
+
+### Scripts
+
+- `download` 遇到 `materialize_policy=default` 也一個檔都不讀，結束碼 5（`default` 跟隨系統預設，`man getiopolicy_np` 寫明是 `off`）。policy 的檢查先於空間檢查。
+
+### Skill
+
+- `dropbox-use`：`default` 與 `off` 一樣交給使用者下載；〈只說明步驟，由使用者自己做〉多一列：使用者自己用 App 打開檔案（`open`），Claude 不替使用者跑；Step 0 第 3 個 task 在使用者下載完、量到 `online_only=0` 才標 completed。
+
+### 實測範圍
+
+- 已實測一次（macOS 27.3，2026-12-02）：Terminal.app 新開的視窗裡的 shell，`materialize_policy` 是 `on`。Claude Code 的 shell、launchd 起的程序、一個第三方終端機 App 都是 `off`（2026-12-01）。
+- 只在測試裡驗過：`default` 擋下、`off` 而且空間不夠時結束碼 5（`tests/test_local.sh`）。
+- 未驗證：`default` 的程序實際讀取的結果；`on` 的程序讀取能不能下載完。
+
 ## 0.5.1 — 2026-12-02
 
 hook 的邊角（#21，#17 三輪 verify 留下的項目）。

@@ -4,7 +4,7 @@ Dropbox 在 Mac 上卡住不同步時，量測 Dropbox 與 macOS File Provider �
 
 與 [`mac-printer-setup`](https://github.com/MacHelpdesk/mac-printer-setup)、[`mac-network-test`](https://github.com/MacHelpdesk/mac-network-test) 同一個系列：先量測，再判讀，最後才動手。
 
-> **狀態：v0.5.1。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，各一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少；0.4.0 讓它們也認出提到 Dropbox 的訊息、讀取指令與捷徑，這部分只在測試裡驗過。0.5.0 讓 `local-status` 量出這個程序能不能下載檔案（`materialize_policy`）：從 Claude Code 開出的 shell 量到 `off`，這時 `download` 不讀檔，改由你在 Finder 下載。見〈驗證到哪裡〉。
+> **狀態：v0.6.0。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，各一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少；0.4.0 讓它們也認出提到 Dropbox 的訊息、讀取指令與捷徑，這部分只在測試裡驗過。0.5.0 讓 `local-status` 量出這個程序能不能下載檔案（`materialize_policy`）：從 Claude Code 開出的 shell 量到 `off`，這時 `download` 不讀檔，改由你在 Finder 下載。見〈驗證到哪裡〉。
 
 ## 它解決什麼
 
@@ -23,7 +23,7 @@ Dropbox 在 Mac 上分成兩半：選單列的主程式，以及由 macOS 的 `f
 |---|---|---|
 | `ls` 看起來檔案都在、大小也對，讀起來卻很慢，或複製到一半卡住 | 檔案是僅線上的佔位檔，內容還在雲端；能讓 Dropbox 下載的程序讀它時才會下載（見下面「`Resource deadlock avoided`」那一列） | `dropbox-use`（先 `local-status` 量，再決定要不要 `download`） |
 | 想先把整個資料夾下載下來再整理 | 這版 macOS 的 `fileproviderctl` 沒有下載的指令 | `download` 逐檔讀取，讓 Dropbox 下載 |
-| 在 Claude Code 裡讀僅線上的檔，立刻回 `Resource deadlock avoided`；`download` 每個檔約 1 秒就失敗（量過一次） | 發出讀取的程序的 `materialize_policy` 是 `off`：讀僅線上的檔不會讓 Dropbox 下載。`man getiopolicy_np` 寫明 `off` 是系統預設、會從上層程序繼承；量過的程序（Claude Code 的 shell、launchd 起的程序、App 開的終端機）都是 `off`，由誰決定沒查出 | `dropbox-use`：`local-status` 量到 `off` 時，請你在 Finder「設為離線存取」 |
+| 在 Claude Code 裡讀僅線上的檔，立刻回 `Resource deadlock avoided`；`download` 每個檔約 1 秒就失敗（量過一次） | 發出讀取的程序的 `materialize_policy` 是 `off`：讀僅線上的檔不會讓 Dropbox 下載。`man getiopolicy_np` 寫明 `off` 是系統預設、會從上層程序繼承；量過的程序（Claude Code 的 shell、launchd 起的程序、一個第三方終端機 App）都是 `off`，Terminal.app 新開的視窗是 `on`，由誰決定沒查出 | `dropbox-use`：`local-status` 量到 `off` 時，請你在 Finder「設為離線存取」 |
 
 範圍是封閉的：Mac 上以 File Provider 運作的 Dropbox（資料夾在 `~/Library/CloudStorage` 底下），只處理兩件事：不同步時的量測與處理，以及動檔案之前確認它們在不在這台 Mac 上。Dropbox 帳號、空間額度、分享連結、選擇性同步的設定、Dropbox 的網頁與 API、其他雲端服務都不處理。
 
@@ -197,11 +197,11 @@ plugin/scripts/dropbox-fix.sh validate
 | `local-status` 分得出本機與僅線上的檔 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：設為僅供線上存取的 5 個檔量到 `online_only=5`；當時還沒有 `materialize_policy`，那一次的 policy 沒量 |
 | `download` 在真的 Dropbox 資料夾上下載 | 已實測一次：5 個檔、200 MB，712 秒，結束碼 0，沒有留下讀取程序；大檔第一輪 300 秒被停、第二輪 1 秒讀完；當時還沒有 `materialize_policy`，policy 沒量 |
 | `cp -p` 帶著原檔的 Dropbox 屬性複製 | 已實測一次：90 秒內 Dropbox 換上副本自己的屬性，沒有衝突的複本；副本有沒有出現在 dropbox.com 沒在網頁上核對 |
-| `local-status`、`download` 的輸出、結束碼、空間檢查、逾時、重試與停止規則；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 119 項、`tests/test_skill_use.sh` 43 項） |
+| `local-status`、`download` 的輸出、結束碼、空間檢查、逾時、重試與停止規則；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 124 項、`tests/test_skill_use.sh` 45 項） |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次：之後沒有殘留的讀取程序 |
 | 離線時 `download` 停得下來；「設為離線存取」之後檔案還會不會被回收 | 未驗證（追蹤在 #3） |
 | 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：直接讀取在兩個 session 各一次，`download` 每檔約 1 秒失敗只在第一個 session 量過。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有看到這個錯誤，也沒量 policy |
-| Claude Code 的 Bash 工具與 launchd 起的一般程序，`materialize_policy` 都是 `off`；`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：policy 在 Claude Code 的 shell 兩個 session、launchd 起的程序一次；由 App 啟動的終端機，裡面的 shell 也是 `off`；結束碼 5 一次。哪些程序是 `on` 未驗證 |
+| Claude Code 的 Bash 工具與 launchd 起的一般程序，`materialize_policy` 都是 `off`；`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：policy 在 Claude Code 的 shell 兩個 session、launchd 起的程序一次；一個第三方終端機 App 裡的 shell 也是 `off`；Terminal.app 新開的視窗是 `on`（2026-12-02 量一次）；結束碼 5 一次。`on` 的程序讀取能不能下載完未驗證 |
 | `materialize_policy=off` 時，在 Finder「設為離線存取」能把檔案下載下來 | 未驗證 |
 | 程序自己把 policy 改成 `on` 再讀；從 launchd 另起一個程序讀；交給 `open` 由 App 開檔 | 都試過一次（2026-12-01），這一版都不用。第一種：讀取卡住約 4 分鐘沒下載完，當天 Dropbox 本身也慢，原因沒查出。第二種：回 `Operation not permitted`。第三種（交給 LaunchServices 由 App 開檔）：第一個僅線上檔約 2 分鐘內可讀，第二個在 10 分鐘以上之後那次量測時已下載、中間沒量，是不是 App 開檔觸發的沒有確定；會在使用者的桌面開 App |
 | hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 131 項） |

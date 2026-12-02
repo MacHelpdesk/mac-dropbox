@@ -32,7 +32,7 @@
 # size is never used for that, because online-only files report their full size.
 # download reads each online-only file, one at a time, so that File Provider downloads
 # it; it modifies, moves and deletes nothing. It reads nothing when this process may not
-# make File Provider download a file (materialize_policy=off, exit 5): such a read fails
+# make File Provider download a file (materialize_policy off or default, exit 5): such a read fails
 # at once with "Resource deadlock avoided". It refuses to start when the free space is
 # smaller than the online-only total (exit 4), gives each read DROPBOX_FIX_READ_WAIT
 # seconds (default 300), retries only after a pass that made a file local (at most three
@@ -438,12 +438,17 @@ download() { # path
     return 0
   fi
   # With the policy off, the kernel refuses every read of an online-only file with
-  # EDEADLK instead of asking File Provider for it, so reading would only fail.
-  if [ "$(materialize_policy)" = off ]; then
-    echo "materialize_policy=off"
-    echo "this process may not make File Provider download a file (materialize_policy=off): reading an online-only file fails with \"Resource deadlock avoided\"; nothing was read" >&2
-    exit 5
-  fi
+  # EDEADLK instead of asking File Provider for it, so reading would only fail. default
+  # follows the system default, which man getiopolicy_np gives as off. This check runs
+  # before the free-space check.
+  policy="$(materialize_policy)"
+  case "$policy" in
+    off|default)
+      echo "materialize_policy=$policy"
+      echo "this process may not make File Provider download a file (materialize_policy=$policy): reading an online-only file fails with \"Resource deadlock avoided\"; nothing was read" >&2
+      exit 5
+      ;;
+  esac
   free="$(free_bytes "$phys")"
   if [ -z "$free" ]; then
     echo "could not read the free space on this volume; downloading anyway" >&2
