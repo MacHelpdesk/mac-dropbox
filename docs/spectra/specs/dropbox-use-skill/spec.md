@@ -25,6 +25,12 @@ The `dropbox-use` skill guides Claude when it works with files in a Dropbox fold
 | opening a file with `open` | done only by the user |
 | touching `nucleus.sqlite3` | never done |
 
+##### Example: Claude does not run open
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the `open` row of the done-only-by-the-user list
+- **THEN** the row contains the words Claude 不替使用者跑 followed by `open`
+
 ---
 ### Requirement: asking before download states size, space and eviction
 
