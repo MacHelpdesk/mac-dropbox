@@ -99,7 +99,7 @@ dropbox-fix.sh download PATH
 | 結束碼 | 意思 | 接下來 |
 |---|---|---|
 | 0 | 僅線上的檔案都下載了 | 進 Step 4 |
-| 2 | 還有檔案是僅線上，輸出逐一列出 `online_only_file=` | 把清單給使用者看，不要對這些檔案做原本的工作 |
+| 2 | 還有檔案是僅線上，輸出逐一列出 `online_only_file=` | 把清單給使用者看，不要對這些檔案做原本的工作；輸出有 `stopped=fast_failures` 時見下面的說明，不要重跑 |
 | 4 | 剩餘空間不夠，一個檔都沒讀 | 見 Step 2 |
 | 5 | `materialize_policy` 是 `off` 或 `default`：這個程序下載不了檔案，一個檔都沒讀 | 見 Step 2 的第二點，交給使用者在 Finder 下載 |
 | 1 | 路徑錯誤 | 見 Step 1 |
@@ -107,6 +107,8 @@ dropbox-fix.sh download PATH
 stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>: <路徑>`，讀完印 `done in`、`failed after` 或 `stopped after` 加秒數，長時間沒有結果時可以看出卡在哪個檔。
 
 逾時被停掉不一定代表下載失敗。2026-11-14 實測一次：200 MB 的檔第一輪讀到 300 秒被停掉，第二輪 1 秒就讀完，被停掉的讀取沒有讓下載從頭來過；同一輪裡，四個幾十 byte 的小檔各花了 78 到 123 秒，當時那個大檔正在下載。這兩點都只看過一次。
+
+輸出有 `stopped=fast_failures` 時，表示連續三個檔案的讀取都很快就失敗（約三秒內）、檔案仍是僅線上：讀取被拒絕，不是逾時，原因沒有判定；不要再重跑 `download`。先跑 `local-status` 看 `materialize_policy`，是 `off` 或 `default` 就照 Step 2 交給使用者下載；是 `on` 或 `unknown` 時，請使用者看 Dropbox 本身：選單列的 Dropbox 圖示有沒有錯誤、同步是不是暫停了、是不是要重新登入，必要時結束 Dropbox 再打開（只說明步驟，由使用者自己做）。這個情況在 `on` 的程序上還沒有實測（#6）。
 
 輸出有 `stopped=timeouts` 時，表示連續三個檔案讀取逾時就停了。最常見的原因是這台 Mac 沒有網路；網路正常時，也可能是有一個很大的檔正在下載，接下來的幾個檔都等太久。請使用者確認網路後再跑一次。每個檔案的讀取上限是 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）；網路正常但檔案很大時，可以設大一點再跑。
 
@@ -142,7 +144,7 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：`stopped after 300s`，之後沒有殘留的讀取程序 |
 | 離線時 `download` 停得下來（`stopped=timeouts`） | 未驗證（只在替身測試裡驗過） |
 | Finder 右鍵選單裡 Dropbox 的「設為離線存取」與「設為僅供線上存取」 | 選單文字已核對（macOS 27.3、Dropbox 280.3.5020，繁體中文介面，2026-11-14）；英文介面的文字未核對 |
-| 下載後被系統回收成僅線上 | 未驗證 |
+| 下載後被系統回收成僅線上 | 觀察到一次（macOS 27.3、Dropbox 281.3.5375）：2026-11-14 全部下載的資料夾，2026-11-18 量到 148 個檔裡 143 個回到僅線上；那個資料夾沒有設為離線存取。設為離線存取之後會不會被回收，未驗證（#3） |
 | 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：直接讀取在兩個 session 各一次，`download` 每檔約 1 秒失敗只在第一個 session 量過。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有看到這個錯誤，也沒量 policy |
 | Claude Code 的 Bash 工具開出的 shell 與 launchd 起的一般程序，`materialize_policy` 都是 `off` | 已實測（macOS 27.3，2026-12-01）：Claude Code 的 shell 兩個 session、launchd 起的程序一次；一個第三方終端機 App 裡的 shell 也是 `off`。Terminal.app 新開的視窗裡的 shell 是 `on`（2026-12-02 量一次）。`man getiopolicy_np` 寫明系統預設是 `off`。`on` 的程序讀取能不能下載完、是誰把它設成 `on`，未驗證 |
 | `local-status` 印出 `materialize_policy=off`，`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測一次（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：一個僅線上檔，結束後仍是僅線上 |

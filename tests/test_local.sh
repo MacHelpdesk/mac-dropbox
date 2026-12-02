@@ -7,7 +7,8 @@
 #   - the free space comes from $STUB_STATE/free_kb, the Available column of `df -Pk`;
 #   - dd is the read that makes File Provider download a file: it records the read and
 #     clears the file's dataless flag, unless the file name is listed in
-#     $STUB_STATE/stubborn (stays dataless) or $STUB_STATE/hang (the read never returns);
+#     $STUB_STATE/stubborn (stays dataless), $STUB_STATE/hang (the read never returns) or
+#     $STUB_STATE/refuse (the read fails at once and the file stays dataless);
 #   - osascript answers iopolicy.js with the materialization policy in $STUB_STATE/policy
 #     (`on` when the file is missing, so download reads) and runs every other script for real.
 # Every test is tagged with the spec Example it checks: `spec-example: <capability> / <title>`.
@@ -59,6 +60,7 @@ setup() {
   : > "$STUB_STATE/flags"
   : > "$STUB_STATE/calls"
   : > "$STUB_STATE/stubborn"
+  : > "$STUB_STATE/refuse"
   : > "$STUB_STATE/hang"
   : > "$STUB_STATE/hang_pids"
   echo 5000 > "$STUB_STATE/free_kb"
@@ -106,6 +108,7 @@ if grep -qxF "$name" "$STUB_STATE/hang"; then
   exec sleep 30
 fi
 grep -qxF "$name" "$STUB_STATE/stubborn" && exit 0
+if grep -qxF "$name" "$STUB_STATE/refuse"; then echo "dd: $src: Operation not permitted" >&2; exit 1; fi
 awk -F'\t' -v OFS='\t' -v n="$name" '
   $1 == n {
     k = split($2, a, ","); out = ""
@@ -383,6 +386,18 @@ echo off > "$STUB_STATE/policy"
 OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
 assert_eq "policy off, no space: exit status" 5 "$rc"
 assert_eq "policy off, no space: no file read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / four files refused
+setup
+for f in a b c d; do mkfile "$f.pdf" 1000 dataless; echo "$f.pdf" >> "$STUB_STATE/refuse"; done
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "fast failures: exit status" 2 "$rc"
+assert_has "fast failures: stopped" "stopped=fast_failures" "$OUT"
+assert_eq  "fast failures: still online-only" 4 "$(sig still_online_only)"
+assert_eq  "fast failures: three reads" 3 "$(reads)"
+[ -s "$T/stderr" ] && ok "fast failures: reason on stderr" || bad "fast failures: reason on stderr" "stderr was empty"
 teardown
 
 # spec-example: dropbox-local-files / policy on downloads

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0 — 2026-12-02
+
+### Scripts
+
+- `download` 連續三個讀取都很快失敗（兩秒內，實際約三秒內）、檔案仍是僅線上時就停下，印 `stopped=fast_failures`，stderr 說明是讀取被拒絕、不是逾時，原因沒有判定（#6）。之前會把每個檔都試一遍。
+
+### Skill
+
+- `dropbox-use` Step 3：`stopped=fast_failures` 時不要重跑，先看 `materialize_policy`，再請使用者看 Dropbox 本身（選單列圖示、暫停、重新登入、重開 Dropbox）（#6）。
+- 知識庫 `fileprovider-domain-startup-locked` 的確認指令改成 `/usr/bin/log show`：zsh 的 `log` 是內建指令，原本的寫法讀不到任何紀錄（#7）。測試檢查發布的確認指令都不以 shell 內建指令開頭。
+
+### 實測範圍
+
+- 已實測（2026-11-18、Dropbox 281.3.5375，#8）：`fileprovider-domain-startup-locked` 第二次實際發生；`restart-fileproviderd` 子命令實機執行一次，1 秒後出現新的 `fileproviderd`，約 30 秒後 domain 是 alive。同步是否恢復沒有回報。
+- 觀察到一次（#6）：沒有設為離線存取的資料夾，2026-11-14 下載後，2026-11-18 量到 148 個檔裡 143 個回到僅線上。
+- 只在測試裡驗過：快速失敗就停（`tests/test_local.sh` 133 項）；未驗證：`on` 的程序上真的被拒絕時的行為。
+
 ## 0.7.0 — 2026-12-02
 
 plugin 改名為 `mac-dropbox`（#27）：它涵蓋 Mac 上 Dropbox 的兩件事，不同步時的處理與動檔案之前的確認，原本的 `mac-dropbox-fix` 只說出前一件。

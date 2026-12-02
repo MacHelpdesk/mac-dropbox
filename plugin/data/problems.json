@@ -156,9 +156,9 @@
           { "signal": "domain_startup_error", "op": "equals", "value": "sqlite_locked" }
         ]
       },
-      "cause": "fileproviderd 替每個雲端資料夾維護一份自己的資料庫。實測看到的：不正常關機後第一次開機，fileproviderd 的 log 裡同一個 domain 相隔二十多秒啟動了兩次，後一次兩度回報「the database is still locked, retrying」之後放棄；之後 domain 一直停在錯誤狀態，延伸沒有被叫起來；當時開著那份資料庫的只有 fileproviderd 自己，沒有外部程序可以結束。推論的：第二次啟動的時間與系統重新註冊 Dropbox 延伸的時間相同，可能是它觸發的；前一次啟動可能還在做關機後的復原。只看過這一次，兩次啟動相撞的完整過程沒有再驗證。",
+      "cause": "fileproviderd 替每個雲端資料夾維護一份自己的資料庫。實測看到的：不正常關機後第一次開機，fileproviderd 的 log 裡同一個 domain 相隔二十多秒啟動了兩次，後一次兩度回報「the database is still locked, retrying」之後放棄；之後 domain 一直停在錯誤狀態，延伸沒有被叫起來；當時開著那份資料庫的只有 fileproviderd 自己，沒有外部程序可以結束。推論的：第二次啟動的時間與系統重新註冊 Dropbox 延伸的時間相同，可能是它觸發的；前一次啟動可能還在做關機後的復原。這個症狀實際發生過兩次（2026-11-13、2026-11-18），兩次啟動相撞的完整過程沒有再驗證。",
       "confirm": [
-        "log show --last 3h --predicate 'process == \"fileproviderd\" AND eventMessage CONTAINS \"database is still locked\"'"
+        "/usr/bin/log show --last 3h --predicate 'process == \"fileproviderd\" AND eventMessage CONTAINS \"database is still locked\"'"
       ],
       "fixes": [
         {
@@ -193,7 +193,7 @@
         "date": "2026-11-13",
         "macos": "27.3",
         "dropbox": "280.3.5012",
-        "note": "kernel panic 重開後發生。送出結束訊號後 12 秒內出現新的 fileproviderd，延伸隨後被叫起來，使用者確認同步恢復。只實測過這一次"
+        "note": "第一次（Dropbox 280.3.5012）：kernel panic 重開後發生，手動送出結束訊號後 12 秒內出現新的 fileproviderd，延伸隨後被叫起來，使用者確認同步恢復。第二次（2026-11-18，Dropbox 281.3.5375）：以 restart-fileproviderd 子命令處理，1 秒後出現新的 fileproviderd，約 30 秒後 domain 是 alive；那次之前是否不正常關機沒有查，同步是否恢復使用者沒有回報"
       }
     },
     {
