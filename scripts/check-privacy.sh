@@ -14,7 +14,7 @@
 #      atext and dots; the domain is taken as whole labels, so a top-level label that runs
 #      into digits is not an address and is not cut short. Spectra writes `created_by` and `archived_by` as
 #      "name <email>" from git config into docs/spectra/changes/**/.openspec.yaml; keep the
-#      name and remove the address (MacHelpdesk/mac-dropbox-fix#12).
+#      name and remove the address (MacHelpdesk/mac-dropbox#12).
 #
 # Usage: scripts/check-privacy.sh        (from the repo root)
 

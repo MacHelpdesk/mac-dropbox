@@ -182,9 +182,9 @@ if grep -q '來源：隨 plugin 發布' "$T/out"; then ok "show: says the entry 
 run show no-such-problem >/dev/null 2>&1; rc=$?
 assert_eq "show: unknown id" 1 "$rc"
 
-# --- personal additions in ~/.config/mac-dropbox-fix/problems.local.json ----------
-mkdir -p "$HOME/.config/mac-dropbox-fix"
-cat > "$HOME/.config/mac-dropbox-fix/problems.local.json" <<'EOF'
+# --- personal additions in ~/.config/mac-dropbox/problems.local.json ----------
+mkdir -p "$HOME/.config/mac-dropbox"
+cat > "$HOME/.config/mac-dropbox/problems.local.json" <<'EOF'
 {
   "schema_version": 1,
   "problems": [
@@ -205,19 +205,30 @@ assert_eq "local: validate accepts a well-formed local file" 0 "$rc"
 signals "$T/s" needs_auth=yes
 assert_eq "local: entries are matched" local-example "$(first_match "$T/s")"
 if run list 2>/dev/null | grep -q '^local-example'; then ok "local: entries are listed"; else bad "local: entries are listed" "missing"; fi
+# Before 0.7.0 the plugin was mac-dropbox-fix: the old folder is read until the file is moved.
+mv "$HOME/.config/mac-dropbox" "$HOME/.config/mac-dropbox-fix"
+if run list 2>/dev/null | grep -q '^local-example'; then ok "local: the pre-0.7.0 folder is still read"; else bad "local: the pre-0.7.0 folder is still read" "missing"; fi
+mv "$HOME/.config/mac-dropbox-fix" "$HOME/.config/mac-dropbox"
+# Both folders hold a file: the new one is read, the old one is not.
+mkdir -p "$HOME/.config/mac-dropbox-fix"
+sed 's/"id": "local-example"/"id": "old-folder-entry"/' "$HOME/.config/mac-dropbox/problems.local.json" > "$HOME/.config/mac-dropbox-fix/problems.local.json"
+lst="$(run list 2>/dev/null)"
+case "$lst" in *local-example*) ok "local: with both folders the new file is read" ;; *) bad "local: with both folders the new file is read" "missing" ;; esac
+case "$lst" in *old-folder-entry*) bad "local: with both folders the old file is not read" "listed" ;; *) ok "local: with both folders the old file is not read" ;; esac
+rm -r "$HOME/.config/mac-dropbox-fix"
 assert_eq "local: match marks where the entry comes from" local "$(run match "$T/s" 2>/dev/null | head -1 | cut -f3)"
 assert_eq "local: list marks where the entry comes from"  local "$(run list 2>/dev/null | grep '^local-example' | cut -f3)"
 run show local-example >"$T/out" 2>/dev/null
 if grep -q '來源：個人條目' "$T/out" && grep -q '先給使用者看' "$T/out"; then ok "local: show warns that its commands need asking"; else bad "local: show warns that its commands need asking" "$(head -3 "$T/out")"; fi
 
-sed 's/"class": "user"/"class": "whenever"/' "$HOME/.config/mac-dropbox-fix/problems.local.json" > "$T/l.json"
-cp "$T/l.json" "$HOME/.config/mac-dropbox-fix/problems.local.json"
+sed 's/"class": "user"/"class": "whenever"/' "$HOME/.config/mac-dropbox/problems.local.json" > "$T/l.json"
+cp "$T/l.json" "$HOME/.config/mac-dropbox/problems.local.json"
 run validate >/dev/null 2>&1; rc=$?
 if [ "$rc" -ne 0 ]; then ok "local: validate rejects a bad local file"; else bad "local: validate rejects a bad local file" "accepted"; fi
 signals "$T/s" domain_state=startup_failed domain_startup_error=sqlite_locked
 assert_eq "local: a bad local file does not hide shipped entries" fileprovider-domain-startup-locked "$(first_match "$T/s")"
 
-sed -e 's/"class": "whenever"/"class": "user"/' -e 's/"id": "local-example"/"id": "sync-anchor-dropped"/' "$T/l.json" > "$HOME/.config/mac-dropbox-fix/problems.local.json"
+sed -e 's/"class": "whenever"/"class": "user"/' -e 's/"id": "local-example"/"id": "sync-anchor-dropped"/' "$T/l.json" > "$HOME/.config/mac-dropbox/problems.local.json"
 run validate >/dev/null 2>&1; rc=$?
 if [ "$rc" -ne 0 ]; then ok "local: validate rejects an id the shipped file already uses"; else bad "local: validate rejects an id the shipped file already uses" "accepted"; fi
 

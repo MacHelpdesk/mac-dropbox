@@ -6,7 +6,7 @@
 .claude/.idd/tree-lock
 
 # Personal additions and records never belong in this repository.
-# They live in ~/.config/mac-dropbox-fix/; see README.md.
+# They live in ~/.config/mac-dropbox/; see README.md.
 problems.local.json
 records/
 results/

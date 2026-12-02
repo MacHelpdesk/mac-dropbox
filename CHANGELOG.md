@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.0 — 2026-12-02
+
+plugin 改名為 `mac-dropbox`（#27）：它涵蓋 Mac 上 Dropbox 的兩件事，不同步時的處理與動檔案之前的確認，原本的 `mac-dropbox-fix` 只說出前一件。
+
+### 要你做的
+
+- 移除舊的 `mac-dropbox-fix@mac-helpdesk`，安裝 `mac-dropbox@mac-helpdesk`。
+- 把 `~/.config/mac-dropbox-fix/` 搬到 `~/.config/mac-dropbox/`（新資料夾已經存在時要自己合併，見 README）。沒搬之前，腳本在新資料夾沒有 `problems.local.json` 時仍讀舊的；兩邊都有時只讀新的。
+
+### 改了什麼
+
+- skill 名稱不變，全名變成 `mac-dropbox:dropbox-fix`、`mac-dropbox:dropbox-use`；hook 的說明文字用新的全名。
+- hook 認 `/mac-dropbox:` 與舊的 `/mac-dropbox-fix:` 兩種 slash 前綴。
+- hook 的記號檔放在 plugin 的資料目錄，改名後重新開始：進行中的 session 可能多被提醒一次。
+
+### 實測範圍
+
+- 只在測試裡驗過：`tests/test_hooks.sh` 133 項、`tests/test_kb.sh` 46 項。
+- 未驗證：從 marketplace 以新名稱安裝後的行為。
+
 ## 0.6.0 — 2026-12-02
 
 #16 留給維護者決定的事（#18）。
