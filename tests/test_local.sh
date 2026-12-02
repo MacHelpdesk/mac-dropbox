@@ -385,6 +385,17 @@ assert_eq "policy off, no space: exit status" 5 "$rc"
 assert_eq "policy off, no space: no file read" 0 "$(reads)"
 teardown
 
+# spec-example: dropbox-local-files / policy on downloads
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "policy on: exit status" 0 "$rc"
+assert_eq "policy on: a.pdf read once" 1 "$(reads a.pdf)"
+assert_eq "policy on: downloaded" 1 "$(sig downloaded)"
+assert_eq "policy on: still_online_only" 0 "$(sig still_online_only)"
+teardown
+
 # spec-example: dropbox-local-files / policy unknown still downloads
 setup
 mkfile a.pdf 1000 dataless

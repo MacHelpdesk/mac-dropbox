@@ -200,7 +200,8 @@ macOS 27.3、Dropbox 280.3.5012，一次 kernel panic 重開後的事故（2026-
 - 已實測：以 `claude --plugin-dir plugin` 載入時 skill 以 `mac-dropbox-fix:dropbox-fix` 出現。
 - 只在測試裡驗過：`restart-fileproviderd` 子命令、其餘訊號的判讀、知識庫與個人條目的檢查（`tests/test_probe.sh` 84 項、`tests/test_kb.sh` 43 項）。
 - 來自更早的事故紀錄、沒有重新做過：結束殘留的 sqlite3、解除帳號連結重新登入。
-- 未驗證：`open -a Dropbox`；其他 macOS 與 Dropbox 版本；透過 marketplace 安裝；GitHub 的 macOS 執行機上的 `osascript -l JavaScript`。
+- 已實測（發布當天，2026-11-13，#1）：GitHub 的 macOS 執行機上的 `osascript -l JavaScript`（`main` 的第一次 CI 通過，測試與 `validate` 都靠它讀知識庫）；透過 marketplace 安裝 0.1.0 後，從安裝目錄執行 `dropbox-fix.sh validate` 與 `match` 都正常。
+- 未驗證：`open -a Dropbox`；其他 macOS 與 Dropbox 版本。
 - 不支援：連結兩個 Dropbox 帳號的 Mac（`probe` 只回報有幾個 domain）。
 
 ### 發布前的獨立審查
