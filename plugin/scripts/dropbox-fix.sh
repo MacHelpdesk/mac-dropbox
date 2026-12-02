@@ -445,7 +445,7 @@ download() { # path
   case "$policy" in
     off|default)
       echo "materialize_policy=$policy"
-      echo "this process may not make File Provider download a file (materialize_policy=$policy): reading an online-only file fails with \"Resource deadlock avoided\"; nothing was read" >&2
+      echo "this process may not make File Provider download a file (materialize_policy=$policy): with off, reading an online-only file fails with \"Resource deadlock avoided\"; default follows the system default, off; nothing was read" >&2
       exit 5
       ;;
   esac

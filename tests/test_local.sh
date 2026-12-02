@@ -166,13 +166,14 @@ setup
 mkfile a.pdf 1000 compressed,dataless
 mkfile sub/b.docx 500 dataless
 mkfile c.txt 20 ""
+echo default > "$STUB_STATE/policy"
 OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"; rc=$?
 assert_eq "local-status: exit status"       0       "$rc"
 assert_eq "local-status: files"             3       "$(sig files)"
 assert_eq "local-status: online_only"       2       "$(sig online_only)"
 assert_eq "local-status: online_only_bytes" 1500    "$(sig online_only_bytes)"
 assert_eq "local-status: free_bytes"        5120000 "$(sig free_bytes)"
-assert_eq "local-status: materialize_policy" on "$(sig materialize_policy)"
+assert_eq "local-status: materialize_policy" default "$(sig materialize_policy)"
 assert_eq "local-status: key order" "files online_only online_only_bytes free_bytes materialize_policy" \
   "$(printf '%s\n' "$OUT" | sed 's/=.*//' | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "local-status: no file read"      0       "$(reads)"
