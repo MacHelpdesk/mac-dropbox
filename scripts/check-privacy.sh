@@ -22,8 +22,9 @@
 # Known boundaries (#15), not fixed: binary files are skipped (-I), including text files
 # that .gitattributes marks binary; nothing runs this before a commit (to do so, write a
 # .git/hooks/pre-commit that runs scripts/check-privacy.sh: git runs hooks from the top
-# of the work tree); an @2x image name, an SSH remote such as git@, a doubled @ and RFC
-# 2606 .test/.invalid addresses are flagged; a quoted local part, a non-ASCII domain, a
+# of the work tree; it checks the working tree, not only what is staged); an @2x image name, an SSH remote such as git@, a doubled @ and RFC
+# 2606 .test/.invalid addresses are flagged, and so are a file named like a@example.com.txt
+# (the extension reads as part of the domain) and a top-level folder named home/ or Users/; a quoted local part, a non-ASCII domain, a
 # host without a dot, a file name with a line break, and this script itself are not.
 #
 # Usage: scripts/check-privacy.sh        (from the repo root)
