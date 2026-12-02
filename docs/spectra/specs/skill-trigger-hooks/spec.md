@@ -8,12 +8,12 @@ The plugin's hooks tell the model about the `dropbox-fix` and `dropbox-use` skil
 
 ### Requirement: a stuck-Dropbox prompt gets one hint naming dropbox-fix
 
-`skill-hint.sh prompt` SHALL print a `UserPromptSubmit` JSON object whose `additionalContext` contains `mac-dropbox-fix:dropbox-fix` when the decoded `prompt` field contains `dropbox` in any letter case and at least one term from the closed stuck-term list in `hint.js`. When the prompt contains `dropbox` but no stuck term, it SHALL print the prime hint instead (see the prime requirement). For every other prompt it SHALL print nothing. It SHALL exit 0 in all cases.
+`skill-hint.sh prompt` SHALL print a `UserPromptSubmit` JSON object whose `additionalContext` contains `mac-dropbox:dropbox-fix` when the decoded `prompt` field contains `dropbox` in any letter case and at least one term from the closed stuck-term list in `hint.js`. When the prompt contains `dropbox` but no stuck term, it SHALL print the prime hint instead (see the prime requirement). For every other prompt it SHALL print nothing. It SHALL exit 0 in all cases.
 
 #### Scenario: prompt reports Dropbox not syncing
 
 - **WHEN** the prompt names Dropbox and a stuck term
-- **THEN** stdout is one JSON object with `hookSpecificOutput.hookEventName` equal to `UserPromptSubmit` and an `additionalContext` naming `mac-dropbox-fix:dropbox-fix`
+- **THEN** stdout is one JSON object with `hookSpecificOutput.hookEventName` equal to `UserPromptSubmit` and an `additionalContext` naming `mac-dropbox:dropbox-fix`
 
 ##### Example: prompts and hints
 
@@ -31,12 +31,12 @@ The plugin's hooks tell the model about the `dropbox-fix` and `dropbox-use` skil
 ---
 ### Requirement: the first batch file command in a Dropbox folder is refused once
 
-`skill-hint.sh bash` SHALL print a `PreToolUse` JSON object with `permissionDecision` equal to `deny` and a `permissionDecisionReason` containing `mac-dropbox-fix:dropbox-use` when the decoded `tool_input.command` contains a verb from the closed list (`cp`, `mv`, `rsync`, `ditto`, `tar`, `zip`, `cat`, `head`, `tail`, `less`, `more`, `pdftotext`, `pdfinfo`, `textutil`, `unzip`, `shasum`, `md5`) at a command position and either the command or the `cwd` field points into a Dropbox folder. A command position is the start of the command, or directly after whitespace, `;`, `&`, `|`, `(`, a backquote or a quote; a verb directly preceded there by an absolute path also counts; the verb SHALL be followed by whitespace or the end of the command. Dropbox folder forms are a closed list: a path containing `Library/CloudStorage/Dropbox`, and `Dropbox` directly under the home directory written as `~/Dropbox`, `$HOME/Dropbox`, `${HOME}/Dropbox` or the expanded home path, each followed by `/`, whitespace, a quote, one of `;`, `)`, `|`, `&`, `<`, `>`, a backquote, or the end of the command. The `cwd` field points into a Dropbox folder when it contains `Library/CloudStorage/Dropbox` anywhere, or is `Dropbox` directly under the home directory or a path below it. A path that reaches a Dropbox folder through a symbolic link also counts (see the symbolic-link requirement). For every other command it SHALL print nothing and exit 0.
+`skill-hint.sh bash` SHALL print a `PreToolUse` JSON object with `permissionDecision` equal to `deny` and a `permissionDecisionReason` containing `mac-dropbox:dropbox-use` when the decoded `tool_input.command` contains a verb from the closed list (`cp`, `mv`, `rsync`, `ditto`, `tar`, `zip`, `cat`, `head`, `tail`, `less`, `more`, `pdftotext`, `pdfinfo`, `textutil`, `unzip`, `shasum`, `md5`) at a command position and either the command or the `cwd` field points into a Dropbox folder. A command position is the start of the command, or directly after whitespace, `;`, `&`, `|`, `(`, a backquote or a quote; a verb directly preceded there by an absolute path also counts; the verb SHALL be followed by whitespace or the end of the command. Dropbox folder forms are a closed list: a path containing `Library/CloudStorage/Dropbox`, and `Dropbox` directly under the home directory written as `~/Dropbox`, `$HOME/Dropbox`, `${HOME}/Dropbox` or the expanded home path, each followed by `/`, whitespace, a quote, one of `;`, `)`, `|`, `&`, `<`, `>`, a backquote, or the end of the command. The `cwd` field points into a Dropbox folder when it contains `Library/CloudStorage/Dropbox` anywhere, or is `Dropbox` directly under the home directory or a path below it. A path that reaches a Dropbox folder through a symbolic link also counts (see the symbolic-link requirement). For every other command it SHALL print nothing and exit 0.
 
 #### Scenario: copy out of a Dropbox folder
 
 - **WHEN** the command is a `cp` whose source lies under `Library/CloudStorage/Dropbox`
-- **THEN** stdout is one JSON object refusing the call and naming `mac-dropbox-fix:dropbox-use`
+- **THEN** stdout is one JSON object refusing the call and naming `mac-dropbox:dropbox-use`
 
 ##### Example: commands and decisions
 
@@ -127,7 +127,7 @@ The script SHALL exit 0 with empty stdout when the input is not JSON, when a nee
 ---
 ### Requirement: a session already using a skill is left alone
 
-A Bash command that runs `dropbox-fix.sh` SHALL never be refused. Running means the script path is the program at the start of the command or directly after `;`, `&`, `|`, `(`, a backquote or a line break, optionally after environment assignments and one of `sh`, `bash`, `zsh`, `/bin/sh`, `/bin/bash`, `/bin/zsh`. The script path is written unquoted, or inside double or single quotes, where it MUST be allowed to contain spaces. Such a command SHALL record the marker of the skill it belongs to: `local-status` and `download` belong to `dropbox-use`, every other subcommand to `dropbox-fix`. A command that assigns a path ending in `dropbox-fix.sh` to a variable at the same positions SHALL NOT be refused. When the same command runs that variable (`$NAME`, `${NAME}`, or either inside double quotes) at one of those positions, the subcommand after it SHALL decide the marker as above; with no such run the command SHALL record the `dropbox-fix` marker. A command in which `dropbox-fix.sh` appears only as an argument of another program SHALL be treated like any other command. A prompt that starts with `/mac-dropbox-fix:dropbox-fix`, `/dropbox-fix`, `/mac-dropbox-fix:dropbox-use` or `/dropbox-use` SHALL record the matching marker and produce no output.
+A Bash command that runs `dropbox-fix.sh` SHALL never be refused. Running means the script path is the program at the start of the command or directly after `;`, `&`, `|`, `(`, a backquote or a line break, optionally after environment assignments and one of `sh`, `bash`, `zsh`, `/bin/sh`, `/bin/bash`, `/bin/zsh`. The script path is written unquoted, or inside double or single quotes, where it MUST be allowed to contain spaces. Such a command SHALL record the marker of the skill it belongs to: `local-status` and `download` belong to `dropbox-use`, every other subcommand to `dropbox-fix`. A command that assigns a path ending in `dropbox-fix.sh` to a variable at the same positions SHALL NOT be refused. When the same command runs that variable (`$NAME`, `${NAME}`, or either inside double quotes) at one of those positions, the subcommand after it SHALL decide the marker as above; with no such run the command SHALL record the `dropbox-fix` marker. A command in which `dropbox-fix.sh` appears only as an argument of another program SHALL be treated like any other command. A prompt that starts with `/mac-dropbox:dropbox-fix`, `/mac-dropbox:dropbox-fix` (the plugin's former name), `/dropbox-fix`, `/mac-dropbox:dropbox-use`, `/mac-dropbox:dropbox-use` or `/dropbox-use` SHALL record the matching marker and produce no output.
 
 #### Scenario: the skill's own download then a copy
 
@@ -143,7 +143,7 @@ A Bash command that runs `dropbox-fix.sh` SHALL never be refused. Running means 
 ##### Example: slash command before a stuck prompt
 
 - **GIVEN** an empty marker directory and session id `s1`
-- **WHEN** the prompt `/mac-dropbox-fix:dropbox-fix` is given, then `Dropbox 卡住了`
+- **WHEN** the prompt `/mac-dropbox:dropbox-fix` is given, then `Dropbox 卡住了`
 - **THEN** both outputs are nothing
 
 ##### Example: script name as an argument
@@ -189,7 +189,7 @@ Matching SHALL use the decoded `prompt` field in prompt mode, and the decoded `t
 ---
 ### Requirement: input without a word the mode looks for starts no second process
 
-In prompt mode, when the raw input contains neither `dropbox` in any letter case nor `\u00` followed by two hexadecimal digits, the script SHALL exit 0 without running `osascript` or any other program. In bash mode it SHALL exit 0 without running `osascript` when the raw input contains no listed verb as a whole word (a verb not preceded or followed by a letter, digit or underscore; the JSON escapes `\n`, `\t`, `\r` and `\f` directly before or after it count as boundaries), does not contain `dropbox-fix.sh`, and does not contain `\u00` followed by two hexadecimal digits; the word check SHALL use the bash built-in `[[ =~ ]]`. The verbs are looked for in the whole raw input, not only in the command. The script SHALL also exit 0 without running `osascript` when the session already has the markers that would silence every hint of that mode (the `use` marker in bash mode, and both the `fix` and the `prime` markers in prompt mode), except when the raw input contains `"/mac-dropbox-fix:`, `"/dropbox-fix` or `"/dropbox-use` (a slash command at the start of a JSON string value, after any spaces or `\n`, `\r`, `\t`, `\f` escapes) or `dropbox-fix.sh`: such an input has to reach `hint.js` so that it records its marker. Running `dropbox-fix.sh` from Bash records only that skill's marker, not `prime`. The raw input includes the `cwd` and `transcript_path` fields, so a session whose working directory is inside a Dropbox folder reaches `osascript` on every prompt until those markers exist.
+In prompt mode, when the raw input contains neither `dropbox` in any letter case nor `\u00` followed by two hexadecimal digits, the script SHALL exit 0 without running `osascript` or any other program. In bash mode it SHALL exit 0 without running `osascript` when the raw input contains no listed verb as a whole word (a verb not preceded or followed by a letter, digit or underscore; the JSON escapes `\n`, `\t`, `\r` and `\f` directly before or after it count as boundaries), does not contain `dropbox-fix.sh`, and does not contain `\u00` followed by two hexadecimal digits; the word check SHALL use the bash built-in `[[ =~ ]]`. The verbs are looked for in the whole raw input, not only in the command. The script SHALL also exit 0 without running `osascript` when the session already has the markers that would silence every hint of that mode (the `use` marker in bash mode, and both the `fix` and the `prime` markers in prompt mode), except when the raw input contains `"/mac-dropbox:`, `"/mac-dropbox-fix:`, `"/dropbox-fix` or `"/dropbox-use` (a slash command at the start of a JSON string value, after any spaces or `\n`, `\r`, `\t`, `\f` escapes) or `dropbox-fix.sh`: such an input has to reach `hint.js` so that it records its marker. Running `dropbox-fix.sh` from Bash records only that skill's marker, not `prime`. The raw input includes the `cwd` and `transcript_path` fields, so a session whose working directory is inside a Dropbox folder reaches `osascript` on every prompt until those markers exist.
 
 #### Scenario: an ordinary command
 
@@ -216,7 +216,7 @@ In prompt mode, when the raw input contains neither `dropbox` in any letter case
 | --- | --- | --- | --- | --- |
 | bash | command `echo hi` + line break + `cp ~/Dropbox/a /tmp/b`, cwd home | none | deny | use |
 | bash | command `x=1;` + tab + `cat ~/Dropbox/a.txt`, cwd home | none | deny | use |
-| prompt | prompt `/mac-dropbox-fix:dropbox-use ~/Dropbox/a` | fix, prime | nothing | fix, prime, use |
+| prompt | prompt `/mac-dropbox:dropbox-use ~/Dropbox/a` | fix, prime | nothing | fix, prime, use |
 | bash | command `bash dropbox-fix.sh probe`, cwd home | use | nothing | use, fix |
 | bash | command `bash dropbox-fix.sh probe`, cwd home | none | nothing | fix |
 
@@ -287,7 +287,7 @@ The script SHALL keep marker files in the directory named by `DROPBOX_FIX_HINT_D
 ---
 ### Requirement: a prompt that names Dropbox gets one hint listing both skills
 
-When the decoded `prompt` contains `dropbox` in any letter case and no stuck term, and the prompt does not start with a slash command of the plugin, `skill-hint.sh prompt` SHALL print a `UserPromptSubmit` JSON object whose `additionalContext` contains both `mac-dropbox-fix:dropbox-fix` and `mac-dropbox-fix:dropbox-use`, after creating the session's `prime` marker; it SHALL print nothing when that marker already exists. A slash command of the plugin SHALL create the `prime` marker as well as its own.
+When the decoded `prompt` contains `dropbox` in any letter case and no stuck term, and the prompt does not start with a slash command of the plugin, `skill-hint.sh prompt` SHALL print a `UserPromptSubmit` JSON object whose `additionalContext` contains both `mac-dropbox:dropbox-fix` and `mac-dropbox:dropbox-use`, after creating the session's `prime` marker; it SHALL print nothing when that marker already exists. A slash command of the plugin SHALL create the `prime` marker as well as its own.
 
 #### Scenario: a prompt only mentions Dropbox
 
@@ -303,7 +303,7 @@ When the decoded `prompt` contains `dropbox` in any letter case and no stuck ter
 ##### Example: slash command before a Dropbox prompt
 
 - **GIVEN** an empty marker directory
-- **WHEN** the prompts `/mac-dropbox-fix:dropbox-use ~/Dropbox/a` then `Dropbox 裡的報告` are given with session id `s1`
+- **WHEN** the prompts `/mac-dropbox:dropbox-use ~/Dropbox/a` then `Dropbox 裡的報告` are given with session id `s1`
 - **THEN** both outputs are nothing
 
 ---
