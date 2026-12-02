@@ -234,7 +234,7 @@ assert_eq "failure: stdin is not JSON" "nothing/0" "$(kind)/$RC"
 fresh
 STUB_FAIL="$TMPD/stub-fail"; mkdir -p "$STUB_FAIL"
 printf '#!/bin/bash\nexit 1\n' > "$STUB_FAIL/osascript"; chmod +x "$STUB_FAIL/osascript"
-OUT="$(printf '%s' "$MATCH" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_FAIL:$PATH" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
+OUT="$(printf '%s' "$MATCH" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_FAIL/osascript" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
 assert_eq "failure: osascript exits 1" "nothing/0" "$(kind)/$RC"
 
 fresh
@@ -352,7 +352,7 @@ chmod +x "$STUB_COUNT/osascript"
 count_case() { # expected mode json name
   fresh
   rm -f "$STUB_COUNT/count"
-  printf '%s' "$3" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" "$2" >/dev/null 2>&1
+  printf '%s' "$3" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_COUNT/osascript" /bin/bash "$SCRIPT" "$2" >/dev/null 2>&1
   local c=0
   [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
   assert_eq "cost: $4 -> osascript runs $1" "$1" "$c"
@@ -369,7 +369,7 @@ count_case 0 bash   "$(bash_json s1 'concat x' "$THOME")"             "a verb in
 # With the session's use marker in place, a matching command ends before osascript.
 fresh
 rm -f "$STUB_COUNT/count"; : > "$MARK/s1.use"
-printf '%s' "$(bash_json s1 'cat ~/Dropbox/a' "$THOME")" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" bash >/dev/null 2>&1
+printf '%s' "$(bash_json s1 'cat ~/Dropbox/a' "$THOME")" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_COUNT/osascript" /bin/bash "$SCRIPT" bash >/dev/null 2>&1
 c=0; [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
 assert_eq "cost: cat from Dropbox after the use marker -> osascript runs 0" 0 "$c"
 
@@ -479,7 +479,7 @@ ex_case() { # name mode json markers-before expected-kind expected-markers expec
   fresh
   local m; for m in $4; do : > "$MARK/s1.$m"; done
   rm -f "$STUB_COUNT/count"
-  OUT="$(printf '%s' "$3" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" "$2" 2>/dev/null)"
+  OUT="$(printf '%s' "$3" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_COUNT/osascript" /bin/bash "$SCRIPT" "$2" 2>/dev/null)"
   local c=0; [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
   assert_eq "exemption: $1" "$5 / $6 / $7" "$(kind) / $(markers) / $c"
 }
@@ -510,6 +510,28 @@ h3_case nothing "cat $H3/Documents/back/a.txt"
 h3_case deny    "cat $H3/Documents/pers/a.txt"
 mkdir -p "$H3/Library/CloudStorage/OtherDrive"; ln -s ../Dropbox/proj "$H3/Library/CloudStorage/OtherDrive/L"
 h3_case nothing "cat $H3/library/cloudstorage/OtherDrive/L/a.txt"
+
+# --- spec-example: skill-trigger-hooks / quoted, escaped, wildcard and letter-case forms
+bash_case deny '"/bin/cp" ~/Dropbox/a /tmp/a' "$THOME"
+bash_case deny '\cp ~/Dropbox/a /tmp/a'       "$THOME"
+bash_case deny 'cat ~/Dropbox*'                "$THOME"
+bash_case deny 'cat ~/dropbox/a.txt'           "$THOME"
+
+# --- spec-example: skill-trigger-hooks / the script run through a shell's -c
+ex_case "bash -c runs the script: use" bash "$(bash_json s1 'bash -c "dropbox-fix.sh local-status ~/Dropbox/a"' "$THOME")" "" nothing "use" 1
+ex_case "sh -c runs the script: fix" bash "$(bash_json s1 "sh -c 'dropbox-fix.sh probe'" "$THOME")" "" nothing "fix" 1
+
+bash_case deny "sh -c 'cp ~/Dropbox/a /tmp' dropbox-fix.sh" "$THOME"
+bash_case deny "bash -c 'cp ~/Dropbox/a dropbox-fix.sh'"    "$THOME"
+bash_case nothing 'grep "cat" notes.txt'                   "$THOME"
+bash_case nothing "git commit -m 'fix cat' -- ~/Dropbox/a" "$THOME"
+
+# --- spec-example: skill-trigger-hooks / PATH does not choose the program
+fresh
+rm -f "$STUB_COUNT/count"
+OUT="$(printf '%s' "$(bash_json s1 'cat ~/Dropbox/a' "$THOME")" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" bash 2>/dev/null)"
+c=0; [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
+assert_eq "path: an osascript early in PATH is not run" "0 deny" "$c $(kind)"
 
 # The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
 js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
