@@ -183,6 +183,7 @@ run show no-such-problem >/dev/null 2>&1; rc=$?
 assert_eq "show: unknown id" 1 "$rc"
 
 # spec-example: knowledge-base / confirm commands checked against builtins
+command -v zsh >/dev/null 2>&1 && ok "kb: zsh is available for the builtin check" || bad "kb: zsh is available for the builtin check" "zsh not found"
 firsts="$(osascript -l JavaScript -e 'function run(a){var s=$.NSString.stringWithContentsOfFileEncodingError(a[0],4,null).js;var d=JSON.parse(s),o=[];d.problems.forEach(function(p){(p.confirm||[]).forEach(function(c){o.push(c.split(/\s+/)[0]);});});return o.join("\n");}' "$KB")"
 builtins=""
 while IFS= read -r w; do

@@ -467,7 +467,7 @@ download() { # path
   # file local; otherwise it would repeat the same reads. Three timed-out reads in a
   # row look like an offline Mac: the run stops at once and the rest stays unread.
   # Three reads in a row that fail within two seconds without making the file local
-  # mean Dropbox is refusing them (#6): going on would only fail every file the same way.
+  # mean the reads are being refused (#6): going on would only fail every file the same way.
   cp "$TMPD/online" "$TMPD/todo"
   pass=0
   timeouts=0
@@ -495,12 +495,16 @@ download() { # path
         *) echo "  failed after $((SECONDS - t0))s" >&2 ;;
       esac
       if [ "$rc" -eq 2 ]; then timeouts=$((timeouts + 1)); else timeouts=0; fi
+      still=no
       if is_online "$f"; then
+        still=yes
         printf '%s\0' "$f" >> "$TMPD/next"
       else
         made=$((made + 1))
       fi
-      if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ $((SECONDS - t0)) -le 2 ] && is_online "$f"; then
+      # SECONDS counts whole seconds and read_one polls once a second, so in practice
+      # this catches reads that end within about three seconds.
+      if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ $((SECONDS - t0)) -le 2 ] && [ "$still" = yes ]; then
         fast=$((fast + 1))
       else
         fast=0
@@ -508,7 +512,7 @@ download() { # path
       [ "$timeouts" -ge 3 ] && stopped=timeouts
       if [ "$fast" -ge 3 ]; then
         stopped=fast_failures
-        echo "three reads in a row failed at once: Dropbox is refusing them, they did not time out; check Dropbox itself before trying again" >&2
+        echo "three reads in a row failed at once: the reads are being refused (they did not time out; the cause was not determined); check materialize_policy, then Dropbox itself, before trying again" >&2
       fi
     done < "$TMPD/todo"
     mv "$TMPD/next" "$TMPD/todo"

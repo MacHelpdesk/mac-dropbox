@@ -166,7 +166,8 @@ dropbox-fix.sh match
 |---|---|
 | `probe` 讀得出 domain 啟動失敗（資料庫被鎖）與正常兩種狀態 | 已實測（macOS 27.3） |
 | `probe` 在 domain 正常、dump 有上百萬行時，幾秒內讀到需要的欄位並結束 dump（量到 1 到 3 秒） | 已實測 |
-| 對 `fileproviderd` 送結束訊號後，launchd 在 12 秒內啟動新的，Dropbox 的延伸隨後被叫起來，同步恢復 | 已實測兩次。第一次（2026-11-13）手動送訊號，12 秒內出現新的；第二次（2026-11-18、Dropbox 281.3.5375）用 `restart-fileproviderd` 子命令，1 秒後出現新的、約 30 秒後 domain 是 alive，同步是否恢復沒有回報 |
+| 對 `fileproviderd` 送結束訊號後，launchd 在 12 秒內啟動新的，Dropbox 的延伸隨後被叫起來，同步恢復 | 已實測一次（2026-11-13），當時是手動送訊號 |
+| `restart-fileproviderd` 子命令本身 | 已實測一次（2026-11-18、Dropbox 281.3.5375）：1 秒後出現新的 `fileproviderd`，約 30 秒後 domain 是 alive；同步是否恢復沒有回報 |
 | `launchctl kickstart -k` 重啟 `fileproviderd` | 已實測：被 SIP 擋下，不能用 |
 | 其餘訊號（sync anchor、殘留的 sqlite3、沒有程序、dump 沒回應或出錯、超過一個 domain）的判讀 | 只在測試裡用合成的 dump 與替身指令驗過 |
 | 結束殘留的 sqlite3、解除帳號連結重新登入 | 來自更早的事故紀錄（reported），沒有用這個工具重新做過 |

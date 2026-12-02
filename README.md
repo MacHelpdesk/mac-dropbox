@@ -201,7 +201,7 @@ plugin/scripts/dropbox-fix.sh validate
 | `probe` 在 dump 有上百萬行時幾秒內讀完並結束 dump（量到 1 到 3 秒） | 已實測 |
 | 對 `fileproviderd` 送結束訊號後 12 秒內出現新的，延伸隨後啟動，同步恢復 | 已實測一次，當時是手動送訊號 |
 | `restart-fileproviderd` 子命令本身 | 已實測一次（2026-11-18、Dropbox 281.3.5375）：1 秒後出現新的 `fileproviderd`，約 30 秒後 domain 是 alive；同步是否恢復沒有回報 |
-| 其餘訊號的判讀、知識庫的檢查 | 只在測試裡用替身指令與合成的 dump 驗過（127 項） |
+| 其餘訊號的判讀、知識庫的檢查 | 只在測試裡用替身指令與合成的 dump 驗過（`test_probe.sh` 84 項、`test_kb.sh` 48 項） |
 | 結束殘留的 sqlite3、解除帳號連結重新登入 | 來自更早的事故紀錄，沒有用這個工具重新做過 |
 | `open -a Dropbox` | 未驗證 |
 | 連結兩個 Dropbox 帳號的 Mac | 不支援：`probe` 只回報有幾個 domain |
@@ -212,7 +212,7 @@ plugin/scripts/dropbox-fix.sh validate
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次：之後沒有殘留的讀取程序 |
 | 沒有設為離線存取的資料夾，下載後會被系統回收成僅線上 | 觀察到一次（macOS 27.3、Dropbox 281.3.5375）：2026-11-14 全部下載的資料夾，2026-11-18 量到 148 個檔裡 143 個回到僅線上 |
 | 離線時 `download` 停得下來；「設為離線存取」之後檔案還會不會被回收 | 未驗證（追蹤在 #3） |
-| Dropbox 拒絕讀取時 `download` 連續三個快速失敗就停（`stopped=fast_failures`） | 只在測試裡驗過；`on` 的程序上沒有實測（#6） |
+| 讀取被拒絕時 `download` 連續三個快速失敗就停（`stopped=fast_failures`，實際約三秒內；原因沒有判定） | 只在測試裡驗過；`on` 的程序上沒有實測（#6） |
 | 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：直接讀取在兩個 session 各一次，`download` 每檔約 1 秒失敗只在第一個 session 量過。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有看到這個錯誤，也沒量 policy |
 | Claude Code 的 Bash 工具與 launchd 起的一般程序，`materialize_policy` 都是 `off`；`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：policy 在 Claude Code 的 shell 兩個 session、launchd 起的程序一次；一個第三方終端機 App 裡的 shell 也是 `off`；Terminal.app 新開的視窗是 `on`（2026-12-02 量一次）；結束碼 5 一次。`on` 的程序讀取能不能下載完未驗證 |
 | `materialize_policy=off` 時，在 Finder「設為離線存取」能把檔案下載下來 | 未驗證 |

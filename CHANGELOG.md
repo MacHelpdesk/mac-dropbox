@@ -4,7 +4,7 @@
 
 ### Scripts
 
-- `download` 連續三個讀取都在兩秒內失敗、檔案仍是僅線上時就停下，印 `stopped=fast_failures`，stderr 說明是讀取被拒絕、不是逾時（#6）。之前會把每個檔都試一遍。
+- `download` 連續三個讀取都很快失敗（兩秒內，實際約三秒內）、檔案仍是僅線上時就停下，印 `stopped=fast_failures`，stderr 說明是讀取被拒絕、不是逾時，原因沒有判定（#6）。之前會把每個檔都試一遍。
 
 ### Skill
 

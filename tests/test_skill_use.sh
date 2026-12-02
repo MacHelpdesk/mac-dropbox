@@ -122,7 +122,8 @@ whole="$(cat "$SKILL")"
 step2="$(section "## Step 2")"
 # spec-example: dropbox-use-skill / fast-failure guidance
 step3="$(section "## Step 3")"
-for k in "stopped=fast_failures" "materialize_policy" "選單列"; do assert_has "step 3: names $k" "$k" "$step3"; done
+ff="$(printf '%s\n' "$step3" | grep 'stopped=fast_failures')"
+for k in "stopped=fast_failures" "materialize_policy" "選單列"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
 # spec-example: dropbox-use-skill / Step 0 completes after the user downloads
 step0="$(section "## Step 0")"
 for k in "\`default\`" "online_only=0" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
