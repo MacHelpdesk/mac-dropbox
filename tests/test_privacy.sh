@@ -100,5 +100,18 @@ for text in "ip 192.0.2.10" "id 00000000-0000-0000-0000-000000000000"; do
   [ "$(check "$text")" = 0 ] && ok || bad "flagged an allowed value: $text"
 done
 
+# spec-example: privacy-check / not a git work tree
+nt="$TMPD/nt$RANDOM"; mkdir -p "$nt/scripts" && cp "$SCRIPT" "$nt/scripts/"
+printf 'ip %s\n' "$IP10" > "$nt/file.txt"
+ntout="$(cd "$nt" && GIT_CEILING_DIRECTORIES="$TMPD" /bin/bash "$nt/scripts/check-privacy.sh" 2>/dev/null)"; ntrc=$?
+[ "$ntrc" = 2 ] && ok || bad "outside a work tree: exit 2 (got $ntrc)"
+case "$ntout" in *"privacy check passed"*) bad "outside a work tree: printed passed" ;; *) ok ;; esac
+
+# spec-example: privacy-check / file names
+[ "$(check_at "notes/user${AT}gmail.com.txt" "x")" = 1 ] && ok || bad "a real address in a file name was not flagged"
+[ "$(check_at "logs/${IP10}.log" "x")" = 1 ] && ok || bad "a private IPv4 address in a file name was not flagged"
+[ "$(check_at "n${AT}example.com/readme.txt" "x")" = 0 ] && ok || bad "an example address in a file name was flagged"
+[ "$(check_at "00000000-0000-0000-0000-000000000000.json" "x")" = 0 ] && ok || bad "the all-zero UUID in a file name was flagged"
+
 echo "test_privacy: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
