@@ -88,6 +88,8 @@ done
 assert_has "lists: closed lists are not extended by analogy" "不得依性質相似類推" "$(section "## 行為界線")"
 assert_has   "lists: local-status done directly"     "dropbox-fix.sh local-status" "$(section "$DIRECT")"
 assert_has   "lists: terminal-result done directly"  "dropbox-fix.sh terminal-result" "$(section "$DIRECT")"
+assert_has   "lists: terminal-cancel done directly"  "dropbox-fix.sh terminal-cancel" "$(section "$DIRECT")"
+assert_lacks "lists: terminal-cancel not asked first" "dropbox-fix.sh terminal-cancel" "$(section "$ASK")"
 assert_lacks "lists: terminal-result not asked first" "dropbox-fix.sh terminal-result" "$(section "$ASK")"
 assert_has   "lists: download-via-terminal asked first" "dropbox-fix.sh download-via-terminal" "$(section "$ASK")"
 assert_lacks "lists: download-via-terminal not done directly" "download-via-terminal" "$(section "$DIRECT")"
@@ -147,7 +149,7 @@ ff="$(printf '%s\n' "$step3" | grep 'stopped=fast_failures')"
 for k in "stopped=fast_failures" "materialize_policy" "選單列"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
 # spec-example: dropbox-use-skill / Step 0 completes after the download
 step0="$(section "## Step 0")"
-for k in "\`default\`" "online_only=0" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
+for k in "materialize_policy" "\`default\`" "online_only=0" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
 # spec-example: dropbox-use-skill / off routes to Terminal
 offline="$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
 for k in "materialize_policy=default" "download-via-terminal" "terminal-result"; do
@@ -166,7 +168,8 @@ assert_has "fall-back: not extended by analogy" "不得依性質相似類推" "$
 fbrows="$(rows "$fb")"
 assert_eq  "fall-back: exactly four rows" 4 "$(printf '%s\n' "$fbrows" | grep -c .)"
 assert_has "fall-back: row 1 is exit 6"         "結束碼 6"    "$(printf '%s\n' "$fbrows" | sed -n 1p)"
-assert_has "fall-back: row 1 is without run_dir" "run_dir"   "$(printf '%s\n' "$fbrows" | sed -n 1p)"
+assert_has "fall-back: row 1 is without run_id" "run_id"     "$(printf '%s\n' "$fbrows" | sed -n 1p)"
+assert_has "fall-back: row 2 cancels first" "terminal-cancel" "$(printf '%s\n' "$fbrows" | sed -n 2p)"
 assert_has "fall-back: row 2 is started=no"     "started=no"  "$(printf '%s\n' "$fbrows" | sed -n 2p)"
 assert_has "fall-back: row 3 is exit_code=5"    "exit_code=5" "$(printf '%s\n' "$fbrows" | sed -n 3p)"
 assert_has "fall-back: row 4 is exit_code=2"    "exit_code=2" "$(printf '%s\n' "$fbrows" | sed -n 4p)"
@@ -177,11 +180,16 @@ for k in "第一次" "第二次"; do assert_has "attempts: the Terminal section 
 for k in "DROPBOX_FIX_READ_WAIT" "常常" '不要再跑 `download-via-terminal`'; do assert_lacks "attempts: the Terminal section has no $k" "$k" "$term"; done
 assert_eq "attempts: the download exit-code table has a row for 7" 1 \
   "$(rows "$(section "### 在 Claude 的程序裡下載")" | grep -c '^| 7 |')"
+# spec-example: dropbox-use-skill / pacing and a restart of fileproviderd
+for k in "180" "fileproviderd" "stopped=fileproviderd_restarted"; do assert_has "pacing: the Terminal section names $k" "$k" "$term"; done
+assert_has "pacing: the restart line names #34" "#34" "$(printf '%s\n' "$term" | grep 'stopped=fileproviderd_restarted' | head -1)"
+# spec-example: dropbox-use-skill / scan errors are checked before online_only
+assert_has "scan errors: Step 2 says not to go on to Step 4" "Step 4" "$(printf '%s\n' "$step2" | grep 'scan_errors=')"
 # spec-example: dropbox-use-skill / Terminal row wording
 assert_eq "verification: exactly one row holds the Terminal measurement" 1 \
-  "$(rows "$(section "## 驗證到哪裡")" | grep -c '282.3.8974')"
-trow="$(rows "$(section "## 驗證到哪裡")" | grep '282.3.8974')"
-for k in "2026-12-05" "282.3.8974" "tmux" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
+  "$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep -c '282.3.8974')"
+trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep '282.3.8974')"
+for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / measured wording only
 README="$REPO_ROOT/README.md"
