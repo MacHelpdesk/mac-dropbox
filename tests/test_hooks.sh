@@ -320,6 +320,7 @@ then_cp "nothing nothing" "comment line, line break, then the script" "# measure
 # --- spec-example: skill-trigger-hooks / terminal subcommands belong to dropbox-use
 then_cp "nothing nothing" "download-via-terminal belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh download-via-terminal ~/Dropbox/a'
 then_cp "nothing nothing" "terminal-result belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh terminal-result /tmp/r'
+then_cp "nothing nothing" "terminal-cancel belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh terminal-cancel abcd1234'
 then_cp "nothing deny"    "variable run of probe belongs to the other skill" 'S=/p/scripts/dropbox-fix.sh; "$S" probe'
 
 # --- spec-example: skill-trigger-hooks / fields that do not count
