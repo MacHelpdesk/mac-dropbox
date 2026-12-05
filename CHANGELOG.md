@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.0 — 2026-12-05
+
+`materialize_policy` 是 `off` 或 `default` 時，由 Claude 經 Terminal.app 下載，不再一律請使用者在 Finder 點（#33）。
+
+### Scripts
+
+- `download-via-terminal PATH`：路徑與空間照 `download` 檢查（結束碼 1、4，沒有僅線上的檔就不開 Terminal），在 `$TMPDIR` 建執行目錄 `mac-dropbox-dl.XXXXXX`，用 `osascript` 叫 Terminal.app 開新視窗跑同一個 `download`，立刻返回並印 `run_dir=`。AppleScript 是固定文字，路徑只以參數傳入、用 `quoted form of` 引號化；Dropbox 路徑由 runner 從檔案讀，檔名不進 AppleScript、不進視窗裡的指令。`osascript` 失敗或 `DROPBOX_FIX_OSA_WAIT` 秒（預設 60）內沒回應，結束碼 6。
+- `terminal-result RUN_DIR [SECONDS]`：只接受上面建的執行目錄；最多等 SECONDS 秒，印 `started=`、`finished=`，跑完時另印 `exit_code=` 與 `download` 的輸出，並刪掉執行目錄。
+
+### Skill
+
+- `dropbox-use`：`off`／`default` 時先問（另外說明桌面會開一個 Terminal 視窗、檔名寫在輸出檔不顯示在視窗），再用 `download-via-terminal` 與 `terminal-result`，`exit_code=2` 時先量一次、仍有僅線上的檔就再跑一次。交給使用者在 Finder 下載只剩四種情況（封閉列舉）：結束碼 6、`started=no`、`exit_code=5`、第二次之後仍有僅線上的檔。
+- 〈行為界線〉：`terminal-result` 進「直接做」，`download-via-terminal` 進「先問」。
+
+### Hook
+
+- 執行 `dropbox-fix.sh download-via-terminal` 或 `terminal-result` 算在用 `dropbox-use`。
+
+### 實測範圍
+
+- 已實測一次（macOS 27.3、Dropbox 282.3.8974，2026-12-05，用手寫的 script 以同樣方式叫 Terminal，不是用這版的子命令）：`osascript` 叫 Terminal 開的視窗裡 `materialize_policy=on`，Claude Code 開的 tmux 裡是 `off`。在那個視窗跑 `download`：兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB；一個約 0.5 MB 的檔讀了 127 秒失敗，之後變成本機的；還沒讀的檔是 0 區塊。讀取不再立刻被拒，但能不能下載完，未驗證。
+- 只在測試裡驗過：兩個新子命令（`tests/test_local.sh` 194 項，替身 `osascript`，不開真的 Terminal）；skill 的表與退回條件（`tests/test_skill_use.sh` 75 項）；hook（`tests/test_hooks.sh` 146 項）。AppleScript 編譯過；`osascript -` 對含單引號路徑的引號化實測過。
+- 未驗證：兩個新子命令在真的 Terminal 與 Dropbox 上跑。
+
 ## 0.8.1 — 2026-12-02
 
 hook 認得的指令寫法（#11）。
