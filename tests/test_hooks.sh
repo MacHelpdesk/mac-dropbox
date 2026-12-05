@@ -316,6 +316,10 @@ then_cp "nothing nothing" "variable, quoted run, local-status" 'S=/p/scripts/dro
 then_cp "nothing nothing" "quoted assignment, bash run, download" 'S="${CLAUDE_PLUGIN_ROOT}/scripts/dropbox-fix.sh"; bash "$S" download ~/Dropbox/a'
 then_cp "nothing nothing" "quoted path with a space" 'bash "/p/with space/scripts/dropbox-fix.sh" local-status ~/Dropbox/a'
 then_cp "nothing nothing" "comment line, line break, then the script" "# measure first${NL}bash /p/scripts/dropbox-fix.sh local-status ~/Dropbox/a"
+
+# --- spec-example: skill-trigger-hooks / terminal subcommands belong to dropbox-use
+then_cp "nothing nothing" "download-via-terminal belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh download-via-terminal ~/Dropbox/a'
+then_cp "nothing nothing" "terminal-result belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh terminal-result /tmp/r'
 then_cp "nothing deny"    "variable run of probe belongs to the other skill" 'S=/p/scripts/dropbox-fix.sh; "$S" probe'
 
 # --- spec-example: skill-trigger-hooks / fields that do not count

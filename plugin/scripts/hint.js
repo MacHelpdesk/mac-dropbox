@@ -34,7 +34,7 @@ var VERBS = ['cp', 'mv', 'rsync', 'ditto', 'tar', 'zip',
   'cat', 'head', 'tail', 'less', 'more', 'pdftotext', 'pdfinfo', 'textutil', 'unzip', 'shasum', 'md5'];
 var MAX_LINK_WORDS = 32;
 var MAX_LINK_COMMAND = 8192;
-var USE_SUBCOMMANDS = ['local-status', 'download'];
+var USE_SUBCOMMANDS = ['local-status', 'download', 'download-via-terminal', 'terminal-result'];
 var SESSION_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 function out(text) {
