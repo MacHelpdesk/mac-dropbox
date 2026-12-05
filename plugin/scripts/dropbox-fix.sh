@@ -16,11 +16,12 @@
 #   dropbox-fix.sh download PATH           read every online-only file under PATH so that
 #                                          File Provider downloads it, see below
 #   dropbox-fix.sh download-via-terminal PATH
-#                                          run download PATH in a new Terminal.app window and
-#                                          return at once with run_dir=FOLDER, see below
-#   dropbox-fix.sh terminal-result RUN_DIR [SECONDS]
+#                                          run download PATH in a new Terminal.app window, one
+#                                          file at a time with pauses; prints run_id=ID, see below
+#   dropbox-fix.sh terminal-result RUN_ID [SECONDS]
 #                                          whether that run started and finished, its exit code
 #                                          and output; waits up to SECONDS (default 0)
+#   dropbox-fix.sh terminal-cancel RUN_ID  cancel that run if it has not started
 #
 # probe, match, list, show, validate and local-status read; they change nothing. probe starts
 # `fileproviderctl dump` for the Dropbox provider and stops it as soon as the fields it
@@ -45,25 +46,37 @@
 # passes), and stops at once after three reads in a row time out. Files still online-only
 # at the end are listed (exit 2). Whether to run it is decided in the dropbox-use skill.
 #
+# download reads one file at a time and waits DROPBOX_FIX_PAUSE seconds (default 0) before
+# each read after the first. It notes this user's fileproviderd before and after every read and
+# stops the whole run when the pid changes (stopped=fileproviderd_restarted, exit 2): on
+# 2026-12-05 fileproviderd exited on its own while reads were running back to back (#34).
+#
 # download-via-terminal exists because a shell in a Terminal.app window can have the policy
 # on while the process running this script has it off. It checks PATH and free space like
-# download (exit 1, 4; nothing online-only prints online_only=0 and opens nothing), writes a
-# run folder mac-dropbox-dl.XXXXXX under $TMPDIR (a marker file, the PATH, this script's
-# path and a runner of fixed content) and asks Terminal, through osascript, to run the
-# runner. The AppleScript is fixed text: the runner's path is its only argument and is
-# quoted with `quoted form of`, so no file name ever becomes AppleScript or shell source.
-# osascript failing, or not ending within DROPBOX_FIX_OSA_WAIT seconds (default 60; the
-# first call can wait on the Automation permission prompt), is exit 6. The runner writes
-# started, then download's output to output and its exit status to exit_code; it does not
-# print file names in the window. terminal-result reads that folder and removes it once the
-# run has finished.
+# download (exit 1, 4, 7; nothing online-only prints online_only=0 and opens nothing), makes a
+# run folder ~/.local/state/mac-dropbox/runs/ID (mode 700; every folder from / down to it must
+# be one no other account can change) holding a marker, the PATH, this script's path, the pause
+# (DROPBOX_FIX_PAUSE, default 180 here) and a runner of fixed content, all read-only, and asks
+# Terminal through osascript to run the runner. The AppleScript is fixed text: the runner's path
+# is its only argument, quoted with `quoted form of`. osascript failing or not ending within
+# DROPBOX_FIX_OSA_WAIT seconds (default 60) is exit 6. The runner and terminal-cancel both try
+# to create the symbolic link `claim` in the run folder; whichever does first decides whether
+# the run starts. download-via-terminal copies this script and iopolicy.js into the run folder
+# and the runner runs those copies, so editing or updating the plugin while a download runs
+# does not change the script bash is reading. The runner checks its folder and the copies
+# before reading anything (exit code 8 when it refuses), writes download's output to `output`
+# and its status to `exit_code`.
+# terminal-result reads a run by its ID and removes it once it has finished.
 #
 # The knowledge base is ../data/problems.json. A person's own additions go in
 # ~/.config/mac-dropbox/problems.local.json (before 0.7.0: ~/.config/mac-dropbox-fix/); see README.md.
 
 set -u
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+case "$0" in */*) HERE="${0%/*}" ;; *) HERE=. ;; esac
+HERE="$(CDPATH= cd -P -- "$HERE" && pwd -P && printf x)" || exit 1
+HERE="${HERE%x}"
+HERE="${HERE%$'\n'}"
 KB="${DROPBOX_FIX_KB:-$HERE/../data/problems.json}"
 if [ -n "${DROPBOX_FIX_LOCAL_KB:-}" ]; then
   LOCAL_KB="$DROPBOX_FIX_LOCAL_KB"
@@ -84,9 +97,11 @@ RESTART_WAIT="${DROPBOX_FIX_RESTART_WAIT:-30}"
 DUMP_LINES=400
 READ_WAIT="${DROPBOX_FIX_READ_WAIT:-300}"
 KILL_WAIT="${DROPBOX_FIX_KILL_WAIT:-5}"
-OSA_WAIT="${DROPBOX_FIX_OSA_WAIT:-60}"
-SELF="$HERE/$(basename "$0")"
+OSA_WAIT="${DROPBOX_FIX_OSA_WAIT-60}"
+SELF="$HERE/${0##*/}"
 RUN_MARKER="mac-dropbox-run"
+RUNS_REL=".local/state/mac-dropbox/runs"
+SAFE_CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 ME="$(id -u)"
 TMPD=""
@@ -310,9 +325,10 @@ dataless_in() { # stat line
   return 1
 }
 
+# 0 online-only, 1 local, 2 the flags could not be read (counted as still online-only).
 is_online() { # file
   local line
-  line="$(stat -f '%z %Sf' "$1" 2>/dev/null)" || return 1
+  line="$(stat -f '%z %Sf' "$1" 2>/dev/null)" || return 2
   dataless_in "$line"
 }
 
@@ -329,9 +345,16 @@ scan() { # path
   : > "$TMPD/online"
   # find's errors (a subfolder that cannot be listed) are counted, one per stderr line, so a
   # partial scan is never reported as "nothing online-only" (#33).
-  find "$1" -type f -print0 2>"$TMPD/find.err" | LC_ALL=C sort -z > "$TMPD/files"
-  SCAN_ERRORS="$(grep -c . "$TMPD/find.err" 2>/dev/null)" || SCAN_ERRORS=0
-  case "$SCAN_ERRORS" in ''|*[!0-9]*) SCAN_ERRORS=1 ;; esac
+  local frc src
+  find "$1" -type f -print0 >"$TMPD/files.raw" 2>"$TMPD/find.err"
+  frc=$?
+  LC_ALL=C sort -z <"$TMPD/files.raw" >"$TMPD/files"
+  src=$?
+  SCAN_ERRORS="$(tr -cd '\n' <"$TMPD/find.err" 2>/dev/null | wc -c | tr -d ' ')"
+  case "$SCAN_ERRORS" in ''|*[!0123456789]*) SCAN_ERRORS=1 ;; esac
+  # find failing without a message, or sort failing, still makes the scan incomplete
+  if [ "$frc" -ne 0 ] && [ "$SCAN_ERRORS" -eq 0 ]; then SCAN_ERRORS=1; fi
+  if [ "$src" -ne 0 ]; then SCAN_ERRORS=$((SCAN_ERRORS + 1)); fi
   while IFS= read -r -d '' f; do
     FILES=$((FILES + 1))
     line="$(stat -f '%z %Sf' "$f" 2>/dev/null)" || { SCAN_ERRORS=$((SCAN_ERRORS + 1)); continue; }
@@ -359,7 +382,7 @@ free_bytes() { # path
 # must not be a symlink: reading it would read whatever it points to. No command
 # substitution touches the path, so a name ending in a newline keeps it (#33).
 physical_dir() { # folder: sets PHYS_DIR, keeping trailing newlines
-  PHYS_DIR="$(cd "$1" 2>/dev/null && pwd -P && printf x)" || return 1
+  PHYS_DIR="$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P && printf x)" || return 1
   PHYS_DIR="${PHYS_DIR%x}"
   PHYS_DIR="${PHYS_DIR%$'\n'}"
 }
@@ -477,9 +500,30 @@ read_one() { # file
   return 0
 }
 
+# This user's fileproviderd pid, or nothing.
+fpd_pid() {
+  pgrep -u "$ME" -x fileproviderd 2>/dev/null | head -1
+}
+
+# Sets stopped=fileproviderd_restarted when fileproviderd's pid is no longer FPD0.
+fpd_check() {
+  local now
+  [ -n "$FPD0" ] || return 0
+  now="$(fpd_pid)"
+  if [ "$now" != "$FPD0" ]; then
+    stopped=fileproviderd_restarted
+    echo "fileproviderd changed (pid $FPD0 -> ${now:-none}) during the download; stopped before reading another file. Check Dropbox before going on" >&2
+  fi
+}
+
 download() { # path
-  local phys f remaining pass made free timeouts stopped n i t0 rc
+  local phys f remaining pass made free timeouts stopped n i t0 rc first o
   [ -n "${1:-}" ] || usage
+  PAUSE="${DROPBOX_FIX_PAUSE-0}"
+  case "$PAUSE" in
+    [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;;
+    *) echo "DROPBOX_FIX_PAUSE must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
+  esac
   dropbox_path "$1" || exit 1
   phys="$DBX_PHYS"
   need_tmpd
@@ -517,6 +561,8 @@ download() { # path
   # Three reads in a row that fail within two seconds without making the file local
   # mean the reads are being refused (#6): going on would only fail every file the same way.
   cp "$TMPD/online" "$TMPD/todo"
+  FPD0="$(fpd_pid)"
+  first=1
   pass=0
   timeouts=0
   fast=0
@@ -533,6 +579,16 @@ download() { # path
         continue
       fi
       i=$((i + 1))
+      if [ "$first" -eq 0 ] && [ "$PAUSE" -gt 0 ]; then
+        echo "  pausing ${PAUSE}s" >&2
+        sleep "$PAUSE"
+        fpd_check
+        if [ -n "$stopped" ]; then
+          printf '%s\0' "$f" >> "$TMPD/next"
+          continue
+        fi
+      fi
+      first=0
       echo "pass $pass, file $i/$n: $(relative "$f" "$phys")" >&2
       t0=$SECONDS
       read_one "$f"
@@ -544,7 +600,8 @@ download() { # path
       esac
       if [ "$rc" -eq 2 ]; then timeouts=$((timeouts + 1)); else timeouts=0; fi
       still=no
-      if is_online "$f"; then
+      is_online "$f"; o=$?
+      if [ "$o" -ne 1 ]; then
         still=yes
         printf '%s\0' "$f" >> "$TMPD/next"
       else
@@ -558,6 +615,7 @@ download() { # path
         fast=0
       fi
       [ "$timeouts" -ge 3 ] && stopped=timeouts
+      fpd_check
       if [ "$fast" -ge 3 ]; then
         stopped=fast_failures
         echo "three reads in a row failed at once: the reads are being refused (they did not time out; the cause was not determined); check materialize_policy, then Dropbox itself, before trying again" >&2
@@ -576,6 +634,7 @@ download() { # path
     echo "online_only_file=$(relative "$f" "$phys")"
   done < "$TMPD/todo"
   [ "$remaining" -eq 0 ] || exit 2
+  [ "$stopped" = fileproviderd_restarted ] && exit 2
   return 0
 }
 
@@ -587,68 +646,130 @@ APPLESCRIPT='on run argv
 	end tell
 end run'
 
-# runner.sh, the same text for every run. It finds its folder from its own path and reads
-# the PATH and the script path from NUL-terminated files, so no name is part of its source.
+# runner.sh, the same text for every run. It works inside its own folder, claims the run
+# before anything else (terminal-cancel may have claimed it first), checks the folder and the
+# copies of the scripts it is about to run, and reads the PATH and the pause from files.
 RUNNER='#!/bin/bash
-# Written by dropbox-fix.sh download-via-terminal. Runs download in this Terminal window
-# and records the result for dropbox-fix.sh terminal-result; file names go to the output
-# file, not to this window.
-dir="$(cd "$(dirname "$0")" && pwd)" || exit 1
-: > "$dir/started"
-IFS= read -r -d "" script < "$dir/script"
-IFS= read -r -d "" target < "$dir/path"
-/bin/bash "$script" download "$target" > "$dir/output" 2>&1
+# Written by dropbox-fix.sh download-via-terminal. Runs download in this Terminal window and
+# records the result for dropbox-fix.sh terminal-result; file names go to the output file.
+case "$0" in */*) dir="${0%/*}" ;; *) dir=. ;; esac
+CDPATH= cd -P -- "$dir" 2>/dev/null || exit 1
+ln -s runner claim 2>/dev/null || exit 0
+refuse() {
+  printf "%s\n" "the runner did not start the download: $1" > output.tmp && mv output.tmp output
+  echo 8 > exit_code.tmp && mv exit_code.tmp exit_code
+  exit 8
+}
+[ -O . ] || refuse "the run folder does not belong to this user"
+[ "$(/usr/bin/stat -f %Lp .)" = 700 ] || refuse "the run folder is not mode 700"
+IFS= read -r -d "" target < path || refuse "the path file is incomplete"
+IFS= read -r pause < pause || refuse "the pause file is incomplete"
+case "$pause" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;; *) refuse "the pause is not a number" ;; esac
+for f in dropbox-fix.sh iopolicy.js; do
+  [ -f "$f" ] && [ ! -L "$f" ] || refuse "$f is not a regular file"
+  [ -O "$f" ] || refuse "$f belongs to another account"
+  mode="$(/usr/bin/stat -f %Lp "$f")"
+  case "$mode" in ""|*[!01234567]*) refuse "the mode of $f cannot be read" ;; esac
+  [ $(( 8#$mode & 8#022 )) -eq 0 ] || refuse "$f can be changed by other accounts"
+done
+DROPBOX_FIX_PAUSE="$pause" /bin/bash ./dropbox-fix.sh download "$target" > output 2>&1
 status=$?
-echo "$status" > "$dir/exit_code.tmp" && mv "$dir/exit_code.tmp" "$dir/exit_code"'
+echo "$status" > exit_code.tmp && mv exit_code.tmp exit_code'
 
 # Ends the osascript in OSA_PID: TERM, a short wait, KILL, a short wait. It never waits
-# without a limit: a process that outlives KILL is left and reported.
+# without a limit. Sets OSA_STOPPED to yes when the process is gone.
 stop_osa() {
   local n=0
   kill "$OSA_PID" 2>/dev/null
   while kill -0 "$OSA_PID" 2>/dev/null && [ "$n" -lt 2 ]; do sleep 1; n=$((n + 1)); done
-  kill -9 "$OSA_PID" 2>/dev/null
-  n=0
-  while kill -0 "$OSA_PID" 2>/dev/null && [ "$n" -lt 2 ]; do sleep 1; n=$((n + 1)); done
   if kill -0 "$OSA_PID" 2>/dev/null; then
-    echo "osascript (pid $OSA_PID) could not be stopped; going on without it" >&2
+    kill -9 "$OSA_PID" 2>/dev/null
+    n=0
+    while kill -0 "$OSA_PID" 2>/dev/null && [ "$n" -lt 2 ]; do sleep 1; n=$((n + 1)); done
+  fi
+  if kill -0 "$OSA_PID" 2>/dev/null; then
+    OSA_STOPPED=no
   else
     wait "$OSA_PID" 2>/dev/null
+    OSA_STOPPED=yes
   fi
   OSA_PID=""
 }
 
-# The folder that holds run folders: ${TMPDIR:-/tmp} as a physical absolute path. Refused when
-# another account could replace what is inside it (not owned by this user or root, or writable
-# by group or others without the sticky bit), because Terminal opens runner.sh by path later.
+# 0 when no other account can change what a folder holds: owned by this user or root, not
+# writable by group or others unless the sticky bit is set, no ACL entry that allows writing.
+dir_private() { # folder
+  local d="$1" owner mode perm
+  [ -d "$d" ] && [ ! -L "$d" ] || return 1
+  owner="$(/usr/bin/stat -f '%Su' "$d" 2>/dev/null)"
+  mode="$(/usr/bin/stat -f '%Lp' "$d" 2>/dev/null)"
+  perm="$(/usr/bin/stat -f '%p' "$d" 2>/dev/null)"
+  case "$owner" in "$(id -un)"|root) ;; *) return 1 ;; esac
+  case "$mode" in ''|*[!01234567]*) return 1 ;; esac
+  case "$perm" in ''|*[!01234567]*) return 1 ;; esac
+  if [ $(( 8#$mode & 8#022 )) -ne 0 ] && [ $(( 8#$perm & 8#1000 )) -eq 0 ]; then return 1; fi
+  if /bin/ls -lde "$d" 2>/dev/null | /usr/bin/sed 1d \
+       | /usr/bin/grep -Eiq 'allow.*(write|add_file|add_subdirectory|delete_child|append)'; then
+    return 1
+  fi
+  return 0
+}
+
+# Every folder from / down to a physical absolute folder must pass dir_private. Sets BAD_DIR.
+chain_private() { # physical absolute folder
+  local rest part cur=""
+  BAD_DIR=/
+  dir_private / || return 1
+  rest="${1#/}"
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
+    [ -n "$part" ] || continue
+    cur="$cur/$part"
+    BAD_DIR="$cur"
+    dir_private "$cur" || return 1
+  done
+  return 0
+}
+
+# The folder that holds run folders, ~/.local/state/mac-dropbox/runs, created mode 700 when
+# missing. Sets RUN_ROOT to its physical path. Refused when its path has a character outside
+# letters, digits and / . _ -, or when another account could change any folder on the way.
 run_root() {
-  local base owner mode perm me
-  base="${TMPDIR:-/tmp}"
-  physical_dir "$base" || { echo "cannot enter the temporary folder $base" >&2; return 1; }
+  local base
+  physical_dir "$HOME" || { echo "cannot enter the home folder" >&2; return 1; }
+  base="${PHYS_DIR%/}/$RUNS_REL"
+  ( umask 077; /bin/mkdir -p -- "$base" ) 2>/dev/null || { echo "could not create $base" >&2; return 1; }
+  physical_dir "$base" || { echo "cannot enter $base" >&2; return 1; }
   RUN_ROOT="$PHYS_DIR"
-  me="$(id -un)"
-  owner="$(/usr/bin/stat -f '%Su' "$RUN_ROOT" 2>/dev/null)"
-  mode="$(/usr/bin/stat -f '%Lp' "$RUN_ROOT" 2>/dev/null)"
-  perm="$(/usr/bin/stat -f '%p' "$RUN_ROOT" 2>/dev/null)"
-  case "$owner" in
-    "$me"|root) ;;
-    *) echo "the temporary folder $RUN_ROOT belongs to ${owner:-an unknown account}; Terminal was not asked" >&2; return 1 ;;
+  case "$RUN_ROOT" in
+    *[!"$SAFE_CHARS"/._-]*)
+      echo "the run folder path $RUN_ROOT has characters other than letters, digits, / . _ -; Terminal was not asked" >&2
+      return 1 ;;
   esac
-  case "$mode" in ''|*[!0-7]*) echo "cannot read the permissions of $RUN_ROOT; Terminal was not asked" >&2; return 1 ;; esac
-  # group or others may write, and the sticky bit (01000) is not set
-  if [ $(( 8#$mode & 8#022 )) -ne 0 ] && [ $(( 8#${perm:-0} & 8#1000 )) -eq 0 ]; then
-    echo "the temporary folder $RUN_ROOT can be changed by other accounts; set TMPDIR to a private folder. Terminal was not asked" >&2
+  [ -O "$RUN_ROOT" ] && /bin/chmod 700 "$RUN_ROOT" 2>/dev/null
+  if ! chain_private "$RUN_ROOT"; then
+    echo "$BAD_DIR can be changed by another account (owner, group or others write without the sticky bit, or an ACL); Terminal was not asked" >&2
+    return 1
+  fi
+  if [ ! -O "$RUN_ROOT" ] || [ "$(/usr/bin/stat -f '%Lp' "$RUN_ROOT" 2>/dev/null)" != 700 ]; then
+    echo "$RUN_ROOT is not a mode 700 folder of this user; Terminal was not asked" >&2
     return 1
   fi
   return 0
 }
 
 download_via_terminal() { # path
-  local phys free run waited=0 status
+  local phys free run id waited=0 status pause
   [ -n "${1:-}" ] || usage
   case "$OSA_WAIT" in
     [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;;
     *) echo "DROPBOX_FIX_OSA_WAIT must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
+  esac
+  pause="${DROPBOX_FIX_PAUSE-180}"
+  case "$pause" in
+    [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;;
+    *) echo "DROPBOX_FIX_PAUSE must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
   esac
   dropbox_path "$1" || exit 1
   phys="$DBX_PHYS"
@@ -670,15 +791,22 @@ download_via_terminal() { # path
     exit 4
   fi
   run_root || exit 1
-  case "$RUN_ROOT" in
-    *[!A-Za-z0-9/._-]*)
-      echo "the temporary folder path $RUN_ROOT has characters other than letters, digits, / . _ -; set TMPDIR to such a folder. Terminal was not asked" >&2
-      exit 1 ;;
-  esac
-  run="$(mktemp -d "${RUN_ROOT%/}/mac-dropbox-dl.XXXXXX")" || { echo "could not create a run folder under $RUN_ROOT" >&2; exit 1; }
-  if ! { : > "$run/$RUN_MARKER" && printf '%s\0' "$phys" > "$run/path" \
-         && printf '%s\0' "$SELF" > "$run/script" && printf '%s\n' "$RUNNER" > "$run/runner.sh"; }; then
+  run="$(umask 077; mktemp -d "$RUN_ROOT/XXXXXXXX")" || { echo "could not create a run folder under $RUN_ROOT" >&2; exit 1; }
+  id="${run##*/}"
+  # The run gets its own copy of this script and of iopolicy.js. A copy taken while the
+  # source was being rewritten may be cut short, so it must parse before Terminal is asked.
+  if ! { /bin/chmod 700 "$run" && : > "$run/$RUN_MARKER" && printf '%s\0' "$phys" > "$run/path" \
+         && printf '%s\n' "$pause" > "$run/pause" \
+         && /bin/cp -- "$SELF" "$run/dropbox-fix.sh" && /bin/cp -- "$IOPOLICY_JS" "$run/iopolicy.js" \
+         && printf '%s\n' "$RUNNER" > "$run/runner.sh" \
+         && /bin/chmod 400 "$run/$RUN_MARKER" "$run/path" "$run/pause" "$run/dropbox-fix.sh" "$run/iopolicy.js" \
+         && /bin/chmod 500 "$run/runner.sh"; }; then
     echo "could not write the run folder $run; Terminal was not asked" >&2
+    rm -rf "$run"
+    exit 1
+  fi
+  if ! /bin/bash -n "$run/dropbox-fix.sh" 2>/dev/null; then
+    echo "the copy of dropbox-fix.sh does not parse (was the plugin being updated?); Terminal was not asked" >&2
     rm -rf "$run"
     exit 1
   fi
@@ -687,8 +815,12 @@ download_via_terminal() { # path
   while kill -0 "$OSA_PID" 2>/dev/null; do
     if [ "$waited" -ge "$OSA_WAIT" ]; then
       stop_osa
-      echo "osascript did not return within ${OSA_WAIT}s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with terminal-result" >&2
-      echo "run_dir=$run"
+      if [ "$OSA_STOPPED" = yes ]; then
+        echo "osascript did not return within ${OSA_WAIT}s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel" >&2
+      else
+        echo "osascript did not return within ${OSA_WAIT}s and could not be stopped. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel" >&2
+      fi
+      echo "run_id=$id"
       exit 6
     fi
     sleep 1
@@ -698,63 +830,115 @@ download_via_terminal() { # path
   status=$?
   OSA_PID=""
   if [ "$status" -ne 0 ]; then
-    echo "osascript could not ask Terminal to run the download (exit $status): $(head -c 300 "$TMPD/osa.err" | tr '\n' ' ')" >&2
-    rm -rf "$run"
-    exit 6
+    if ln -s cancel "$run/claim" 2>/dev/null; then
+      echo "osascript could not ask Terminal to run the download (exit $status): $(head -c 300 "$TMPD/osa.err" | tr '\n' ' ')" >&2
+      rm -rf "$run"
+      exit 6
+    fi
+    echo "osascript reported an error (exit $status), but the run has already started" >&2
   fi
-  echo "run_dir=$run"
+  echo "run_id=$id"
   return 0
 }
 
-# The files a run folder may hold. terminal-result removes these and then the folder with
-# rmdir, so a folder holding anything else is left in place.
-RUN_FILES="$RUN_MARKER path script runner.sh started output exit_code exit_code.tmp"
+# The files a run folder may hold. terminal-result and terminal-cancel remove these and then
+# the folder with rmdir, so a folder holding anything else is left in place.
+RUN_FILES="$RUN_MARKER path pause dropbox-fix.sh iopolicy.js runner.sh claim output output.tmp exit_code exit_code.tmp"
 
-terminal_result() { # run folder [seconds]
-  local run="${1:-}" wait=0 waited=0 name f code
-  [ -n "$run" ] || usage
+# Sets RUN to the run folder of a run id, or exits 1 (64 for a malformed id).
+locate_run() { # run id
+  local id="$1"
+  case "$id" in
+    ????????) ;;
+    *) echo "a run id is 8 letters or digits" >&2; usage ;;
+  esac
+  case "$id" in *[!"$SAFE_CHARS"]*) echo "a run id is 8 letters or digits" >&2; usage ;; esac
+  run_root || exit 1
+  RUN="$RUN_ROOT/$id"
+  if [ -L "$RUN" ] || [ ! -d "$RUN" ] || [ ! -O "$RUN" ] \
+     || [ "$(/usr/bin/stat -f '%Lp' "$RUN" 2>/dev/null)" != 700 ] \
+     || [ -L "$RUN/$RUN_MARKER" ] || [ ! -f "$RUN/$RUN_MARKER" ]; then
+    echo "no run $id under $RUN_ROOT" >&2
+    exit 1
+  fi
+}
+
+claim_of() { # run folder: prints runner, cancel or nothing
+  [ -L "$1/claim" ] && readlink "$1/claim"
+}
+
+remove_run() { # run folder
+  local f
+  for f in $RUN_FILES; do
+    if [ -L "$1/$f" ] || [ -f "$1/$f" ]; then rm -f "$1/$f" || echo "could not remove $1/$f" >&2; fi
+  done
+  if ! rmdir "$1" 2>/dev/null; then
+    if [ -n "$(ls -A "$1" 2>/dev/null)" ]; then
+      echo "the run folder holds other files and was left in place: $1" >&2
+    else
+      echo "could not remove the run folder: $1" >&2
+    fi
+  fi
+}
+
+terminal_result() { # run id [seconds]
+  local wait=0 waited=0 code
+  [ -n "${1:-}" ] || usage
   if [ "$#" -ge 2 ]; then
     case "$2" in
       [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) wait="$2" ;;
       *) echo "SECONDS must be a whole number of 1 to 5 digits" >&2; usage ;;
     esac
   fi
-  while [ "$run" != "/" ] && [ "${run%/}" != "$run" ]; do run="${run%/}"; done
-  name="${run##*/}"
-  case "$name" in
-    mac-dropbox-dl.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;;
-    *) echo "not a run folder of download-via-terminal: $run" >&2; exit 1 ;;
-  esac
-  if [ -L "$run" ] || [ ! -d "$run" ] || [ ! -O "$run" ] \
-     || [ -L "$run/$RUN_MARKER" ] || [ ! -f "$run/$RUN_MARKER" ]; then
-    echo "not a run folder of download-via-terminal: $run" >&2
-    exit 1
-  fi
-  while [ ! -f "$run/exit_code" ] && [ "$waited" -lt "$wait" ]; do
+  locate_run "$1"
+  while [ ! -e "$RUN/exit_code" ] && [ ! -L "$RUN/exit_code" ] && [ "$waited" -lt "$wait" ] \
+        && [ "$(claim_of "$RUN")" != cancel ]; do
     sleep 1
     waited=$((waited + 1))
   done
-  if [ ! -f "$run/exit_code" ]; then
-    if [ -f "$run/started" ]; then echo "started=yes"; else echo "started=no"; fi
+  if [ ! -e "$RUN/exit_code" ] && [ ! -L "$RUN/exit_code" ]; then
+    case "$(claim_of "$RUN")" in
+      runner) echo "started=yes" ;;
+      cancel) echo "started=no"; echo "cancelled=yes" ;;
+      *)      echo "started=no" ;;
+    esac
     echo "finished=no"
     return 0
   fi
-  code="$(cat "$run/exit_code" 2>/dev/null)"
+  if [ -L "$RUN/exit_code" ] || [ ! -f "$RUN/exit_code" ]; then
+    echo "the exit status of run $1 is not a regular file; the run folder is kept" >&2
+    exit 1
+  fi
+  code="$(cat "$RUN/exit_code" 2>/dev/null)" || { echo "cannot read the exit status of run $1; the run folder is kept" >&2; exit 1; }
   case "$code" in
-    ''|*[!0-9]*) echo "the exit status in $run/exit_code is not a number; the run folder is kept" >&2; exit 1 ;;
+    ''|*[!0123456789]*) echo "the exit status of run $1 is not a number; the run folder is kept" >&2; exit 1 ;;
   esac
-  if [ -L "$run/output" ] || [ ! -f "$run/output" ] || [ ! -r "$run/output" ]; then
-    echo "the output of the run is missing or unreadable; the run folder is kept: $run" >&2
+  if [ -L "$RUN/output" ] || [ ! -f "$RUN/output" ] || [ ! -r "$RUN/output" ]; then
+    echo "the output of run $1 is missing or unreadable; the run folder is kept" >&2
     exit 1
   fi
   echo "started=yes"
   echo "finished=yes"
   echo "exit_code=$code"
-  cat "$run/output" || { echo "could not read the output; the run folder is kept: $run" >&2; exit 1; }
-  for f in $RUN_FILES; do
-    [ -L "$run/$f" ] || [ -f "$run/$f" ] && rm -f "$run/$f"
-  done
-  rmdir "$run" 2>/dev/null || echo "the run folder holds other files and was left in place: $run" >&2
+  echo "--- download output ---"
+  cat "$RUN/output" || { echo "could not read the output of run $1; the run folder is kept" >&2; exit 1; }
+  remove_run "$RUN"
+  return 0
+}
+
+terminal_cancel() { # run id
+  [ -n "${1:-}" ] || usage
+  locate_run "$1"
+  if ln -s cancel "$RUN/claim" 2>/dev/null; then
+    remove_run "$RUN"
+    echo "cancelled=yes"
+    return 0
+  fi
+  case "$(claim_of "$RUN")" in
+    cancel) echo "cancelled=yes" ;;
+    runner) echo "cancelled=no"; echo "started=yes" ;;
+    *) echo "the run $1 has a claim that is not runner or cancel; nothing was changed" >&2; exit 1 ;;
+  esac
   return 0
 }
 
@@ -815,5 +999,6 @@ case "${1:-}" in
   download)              download "${2:-}" ;;
   download-via-terminal) download_via_terminal "${2:-}" ;;
   terminal-result)       shift; terminal_result "$@" ;;
+  terminal-cancel)       terminal_cancel "${2:-}" ;;
   *)                     usage ;;
 esac
