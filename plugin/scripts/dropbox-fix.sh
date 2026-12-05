@@ -325,11 +325,16 @@ scan() { # path
   FILES=0
   ONLINE=0
   ONLINE_BYTES=0
+  SCAN_ERRORS=0
   : > "$TMPD/online"
-  find "$1" -type f -print0 2>/dev/null | LC_ALL=C sort -z > "$TMPD/files"
+  # find's errors (a subfolder that cannot be listed) are counted, one per stderr line, so a
+  # partial scan is never reported as "nothing online-only" (#33).
+  find "$1" -type f -print0 2>"$TMPD/find.err" | LC_ALL=C sort -z > "$TMPD/files"
+  SCAN_ERRORS="$(grep -c . "$TMPD/find.err" 2>/dev/null)" || SCAN_ERRORS=0
+  case "$SCAN_ERRORS" in ''|*[!0-9]*) SCAN_ERRORS=1 ;; esac
   while IFS= read -r -d '' f; do
     FILES=$((FILES + 1))
-    line="$(stat -f '%z %Sf' "$f" 2>/dev/null)" || continue
+    line="$(stat -f '%z %Sf' "$f" 2>/dev/null)" || { SCAN_ERRORS=$((SCAN_ERRORS + 1)); continue; }
     dataless_in "$line" || continue
     size="${line%% *}"
     case "$size" in ''|*[!0-9]*) size=0 ;; esac
@@ -348,34 +353,46 @@ free_bytes() { # path
   echo $((kb * 1024))
 }
 
-# Prints the physical path (symlinks resolved) of a file or folder that lies inside a
+# Sets DBX_PHYS to the physical path (symlinks resolved) of a file or folder that lies inside a
 # Dropbox folder under ~/Library/CloudStorage. Anything else is refused with one reason
 # line on stderr and status 1, before anything under it is read. A file given directly
-# must not be a symlink: reading it would read whatever it points to.
+# must not be a symlink: reading it would read whatever it points to. No command
+# substitution touches the path, so a name ending in a newline keeps it (#33).
+physical_dir() { # folder: sets PHYS_DIR, keeping trailing newlines
+  PHYS_DIR="$(cd "$1" 2>/dev/null && pwd -P && printf x)" || return 1
+  PHYS_DIR="${PHYS_DIR%x}"
+  PHYS_DIR="${PHYS_DIR%$'\n'}"
+}
+
 dropbox_path() { # path
-  local p="$1" phys root rest
+  local p="$1" dir name root rest
+  DBX_PHYS=""
   if [ -d "$p" ]; then
-    phys="$(cd "$p" 2>/dev/null && pwd -P)" || { echo "cannot enter $p" >&2; return 1; }
+    physical_dir "$p" || { echo "cannot enter $p" >&2; return 1; }
+    DBX_PHYS="$PHYS_DIR"
   elif [ -f "$p" ] && [ ! -L "$p" ]; then
-    phys="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)/$(basename "$p")" \
-      || { echo "cannot enter the folder of $p" >&2; return 1; }
+    case "$p" in */*) dir="${p%/*}"; [ -n "$dir" ] || dir=/ ;; *) dir=. ;; esac
+    name="${p##*/}"
+    physical_dir "$dir" || { echo "cannot enter the folder of $p" >&2; return 1; }
+    DBX_PHYS="${PHYS_DIR%/}/$name"
   elif [ -L "$p" ]; then
     echo "refusing a symlink to a file: $p" >&2; return 1
   else
     echo "no such file or folder: $p" >&2; return 1
   fi
-  root="$(cd "$HOME/Library/CloudStorage" 2>/dev/null && pwd -P)" \
+  physical_dir "$HOME/Library/CloudStorage" \
     || { echo "there is no ~/Library/CloudStorage on this Mac" >&2; return 1; }
-  case "$phys" in
+  root="$PHYS_DIR"
+  case "$DBX_PHYS" in
     "$root"/*) ;;
     *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $p" >&2; return 1 ;;
   esac
-  rest="${phys#"$root"/}"
+  rest="${DBX_PHYS#"$root"/}"
   case "${rest%%/*}" in
     Dropbox*) ;;
     *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $p" >&2; return 1 ;;
   esac
-  printf '%s\n' "$phys"
+  return 0
 }
 
 # Whether this process may make File Provider download a file: the value iopolicy.js
@@ -393,13 +410,15 @@ materialize_policy() {
 local_status() { # path
   local free phys
   [ -n "${1:-}" ] || usage
-  phys="$(dropbox_path "$1")" || exit 1
+  dropbox_path "$1" || exit 1
+  phys="$DBX_PHYS"
   need_tmpd
   scan "$phys"
   free="$(free_bytes "$phys")"
   echo "files=$FILES"
   echo "online_only=$ONLINE"
   echo "online_only_bytes=$ONLINE_BYTES"
+  [ "$SCAN_ERRORS" -gt 0 ] && echo "scan_errors=$SCAN_ERRORS"
   [ -n "$free" ] && echo "free_bytes=$free"
   echo "materialize_policy=$(materialize_policy)"
   return 0
@@ -461,9 +480,14 @@ read_one() { # file
 download() { # path
   local phys f remaining pass made free timeouts stopped n i t0 rc
   [ -n "${1:-}" ] || usage
-  phys="$(dropbox_path "$1")" || exit 1
+  dropbox_path "$1" || exit 1
+  phys="$DBX_PHYS"
   need_tmpd
   scan "$phys"
+  if [ "$SCAN_ERRORS" -gt 0 ]; then
+    echo "could not read every file under the path ($SCAN_ERRORS error(s): a subfolder that cannot be listed, or a file whose flags cannot be read); nothing was read" >&2
+    exit 7
+  fi
   if [ "$ONLINE" -eq 0 ]; then
     echo "online_only=0"
     return 0
@@ -574,25 +598,66 @@ dir="$(cd "$(dirname "$0")" && pwd)" || exit 1
 IFS= read -r -d "" script < "$dir/script"
 IFS= read -r -d "" target < "$dir/path"
 /bin/bash "$script" download "$target" > "$dir/output" 2>&1
-echo "$?" > "$dir/exit_code.tmp"
-mv "$dir/exit_code.tmp" "$dir/exit_code"'
+status=$?
+echo "$status" > "$dir/exit_code.tmp" && mv "$dir/exit_code.tmp" "$dir/exit_code"'
 
-# Ends the osascript in OSA_PID: TERM, a short wait, then KILL.
+# Ends the osascript in OSA_PID: TERM, a short wait, KILL, a short wait. It never waits
+# without a limit: a process that outlives KILL is left and reported.
 stop_osa() {
   local n=0
   kill "$OSA_PID" 2>/dev/null
   while kill -0 "$OSA_PID" 2>/dev/null && [ "$n" -lt 2 ]; do sleep 1; n=$((n + 1)); done
   kill -9 "$OSA_PID" 2>/dev/null
-  wait "$OSA_PID" 2>/dev/null
+  n=0
+  while kill -0 "$OSA_PID" 2>/dev/null && [ "$n" -lt 2 ]; do sleep 1; n=$((n + 1)); done
+  if kill -0 "$OSA_PID" 2>/dev/null; then
+    echo "osascript (pid $OSA_PID) could not be stopped; going on without it" >&2
+  else
+    wait "$OSA_PID" 2>/dev/null
+  fi
   OSA_PID=""
 }
 
+# The folder that holds run folders: ${TMPDIR:-/tmp} as a physical absolute path. Refused when
+# another account could replace what is inside it (not owned by this user or root, or writable
+# by group or others without the sticky bit), because Terminal opens runner.sh by path later.
+run_root() {
+  local base owner mode perm me
+  base="${TMPDIR:-/tmp}"
+  physical_dir "$base" || { echo "cannot enter the temporary folder $base" >&2; return 1; }
+  RUN_ROOT="$PHYS_DIR"
+  me="$(id -un)"
+  owner="$(/usr/bin/stat -f '%Su' "$RUN_ROOT" 2>/dev/null)"
+  mode="$(/usr/bin/stat -f '%Lp' "$RUN_ROOT" 2>/dev/null)"
+  perm="$(/usr/bin/stat -f '%p' "$RUN_ROOT" 2>/dev/null)"
+  case "$owner" in
+    "$me"|root) ;;
+    *) echo "the temporary folder $RUN_ROOT belongs to ${owner:-an unknown account}; Terminal was not asked" >&2; return 1 ;;
+  esac
+  case "$mode" in ''|*[!0-7]*) echo "cannot read the permissions of $RUN_ROOT; Terminal was not asked" >&2; return 1 ;; esac
+  # group or others may write, and the sticky bit (01000) is not set
+  if [ $(( 8#$mode & 8#022 )) -ne 0 ] && [ $(( 8#${perm:-0} & 8#1000 )) -eq 0 ]; then
+    echo "the temporary folder $RUN_ROOT can be changed by other accounts; set TMPDIR to a private folder. Terminal was not asked" >&2
+    return 1
+  fi
+  return 0
+}
+
 download_via_terminal() { # path
-  local phys free base run waited=0 status
+  local phys free run waited=0 status
   [ -n "${1:-}" ] || usage
-  phys="$(dropbox_path "$1")" || exit 1
+  case "$OSA_WAIT" in
+    [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;;
+    *) echo "DROPBOX_FIX_OSA_WAIT must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
+  esac
+  dropbox_path "$1" || exit 1
+  phys="$DBX_PHYS"
   need_tmpd
   scan "$phys"
+  if [ "$SCAN_ERRORS" -gt 0 ]; then
+    echo "could not read every file under the path ($SCAN_ERRORS error(s): a subfolder that cannot be listed, or a file whose flags cannot be read); Terminal was not asked" >&2
+    exit 7
+  fi
   if [ "$ONLINE" -eq 0 ]; then
     echo "online_only=0"
     return 0
@@ -604,13 +669,19 @@ download_via_terminal() { # path
     echo "not enough free space: free_bytes=$free, online_only_bytes=$ONLINE_BYTES; Terminal was not asked" >&2
     exit 4
   fi
-  base="${TMPDIR:-/tmp}"
-  base="${base%/}"
-  run="$(mktemp -d "$base/mac-dropbox-dl.XXXXXX")" || { echo "could not create a run folder under $base" >&2; exit 1; }
-  : > "$run/$RUN_MARKER"
-  printf '%s\0' "$phys" > "$run/path"
-  printf '%s\0' "$SELF" > "$run/script"
-  printf '%s\n' "$RUNNER" > "$run/runner.sh"
+  run_root || exit 1
+  case "$RUN_ROOT" in
+    *[!A-Za-z0-9/._-]*)
+      echo "the temporary folder path $RUN_ROOT has characters other than letters, digits, / . _ -; set TMPDIR to such a folder. Terminal was not asked" >&2
+      exit 1 ;;
+  esac
+  run="$(mktemp -d "${RUN_ROOT%/}/mac-dropbox-dl.XXXXXX")" || { echo "could not create a run folder under $RUN_ROOT" >&2; exit 1; }
+  if ! { : > "$run/$RUN_MARKER" && printf '%s\0' "$phys" > "$run/path" \
+         && printf '%s\0' "$SELF" > "$run/script" && printf '%s\n' "$RUNNER" > "$run/runner.sh"; }; then
+    echo "could not write the run folder $run; Terminal was not asked" >&2
+    rm -rf "$run"
+    exit 1
+  fi
   printf '%s\n' "$APPLESCRIPT" | osascript - "$run/runner.sh" > "$TMPD/osa.out" 2> "$TMPD/osa.err" &
   OSA_PID=$!
   while kill -0 "$OSA_PID" 2>/dev/null; do
@@ -635,15 +706,27 @@ download_via_terminal() { # path
   return 0
 }
 
-terminal_result() { # run folder, seconds
-  local run="${1:-}" wait="${2:-0}" waited=0
+# The files a run folder may hold. terminal-result removes these and then the folder with
+# rmdir, so a folder holding anything else is left in place.
+RUN_FILES="$RUN_MARKER path script runner.sh started output exit_code exit_code.tmp"
+
+terminal_result() { # run folder [seconds]
+  local run="${1:-}" wait=0 waited=0 name f code
   [ -n "$run" ] || usage
-  case "$wait" in ''|*[!0-9]*) usage ;; esac
-  case "${run%/}" in
-    */mac-dropbox-dl.*|mac-dropbox-dl.*) ;;
+  if [ "$#" -ge 2 ]; then
+    case "$2" in
+      [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) wait="$2" ;;
+      *) echo "SECONDS must be a whole number of 1 to 5 digits" >&2; usage ;;
+    esac
+  fi
+  while [ "$run" != "/" ] && [ "${run%/}" != "$run" ]; do run="${run%/}"; done
+  name="${run##*/}"
+  case "$name" in
+    mac-dropbox-dl.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;;
     *) echo "not a run folder of download-via-terminal: $run" >&2; exit 1 ;;
   esac
-  if [ -L "${run%/}" ] || [ ! -d "$run" ] || [ ! -f "$run/$RUN_MARKER" ]; then
+  if [ -L "$run" ] || [ ! -d "$run" ] || [ ! -O "$run" ] \
+     || [ -L "$run/$RUN_MARKER" ] || [ ! -f "$run/$RUN_MARKER" ]; then
     echo "not a run folder of download-via-terminal: $run" >&2
     exit 1
   fi
@@ -651,15 +734,27 @@ terminal_result() { # run folder, seconds
     sleep 1
     waited=$((waited + 1))
   done
-  if [ -f "$run/started" ]; then echo "started=yes"; else echo "started=no"; fi
-  if [ -f "$run/exit_code" ]; then
-    echo "finished=yes"
-    echo "exit_code=$(tr -cd '0-9' < "$run/exit_code")"
-    [ -f "$run/output" ] && cat "$run/output"
-    rm -rf "$run"
-  else
+  if [ ! -f "$run/exit_code" ]; then
+    if [ -f "$run/started" ]; then echo "started=yes"; else echo "started=no"; fi
     echo "finished=no"
+    return 0
   fi
+  code="$(cat "$run/exit_code" 2>/dev/null)"
+  case "$code" in
+    ''|*[!0-9]*) echo "the exit status in $run/exit_code is not a number; the run folder is kept" >&2; exit 1 ;;
+  esac
+  if [ -L "$run/output" ] || [ ! -f "$run/output" ] || [ ! -r "$run/output" ]; then
+    echo "the output of the run is missing or unreadable; the run folder is kept: $run" >&2
+    exit 1
+  fi
+  echo "started=yes"
+  echo "finished=yes"
+  echo "exit_code=$code"
+  cat "$run/output" || { echo "could not read the output; the run folder is kept: $run" >&2; exit 1; }
+  for f in $RUN_FILES; do
+    [ -L "$run/$f" ] || [ -f "$run/$f" ] && rm -f "$run/$f"
+  done
+  rmdir "$run" 2>/dev/null || echo "the run folder holds other files and was left in place: $run" >&2
   return 0
 }
 
@@ -719,6 +814,6 @@ case "${1:-}" in
   local-status)          local_status "${2:-}" ;;
   download)              download "${2:-}" ;;
   download-via-terminal) download_via_terminal "${2:-}" ;;
-  terminal-result)       terminal_result "${2:-}" "${3:-0}" ;;
+  terminal-result)       shift; terminal_result "$@" ;;
   *)                     usage ;;
 esac

@@ -542,7 +542,9 @@ assert_eq "via terminal hangs: exit status" 6 "$rc"
 [ "$took" -le 10 ] && ok "via terminal hangs: ends within 10 seconds ($took)" || bad "via terminal hangs: ends within 10 seconds" "took $took"
 [ -n "$(run_dir_of)" ] && ok "via terminal hangs: run_dir printed" || bad "via terminal hangs: run_dir printed" "[$OUT]"
 PID="$(cat "$STUB_STATE/osa_pid" 2>/dev/null)"
-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then bad "via terminal hangs: osascript stopped" "pid $PID alive"; kill -9 "$PID"; else ok "via terminal hangs: osascript stopped"; fi
+if [ -z "$PID" ]; then bad "via terminal hangs: the stub started" "no pid recorded"
+elif kill -0 "$PID" 2>/dev/null; then bad "via terminal hangs: osascript stopped" "pid $PID alive"; kill -9 "$PID"
+else ok "via terminal hangs: osascript stopped"; fi
 teardown
 
 # spec-example: dropbox-local-files / runner records the download
@@ -559,7 +561,7 @@ assert_eq  "runner: a.pdf read once" 1 "$(reads a.pdf)"
 teardown
 
 mkrun() { # folder with the marker; extra files named by the arguments
-  RUN="$TMPDIR/mac-dropbox-dl.test"
+  RUN="$TMPDIR/mac-dropbox-dl.test01"
   mkdir -p "$RUN"
   : > "$RUN/mac-dropbox-run"
   for f in "$@"; do : > "$RUN/$f"; done
@@ -616,6 +618,22 @@ mkdir -p "$TMPDIR/plain"
 /bin/bash "$SCRIPT" terminal-result "$TMPDIR/plain" >/dev/null 2>&1; rc=$?
 assert_eq "result no marker: exit status" 1 "$rc"
 [ -d "$TMPDIR/plain" ] && ok "result no marker: folder kept" || bad "result no marker: folder kept" "removed"
+mkdir -p "$TMPDIR/mac-dropbox-dl.abcdef/sub"
+echo 0 > "$TMPDIR/mac-dropbox-dl.abcdef/exit_code"
+/bin/bash "$SCRIPT" terminal-result "$TMPDIR/mac-dropbox-dl.abcdef" >/dev/null 2>&1; rc=$?
+assert_eq "result right name, no marker: exit status" 1 "$rc"
+: > "$TMPDIR/mac-dropbox-dl.abcdef/sub/mac-dropbox-run"
+echo 0 > "$TMPDIR/mac-dropbox-dl.abcdef/sub/exit_code"
+: > "$TMPDIR/mac-dropbox-dl.abcdef/sub/output"
+/bin/bash "$SCRIPT" terminal-result "$TMPDIR/mac-dropbox-dl.abcdef/sub" >/dev/null 2>&1; rc=$?
+assert_eq "result ancestor named like a run folder: exit status" 1 "$rc"
+[ -d "$TMPDIR/mac-dropbox-dl.abcdef/sub" ] && ok "result ancestor named like a run folder: kept" || bad "result ancestor named like a run folder: kept" "removed"
+mkdir -p "$TMPDIR/real"
+: > "$TMPDIR/real/mac-dropbox-run"; echo 0 > "$TMPDIR/real/exit_code"; : > "$TMPDIR/real/output"
+ln -s "$TMPDIR/real" "$TMPDIR/mac-dropbox-dl.zzzzzz"
+/bin/bash "$SCRIPT" terminal-result "$TMPDIR/mac-dropbox-dl.zzzzzz//" >/dev/null 2>&1; rc=$?
+assert_eq "result symlink with trailing slashes: exit status" 1 "$rc"
+[ -f "$TMPDIR/real/exit_code" ] && ok "result symlink with trailing slashes: target kept" || bad "result symlink with trailing slashes: target kept" "removed"
 mkrun
 /bin/bash "$SCRIPT" terminal-result "$RUN" x >/dev/null 2>&1; rc=$?
 assert_eq "result bad seconds: usage" 64 "$rc"
@@ -623,6 +641,148 @@ assert_eq "result bad seconds: usage" 64 "$rc"
 assert_eq "result without RUN_DIR: usage" 64 "$rc"
 /bin/bash "$SCRIPT" download-via-terminal >/dev/null 2>&1; rc=$?
 assert_eq "via terminal without PATH: usage" 64 "$rc"
+teardown
+
+# --- fix round 1 of #33 ---
+
+# spec-example: dropbox-local-files / unreadable subfolder reported
+setup
+mkfile a.pdf 1000 dataless
+mkfile locked/x.pdf 10 ""
+chmod 000 "$DBX/locked"
+OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"; rc=$?
+chmod 755 "$DBX/locked"
+assert_eq "scan errors: local-status exit status" 0 "$rc"
+assert_eq "scan errors: local-status reports them" 1 "$(sig scan_errors)"
+teardown
+
+# spec-example: dropbox-local-files / unreadable subfolder stops download
+setup
+mkfile a.pdf 1000 dataless
+mkfile locked/x.pdf 10 ""
+chmod 000 "$DBX/locked"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq "scan errors: download exit status" 7 "$rc"
+[ -s "$T/stderr" ] && ok "scan errors: download says why" || bad "scan errors: download says why" "stderr was empty"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+chmod 755 "$DBX/locked"
+assert_eq "scan errors: via terminal exit status" 7 "$rc"
+assert_eq "scan errors: no file read" 0 "$(reads)"
+assert_eq "scan errors: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# A local-status with no scan error prints no scan_errors line.
+setup
+mkfile a.pdf 1000 dataless
+OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"
+assert_eq "scan errors: none, no line" "" "$(sig scan_errors)"
+teardown
+
+# spec-example: dropbox-local-files / untrusted temporary folder refused
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$T/open"
+chmod 777 "$T/open"
+OUT="$(TMPDIR="$T/open" /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq "untrusted tmp: exit status" 1 "$rc"
+[ -s "$T/stderr" ] && ok "untrusted tmp: reason on stderr" || bad "untrusted tmp: reason on stderr" "stderr was empty"
+assert_eq "untrusted tmp: no Terminal call" 0 "$(terminal_calls)"
+assert_eq "untrusted tmp: no run folder" "" "$(ls -A "$T/open" | grep '^mac-dropbox-dl\.')"
+chmod 700 "$T/open"
+teardown
+
+# A sticky world-writable folder (like /tmp) is accepted.
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$T/sticky"
+chmod 1777 "$T/sticky"
+OUT="$(TMPDIR="$T/sticky" /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "sticky tmp: exit status" 0 "$rc"
+chmod 700 "$T/sticky"
+teardown
+
+# spec-example: dropbox-local-files / unsafe characters in the run folder path refused
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$T/with space"
+chmod 700 "$T/with space"
+OUT="$(TMPDIR="$T/with space" /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "unsafe tmp path: exit status" 1 "$rc"
+assert_eq "unsafe tmp path: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / relative temporary folder resolved
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$T/rel"
+chmod 700 "$T/rel"
+OUT="$(cd "$T" && TMPDIR=rel /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "relative tmp: exit status" 0 "$rc"
+case "$(sed -n 2p "$STUB_STATE/osa_args" 2>/dev/null)" in
+  /*) ok "relative tmp: runner path is absolute" ;;
+  *)  bad "relative tmp: runner path is absolute" "[$(sed -n 2p "$STUB_STATE/osa_args" 2>/dev/null)]" ;;
+esac
+teardown
+
+# spec-example: dropbox-local-files / invalid wait value
+setup
+mkfile a.pdf 1000 dataless
+OUT="$(DROPBOX_FIX_OSA_WAIT=x /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "invalid wait: usage" 64 "$rc"
+assert_eq "invalid wait: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / a trailing newline is kept
+setup
+NLNAME="b.pdf"$'\n'
+head -c 100 /dev/zero > "$DBX/$NLNAME"
+printf '%s\t%s\n' "b.pdf|" dataless >> "$STUB_STATE/flags"
+mkfile b.pdf 100 dataless
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX/$NLNAME" 2>/dev/null)"; rc=$?
+RUN="$(run_dir_of)"
+assert_eq "trailing newline: exit status" 0 "$rc"
+got=""; [ -f "$RUN/path" ] && IFS= read -r -d '' got < "$RUN/path"
+want="$(cd "$DBX" && pwd -P)/$NLNAME"
+[ "$got" = "$want" ] && ok "trailing newline: path file keeps it" || bad "trailing newline: path file keeps it" "got [$got]"
+teardown
+
+# spec-example: dropbox-local-files / unreadable result kept
+setup
+mkrun started
+echo 0 > "$RUN/exit_code"
+/bin/bash "$SCRIPT" terminal-result "$RUN" >/dev/null 2>"$T/stderr"; rc=$?
+assert_eq "result unreadable: exit status" 1 "$rc"
+[ -s "$T/stderr" ] && ok "result unreadable: reason on stderr" || bad "result unreadable: reason on stderr" "stderr was empty"
+[ -d "$RUN" ] && ok "result unreadable: folder kept" || bad "result unreadable: folder kept" "removed"
+teardown
+
+# spec-example: dropbox-local-files / finished implies started
+setup
+mkrun
+echo 0 > "$RUN/exit_code"
+: > "$RUN/output"
+OUT="$(/bin/bash "$SCRIPT" terminal-result "$RUN" 2>/dev/null)"
+assert_eq "result order: started" yes "$(sig started)"
+assert_eq "result order: finished" yes "$(sig finished)"
+teardown
+
+# Only the run's own files are removed: an extra file keeps the folder.
+setup
+mkrun started
+echo 0 > "$RUN/exit_code"
+: > "$RUN/output"
+: > "$RUN/someone-elses"
+/bin/bash "$SCRIPT" terminal-result "$RUN" >/dev/null 2>&1
+[ -f "$RUN/someone-elses" ] && ok "result cleanup: other files are left" || bad "result cleanup: other files are left" "removed"
+teardown
+
+# An empty SECONDS given explicitly is a usage error.
+setup
+mkrun
+/bin/bash "$SCRIPT" terminal-result "$RUN" "" >/dev/null 2>&1; rc=$?
+assert_eq "result empty seconds: usage" 64 "$rc"
+/bin/bash "$SCRIPT" terminal-result "$RUN" 9999999 >/dev/null 2>&1; rc=$?
+assert_eq "result huge seconds: usage" 64 "$rc"
 teardown
 
 # spec-example: dropbox-local-files / one word, no setter

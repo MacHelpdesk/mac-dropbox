@@ -143,13 +143,15 @@ total_indexable=1283295
 - 每個檔讀 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒讀完就停掉這次讀取。實測一次：200 MB 的檔第一輪被停掉之後，第二輪 1 秒就讀完。
 - 上一輪有檔案下載成功才跑下一輪，最多三輪；連續三個檔逾時就停（`stopped=timeouts`），這通常是沒有網路。
 - 結束時還是僅線上的檔逐一列成 `online_only_file=`，結束碼 2；stderr 每讀一個檔印一行進度。
+- 路徑底下有子資料夾列不出來、或有檔案的 flags 讀不到時，一個檔都不讀，結束碼 7（0.9.0 起；`local-status` 這時多印 `scan_errors=`）。
 
 `download-via-terminal` 在 `materialize_policy` 是 `off` 或 `default` 時使用：Claude 的程序讀不了，Terminal.app 新開的視窗裡量到過 `on`。
 
-- 檢查路徑與剩餘空間的方式與 `download` 相同（結束碼 1、4）；沒有僅線上的檔就印 `online_only=0`，不開 Terminal。
+- 檢查路徑與剩餘空間的方式與 `download` 相同（結束碼 1、4、7）；沒有僅線上的檔就印 `online_only=0`，不開 Terminal。
+- 執行目錄放在 `$TMPDIR` 的實體絕對路徑底下。那個資料夾屬於別的帳號、或別的帳號可寫又沒有 sticky bit、或路徑有字母數字與 `/._-` 以外的字元時，不開 Terminal，結束碼 1。
 - 在 `$TMPDIR` 底下建一個執行目錄 `mac-dropbox-dl.XXXXXX`，用 `osascript` 叫 Terminal 開新視窗跑裡面的 runner，自己立刻返回並印 `run_dir=`。AppleScript 是固定的文字，路徑只以參數傳入、用 `quoted form of` 引號化，檔名不會變成 AppleScript 或 shell 的原始碼；視窗裡只顯示啟動 runner 的那一行，檔名寫在執行目錄的輸出檔裡。
 - 第一次用時 macOS 會問是否允許控制 Terminal（系統設定的「隱私權與安全性 > 自動化」）。`osascript` 失敗，或 `DROPBOX_FIX_OSA_WAIT` 秒（預設 60）內沒回應，結束碼 6。
-- `terminal-result <執行目錄> [秒數]` 讀結果，最多等那麼多秒：印 `started=`、`finished=`，跑完時另印 `exit_code=` 與 `download` 的完整輸出，並刪掉執行目錄。
+- `terminal-result <執行目錄> [秒數]` 讀結果，最多等那麼多秒：印 `started=`、`finished=`，跑完時另印 `exit_code=` 與 `download` 的完整輸出，刪掉它自己寫的檔再刪目錄。只接受名稱正確、不是捷徑、屬於你、有標記檔的執行目錄；結果讀不到時留著目錄，結束碼 1。
 
 其餘子命令不改動任何設定。`probe` 會啟動 `fileproviderctl dump`，讀到需要的欄位就把它結束掉：domain 正常時這份 dump 有上百萬行。
 
@@ -217,7 +219,7 @@ plugin/scripts/dropbox-fix.sh validate
 | `local-status` 分得出本機與僅線上的檔 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：設為僅供線上存取的 5 個檔量到 `online_only=5`；當時還沒有 `materialize_policy`，那一次的 policy 沒量 |
 | `download` 在真的 Dropbox 資料夾上下載 | 已實測一次：5 個檔、200 MB，712 秒，結束碼 0，沒有留下讀取程序；大檔第一輪 300 秒被停、第二輪 1 秒讀完；當時還沒有 `materialize_policy`，policy 沒量 |
 | `cp -p` 帶著原檔的 Dropbox 屬性複製 | 已實測一次：90 秒內 Dropbox 換上副本自己的屬性，沒有衝突的複本；副本有沒有出現在 dropbox.com 沒在網頁上核對 |
-| `local-status`、`download`、`download-via-terminal`、`terminal-result` 的輸出、結束碼、空間檢查、逾時、重試與停止規則；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 194 項、`tests/test_skill_use.sh` 75 項）；測試不開真的 Terminal |
+| `local-status`、`download`、`download-via-terminal`、`terminal-result` 的輸出、結束碼、空間檢查、逾時、重試與停止規則；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 228 項、`tests/test_skill_use.sh` 83 項）；測試不開真的 Terminal |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次：之後沒有殘留的讀取程序 |
 | 沒有設為離線存取的資料夾，下載後會被系統回收成僅線上 | 觀察到一次（macOS 27.3、Dropbox 281.3.5375）：2026-11-14 全部下載的資料夾，2026-11-18 量到 148 個檔裡 143 個回到僅線上 |
 | 離線時 `download` 停得下來；「設為離線存取」之後檔案還會不會被回收 | 未驗證（追蹤在 #3） |

@@ -108,6 +108,7 @@ dropbox-fix.sh download PATH
 | 2 | 還有檔案是僅線上，輸出逐一列出 `online_only_file=` | 把清單給使用者看，不要對這些檔案做原本的工作；輸出有 `stopped=fast_failures` 時見下面的說明，不要重跑 |
 | 4 | 剩餘空間不夠，一個檔都沒讀 | 見 Step 2 |
 | 5 | `materialize_policy` 是 `off` 或 `default`：這個程序下載不了檔案，一個檔都沒讀 | 見 Step 2 的第二點，改用 `download-via-terminal`（下一節） |
+| 7 | 讀不到路徑底下的每一個檔（有子資料夾列不出來，或有檔案的 flags 讀不到），一個檔都沒讀 | 把 stderr 的原因告訴使用者；`local-status` 的 `scan_errors=` 是同一件事。不要對這個路徑做原本的工作，請使用者看是哪個子資料夾的權限 |
 | 1 | 路徑錯誤 | 見 Step 1 |
 
 stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>: <路徑>`，讀完印 `done in`、`failed after` 或 `stopped after` 加秒數，長時間沒有結果時可以看出卡在哪個檔。
@@ -126,22 +127,38 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 dropbox-fix.sh download-via-terminal PATH
 ```
 
-它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，自己立刻返回，印出 `run_dir=<執行目錄>`。路徑不會寫進 AppleScript 或視窗裡的指令。結束碼：0 已交給 Terminal；`online_only=0` 時什麼都不開、結束碼 0；4 空間不夠，沒開 Terminal；6 叫不動 Terminal（`osascript` 失敗，或 60 秒內沒回應，常見原因是 macOS 在問是否允許控制 Terminal；這時仍會印 `run_dir=`）；1 路徑錯誤。
+它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，自己立刻返回，印出 `run_dir=<執行目錄>`。路徑不會寫進 AppleScript 或視窗裡的指令；視窗的 `$TMPDIR` 與 Claude 這邊的環境變數不會傳過去，每個檔的讀取上限是預設的 300 秒。結束碼：
 
-接著讀結果，每次最多等 SECONDS 秒（建議 120，Bash 工具一次呼叫有時間上限）：
+| 結束碼 | 意思 | 接下來 |
+|---|---|---|
+| 0，印 `run_dir=` | 已交給 Terminal | 用 `terminal-result` 讀結果（下面） |
+| 0，印 `online_only=0` | 沒有僅線上的檔，什麼都沒開 | 跑 `local-status` 確認，進 Step 4 |
+| 4 | 空間不夠，沒開 Terminal | 見 Step 2 |
+| 6，沒有印 `run_dir=` | 叫不動 Terminal（`osascript` 失敗，常見原因是沒有允許控制 Terminal） | 〈交給使用者在 Finder 下載〉第 1 種 |
+| 6，有印 `run_dir=` | `osascript` 60 秒內沒回應而被停掉（可能是 macOS 在問是否允許控制 Terminal），Terminal 仍可能開始跑 | 不要再叫一次，也還不要交給 Finder：先用 `terminal-result` 讀這個 `run_dir`，等它開始 |
+| 7 | 讀不到路徑底下的每一個檔，沒開 Terminal | 同上一節結束碼 7 |
+| 1 | 路徑錯誤，或暫存資料夾不安全（別的帳號能改、或路徑有字母數字與 `/._-` 以外的字元），沒開 Terminal | 把 stderr 的原因告訴使用者 |
+| 64 | 用法錯誤 | 檢查指令 |
+
+讀結果，每次最多等 SECONDS 秒（建議 120，Bash 工具一次呼叫有時間上限）：
 
 ```bash
 dropbox-fix.sh terminal-result RUN_DIR 120
 ```
 
-印出 `started=yes|no`、`finished=yes|no`；跑完時另印 `exit_code=<n>` 與 `download` 的完整輸出（結束碼與上一節的表相同），並刪掉執行目錄。還沒跑完就再呼叫一次；每個檔最多讀 300 秒，檔案多時要等比較久。
+印出 `started=yes|no`、`finished=yes|no`；跑完時另印 `exit_code=<n>` 與 `download` 的完整輸出（結束碼與上一節的表相同），並刪掉執行目錄。結束碼 1 是執行目錄不對、或結果讀不到（目錄留著），把 stderr 告訴使用者。
 
-跑完之後：
+還沒跑完就再呼叫一次，有兩個上限：
 
-- `exit_code=0`：再跑一次 `local-status` 確認 `online_only=0`，進 Step 4。
-- `exit_code=2`：先跑一次 `local-status`。讀取逾時或失敗之後檔案仍可能自己下載完（2026-12-05 看過一次）；仍有僅線上的檔，就用同一個同意再跑一次 `download-via-terminal`（第二輪常常很快，見上一節的逾時說明）。
-- 輸出有 `stopped=timeouts` 時，照上一節 `stopped=timeouts` 的說明。
-- 輸出有 `stopped=fast_failures` 時，Terminal 視窗裡的讀取也被拒絕了：不要再跑 `download-via-terminal`，照上一節請使用者看 Dropbox 本身（選單列圖示、暫停、重新登入、重開 Dropbox）；Claude 這邊的 `local-status` 量到的是 Claude 自己的 policy，不是那個視窗的，不用來判斷這件事。
+- `started=no`：最多等 2 分鐘（呼叫一次 `terminal-result RUN_DIR 120`）。仍是 `started=no`，就是〈交給使用者在 Finder 下載〉第 2 種。
+- `started=yes`、`finished=no`：最多等「僅線上檔數 × 300 秒，再加 5 分鐘」。超過就停止等待，告訴使用者 Terminal 那個視窗還沒跑完、執行目錄在哪裡，由他決定繼續等或改用 Finder；Claude 不自己開始 Finder 那一步。
+
+跑完之後依第幾次處理。輸出裡的 `stopped=timeouts`、`stopped=fast_failures` 只當作告訴使用者的診斷，不改變下面的次數：
+
+- 第一次跑完（不論 `exit_code` 是 0 或 2）：跑 `local-status`。`online_only=0` 就進 Step 4。仍有僅線上的檔，就用同一個同意再跑第二次 `download-via-terminal`：讀取逾時或失敗之後檔案仍可能自己下載完（2026-12-05 看過一次），2026-11-14 也看過一次大檔第二輪 1 秒就讀完。
+- 第二次跑完：跑 `local-status`。`online_only=0` 就進 Step 4；仍有僅線上的檔，就是〈交給使用者在 Finder 下載〉第 4 種。輸出有 `stopped=fast_failures` 時，另外請使用者看 Dropbox 本身（選單列圖示、暫停、重新登入、重開 Dropbox）。
+- `exit_code=5`：那個視窗的 policy 也是 `off` 或 `default`，是〈交給使用者在 Finder 下載〉第 3 種，不跑第二次。
+- `exit_code=7`、`exit_code=4`：同上一節的結束碼表，不跑第二次。
 
 ### 交給使用者在 Finder 下載：只有這四種情況
 
@@ -149,8 +166,8 @@ dropbox-fix.sh terminal-result RUN_DIR 120
 
 | # | 情況 |
 |---|---|
-| 1 | `download-via-terminal` 結束碼 6（叫不動 Terminal）。告訴使用者原因；他允許 Claude 控制 Terminal 之後可以再試一次 |
-| 2 | `terminal-result` 等過之後仍是 `started=no`（Terminal 沒有開始跑）。執行目錄留著，不刪 |
+| 1 | `download-via-terminal` 結束碼 6，而且沒有印 `run_dir=`（叫不動 Terminal）。告訴使用者原因；他允許 Claude 控制 Terminal 之後可以再試一次 |
+| 2 | `terminal-result` 等過 2 分鐘之後仍是 `started=no`（包括結束碼 6 但有印 `run_dir=` 的那一次）。執行目錄留著不刪，並告訴使用者 Terminal 之後仍可能開始跑 |
 | 3 | Terminal 裡的下載回 `exit_code=5`（那個視窗的 policy 也是 `off` 或 `default`） |
 | 4 | 第二次 `download-via-terminal` 之後仍有僅線上的檔（回 `exit_code=2`，或 `local-status` 量到 `online_only` 大於 0） |
 

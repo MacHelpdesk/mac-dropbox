@@ -91,8 +91,8 @@ assert_has   "lists: terminal-result done directly"  "dropbox-fix.sh terminal-re
 assert_lacks "lists: terminal-result not asked first" "dropbox-fix.sh terminal-result" "$(section "$ASK")"
 assert_has   "lists: download-via-terminal asked first" "dropbox-fix.sh download-via-terminal" "$(section "$ASK")"
 assert_lacks "lists: download-via-terminal not done directly" "download-via-terminal" "$(section "$DIRECT")"
-assert_lacks "lists: download not done directly"     "dropbox-fix.sh download"     "$(section "$DIRECT")"
-assert_has   "lists: download asked first"           "dropbox-fix.sh download"     "$(section "$ASK")"
+assert_lacks "lists: download not done directly"     "dropbox-fix.sh download PATH" "$(section "$DIRECT")"
+assert_has   "lists: download asked first"           "dropbox-fix.sh download PATH" "$(section "$ASK")"
 assert_lacks "lists: local-status not asked first"   "dropbox-fix.sh local-status" "$(section "$ASK")"
 assert_has   "lists: Make Available Offline by the user" "設為離線存取"            "$(section "$USER_ONLY")"
 assert_lacks "lists: no subcommand in the user list" "dropbox-fix.sh"              "$(section "$USER_ONLY")"
@@ -166,12 +166,21 @@ assert_has "fall-back: not extended by analogy" "不得依性質相似類推" "$
 fbrows="$(rows "$fb")"
 assert_eq  "fall-back: exactly four rows" 4 "$(printf '%s\n' "$fbrows" | grep -c .)"
 assert_has "fall-back: row 1 is exit 6"         "結束碼 6"    "$(printf '%s\n' "$fbrows" | sed -n 1p)"
+assert_has "fall-back: row 1 is without run_dir" "run_dir"   "$(printf '%s\n' "$fbrows" | sed -n 1p)"
 assert_has "fall-back: row 2 is started=no"     "started=no"  "$(printf '%s\n' "$fbrows" | sed -n 2p)"
 assert_has "fall-back: row 3 is exit_code=5"    "exit_code=5" "$(printf '%s\n' "$fbrows" | sed -n 3p)"
 assert_has "fall-back: row 4 is exit_code=2"    "exit_code=2" "$(printf '%s\n' "$fbrows" | sed -n 4p)"
 assert_has "fall-back: names the Finder offline step" "設為離線存取" "$fb"
+# spec-example: dropbox-use-skill / attempts are counted
+term="$(section "### 在 Terminal.app 的視窗裡下載")"
+for k in "第一次" "第二次"; do assert_has "attempts: the Terminal section names $k" "$k" "$term"; done
+for k in "DROPBOX_FIX_READ_WAIT" "常常" '不要再跑 `download-via-terminal`'; do assert_lacks "attempts: the Terminal section has no $k" "$k" "$term"; done
+assert_eq "attempts: the download exit-code table has a row for 7" 1 \
+  "$(rows "$(section "### 在 Claude 的程序裡下載")" | grep -c '^| 7 |')"
 # spec-example: dropbox-use-skill / Terminal row wording
-trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal')"
+assert_eq "verification: exactly one row holds the Terminal measurement" 1 \
+  "$(rows "$(section "## 驗證到哪裡")" | grep -c '282.3.8974')"
+trow="$(rows "$(section "## 驗證到哪裡")" | grep '282.3.8974')"
 for k in "2026-12-05" "282.3.8974" "tmux" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / measured wording only
