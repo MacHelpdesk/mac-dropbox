@@ -74,7 +74,8 @@ plugin/scripts/dropbox-fix.sh show <id>  # 一筆的完整內容
 plugin/scripts/dropbox-fix.sh validate   # 檢查知識庫與你自己的條目
 
 plugin/scripts/dropbox-fix.sh local-status <路徑>     # 路徑底下幾個檔、幾個僅線上、要下載多少、剩多少空間、能不能下載
-plugin/scripts/dropbox-fix.sh terminal-result <執行目錄> [秒數]   # download-via-terminal 那次跑完沒有、結束碼與輸出
+plugin/scripts/dropbox-fix.sh terminal-result <run id> [秒數]   # download-via-terminal 那次跑完沒有、結束碼與輸出
+plugin/scripts/dropbox-fix.sh terminal-cancel <run id>          # 取消還沒開始的那次執行
 
 plugin/scripts/dropbox-fix.sh restart-fileproviderd   # 會改動東西，見下一節
 plugin/scripts/dropbox-fix.sh download <路徑>         # 會下載檔案，見下一節
@@ -132,7 +133,7 @@ total_indexable=1283295
 - **寫入的東西。** 每個 session 最多三個空的記號檔，放在 Claude Code 給這個 plugin 的資料目錄（`CLAUDE_PLUGIN_DATA`）底下的 `hints/`，檔名是 session 的代號。hook 不會刪這些檔：記號在，同一個 session 才不會被擋第二次，隔多久接回來都一樣。想清掉可以自己刪 `hints/` 資料夾，影響只是進行中的 session 可能再被告知一次。Claude Code 沒有提供這個資料目錄時，hook 什麼都不做。hook 不讀你的檔案內容，不連網路；為了認出捷徑，它會查家目錄底下、指令裡寫到的路徑指向哪裡（只查路徑，不讀內容）。
 - 詞表、動詞與路徑的寫法是封閉列舉，在 `plugin/scripts/hint.js` 開頭；動詞清單另外寫在 `plugin/scripts/skill-hint.sh` 的粗篩裡，兩處要一致（測試會檢查）。不想要這兩個 hook，目前的做法是停用這個 plugin，兩個 skill 也會一起停用。只關掉這個 plugin 的 hook、留下 skill 的做法，沒有驗證過。
 
-## 會改動東西的三個子命令
+## 會改動東西的子命令
 
 `restart-fileproviderd` 對目前使用者的 `fileproviderd` 送結束訊號，等 launchd 啟動新的。iCloud 雲碟、Google Drive、OneDrive 這些同一個 daemon 管的雲端資料夾會跟著中斷幾秒再重連。它不動任何資料庫檔，也不動 Dropbox 的帳號連結。
 
@@ -143,15 +144,18 @@ total_indexable=1283295
 - 每個檔讀 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒讀完就停掉這次讀取。實測一次：200 MB 的檔第一輪被停掉之後，第二輪 1 秒就讀完。
 - 上一輪有檔案下載成功才跑下一輪，最多三輪；連續三個檔逾時就停（`stopped=timeouts`），這通常是沒有網路。
 - 結束時還是僅線上的檔逐一列成 `online_only_file=`，結束碼 2；stderr 每讀一個檔印一行進度。
-- 路徑底下有子資料夾列不出來、或有檔案的 flags 讀不到時，一個檔都不讀，結束碼 7（0.9.0 起；`local-status` 這時多印 `scan_errors=`）。
+- 路徑底下有子資料夾列不出來、列檔或排序失敗、或有檔案的 flags 讀不到時，一個檔都不讀，結束碼 7（0.9.0 起；`local-status` 這時多印 `scan_errors=`）。
+- 一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（預設 0，`dropbox-use` 一律帶 180）。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對；變了就不再讀，印 `stopped=fileproviderd_restarted`，結束碼 2（0.9.0 起；2026-12-05 連續讀檔時 `fileproviderd` 自己結束過一次，#34）。
 
 `download-via-terminal` 在 `materialize_policy` 是 `off` 或 `default` 時使用：Claude 的程序讀不了，Terminal.app 新開的視窗裡量到過 `on`。
 
 - 檢查路徑與剩餘空間的方式與 `download` 相同（結束碼 1、4、7）；沒有僅線上的檔就印 `online_only=0`，不開 Terminal。
-- 執行目錄放在 `$TMPDIR` 的實體絕對路徑底下。那個資料夾屬於別的帳號、或別的帳號可寫又沒有 sticky bit、或路徑有字母數字與 `/._-` 以外的字元時，不開 Terminal，結束碼 1。
-- 在 `$TMPDIR` 底下建一個執行目錄 `mac-dropbox-dl.XXXXXX`，用 `osascript` 叫 Terminal 開新視窗跑裡面的 runner，自己立刻返回並印 `run_dir=`。AppleScript 是固定的文字，路徑只以參數傳入、用 `quoted form of` 引號化，檔名不會變成 AppleScript 或 shell 的原始碼；視窗裡只顯示啟動 runner 的那一行，檔名寫在執行目錄的輸出檔裡。
-- 第一次用時 macOS 會問是否允許控制 Terminal（系統設定的「隱私權與安全性 > 自動化」）。`osascript` 失敗，或 `DROPBOX_FIX_OSA_WAIT` 秒（預設 60）內沒回應，結束碼 6。
-- `terminal-result <執行目錄> [秒數]` 讀結果，最多等那麼多秒：印 `started=`、`finished=`，跑完時另印 `exit_code=` 與 `download` 的完整輸出，刪掉它自己寫的檔再刪目錄。只接受名稱正確、不是捷徑、屬於你、有標記檔的執行目錄；結果讀不到時留著目錄，結束碼 1。
+- 執行目錄放在 `~/.local/state/mac-dropbox/runs/<run id>`（沒有就建立，權限 700）。從 `/` 到那裡的每一層資料夾，只要有一層屬於別的帳號（root 除外）、別的帳號可寫又沒有 sticky bit、或有允許寫入的 ACL，或路徑有字母數字與 `/._-` 以外的字元，就不開 Terminal，結束碼 1。
+- 建一個以 8 個英數字為名的執行目錄（權限 700），交給 runner 的路徑、停頓秒數，以及當下 `dropbox-fix.sh` 與 `iopolicy.js` 的複本都寫成唯讀檔（複本要先通過 `bash -n`，否則不開 Terminal、結束碼 1），用 `osascript` 叫 Terminal 開新視窗跑裡面的 runner，自己立刻返回並印 `run_id=`。AppleScript 是固定的文字，路徑只以參數傳入、用 `quoted form of` 引號化，檔名不會變成 AppleScript 或 shell 的原始碼；視窗裡只顯示啟動 runner 的那一行，檔名寫在執行目錄的輸出檔裡。
+- runner 一開始先建立符號連結 `claim`（指向 `runner`）佔住這次執行，已經有 `claim` 就什麼都不做；接著確認執行目錄屬於你、權限 700，兩個複本是一般檔、不是捷徑、屬於你、別的帳號不能寫。任一項不符就不讀，結束碼記成 8。runner 跑的是執行目錄裡的複本，下載途中改了或更新了 plugin 也不會影響它（2026-12-05 看過一次：從工作樹跑的下載中途腳本被改寫，檔案都下載完了，結束碼卻因 bash 讀到改寫後的內容而報錯）。視窗裡的下載一次一個檔、檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（預設 180）。
+- 第一次用時 macOS 會問是否允許控制 Terminal（系統設定的「隱私權與安全性 > 自動化」）。`osascript` 失敗時，先試著把這次執行標成取消：成功就刪掉執行目錄、結束碼 6、不印 `run_id=`；runner 已經佔住就照常印 `run_id=`。`DROPBOX_FIX_OSA_WAIT` 秒（預設 60）內沒回應，結束碼 6，印 `run_id=`（Terminal 之後仍可能開始）。
+- `terminal-result <run id> [秒數]` 讀結果，最多等那麼多秒：印 `started=`、`finished=`，跑完時另印 `exit_code=`、一行 `--- download output ---` 與 `download` 的完整輸出，刪掉它自己寫的檔再刪目錄。run id 不是 8 個英數字是用法錯誤（64）；目錄是捷徑、不屬於你、權限不是 700、沒有標記檔、或結果讀不到時，不刪任何東西，結束碼 1。
+- `terminal-cancel <run id>` 取消還沒開始的那次執行：建立指向 `cancel` 的 `claim`，成功就刪掉執行目錄、印 `cancelled=yes`，之後 Terminal 才開始也不會讀任何檔；runner 已經佔住時印 `cancelled=no`、`started=yes`，目錄留著。建立 `claim` 是原子動作，取消與開始只會有一個成功。
 
 其餘子命令不改動任何設定。`probe` 會啟動 `fileproviderctl dump`，讀到需要的欄位就把它結束掉：domain 正常時這份 dump 有上百萬行。
 
@@ -219,18 +223,18 @@ plugin/scripts/dropbox-fix.sh validate
 | `local-status` 分得出本機與僅線上的檔 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：設為僅供線上存取的 5 個檔量到 `online_only=5`；當時還沒有 `materialize_policy`，那一次的 policy 沒量 |
 | `download` 在真的 Dropbox 資料夾上下載 | 已實測一次：5 個檔、200 MB，712 秒，結束碼 0，沒有留下讀取程序；大檔第一輪 300 秒被停、第二輪 1 秒讀完；當時還沒有 `materialize_policy`，policy 沒量 |
 | `cp -p` 帶著原檔的 Dropbox 屬性複製 | 已實測一次：90 秒內 Dropbox 換上副本自己的屬性，沒有衝突的複本；副本有沒有出現在 dropbox.com 沒在網頁上核對 |
-| `local-status`、`download`、`download-via-terminal`、`terminal-result` 的輸出、結束碼、空間檢查、逾時、重試與停止規則；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 228 項、`tests/test_skill_use.sh` 83 項）；測試不開真的 Terminal |
+| `local-status`、`download`、`download-via-terminal`、`terminal-result`、`terminal-cancel` 的輸出、結束碼、空間檢查、逾時、重試、停頓與停止規則（含 `fileproviderd` 重啟就停）；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 267 項、`tests/test_skill_use.sh` 94 項）；測試不開真的 Terminal |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次：之後沒有殘留的讀取程序 |
 | 沒有設為離線存取的資料夾，下載後會被系統回收成僅線上 | 觀察到一次（macOS 27.3、Dropbox 281.3.5375）：2026-11-14 全部下載的資料夾，2026-11-18 量到 148 個檔裡 143 個回到僅線上 |
 | 離線時 `download` 停得下來；「設為離線存取」之後檔案還會不會被回收 | 未驗證（追蹤在 #3） |
 | 讀取被拒絕時 `download` 連續三個快速失敗就停（`stopped=fast_failures`，實際約三秒內；原因沒有判定） | 只在測試裡驗過；`on` 的程序上沒有實測（#6） |
 | 從 Claude Code 的 Bash 工具讀僅線上的檔立刻回 `Resource deadlock avoided`，`download` 每個檔約 1 秒失敗 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：直接讀取在兩個 session 各一次，`download` 每檔約 1 秒失敗只在第一個 session 量過。更早一次（2026-11-18、Dropbox 281.3.5375）看到的是讀取逾時與讀取錯誤，沒有看到這個錯誤，也沒量 policy |
 | Claude Code 的 Bash 工具與 launchd 起的一般程序，`materialize_policy` 都是 `off`；`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：policy 在 Claude Code 的 shell 兩個 session、launchd 起的程序一次；一個第三方終端機 App 裡的 shell 也是 `off`；Terminal.app 新開的視窗是 `on`（2026-12-02 量一次）；結束碼 5 一次。`on` 的程序讀取能不能下載完未驗證 |
-| 在 Terminal.app 的視窗裡下載 | 實測一次（macOS 27.3、Dropbox 282.3.8974，2026-12-05，用手寫的 script 以同樣方式叫 Terminal，不是用 0.9.0 的子命令）：`osascript` 叫 Terminal 開的視窗是 `on`，Claude Code 開的 tmux 裡是 `off`；在視窗裡跑 `download`，兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB，一個約 0.5 MB 的檔讀了 127 秒失敗、之後變成本機的；還沒讀的檔是 0 區塊。讀取不再立刻被拒，但能不能下載完，未驗證 |
-| `download-via-terminal`、`terminal-result` 在真的 Terminal 與 Dropbox 上 | 未驗證：只有 AppleScript 編譯過、`osascript -` 對含單引號路徑的引號化實測過 |
+| 在 Terminal.app 的視窗裡下載 | 實測兩次（macOS 27.3、Dropbox 282.3.8974，2026-12-05），都不是用 0.9.0 的子命令：`osascript` 叫 Terminal 開的視窗是 `on`，Claude Code 開的 tmux 裡是 `off`。第一次在一個視窗連續讀檔：兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB，一個約 0.5 MB 的檔讀了 127 秒失敗、之後變成本機的，沒有一個讀取在上限內讀完；18:40 `fileproviderd` 自己結束（#34）。第二次 18:59 到 19:24，一個視窗只讀一個檔、檔與檔之間停 180 秒：剩下的五個檔全部下載完，`fileproviderd` 的 pid 沒變。停頓是不是讀得完的原因，只有這一次，未驗證 |
+| `download-via-terminal`、`terminal-result`、`terminal-cancel` 在真的 Terminal 與 Dropbox 上 | 未驗證：只有 AppleScript 編譯過、`osascript -` 對含單引號路徑的引號化實測過 |
 | `materialize_policy=off` 時，在 Finder「設為離線存取」能把檔案下載下來 | 未驗證 |
 | 程序自己把 policy 改成 `on` 再讀；從 launchd 另起一個程序讀；交給 `open` 由 App 開檔 | 都試過一次（2026-12-01），這一版都不用。第一種：讀取卡住約 4 分鐘沒下載完，當天 Dropbox 本身也慢，原因沒查出。第二種：回 `Operation not permitted`。第三種（交給 LaunchServices 由 App 開檔）：第一個僅線上檔約 2 分鐘內可讀，第二個在 10 分鐘以上之後那次量測時已下載、中間沒量，是不是 App 開檔觸發的沒有確定；會在使用者的桌面開 App |
-| hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 146 項） |
+| hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 147 項） |
 | hook 在真的 Claude Code 裡：`UserPromptSubmit` 的說明送到模型；`PreToolUse` 在指令執行前擋下，同一個 session 第二次照常執行 | 已實測（Claude Code 2.1.327、macOS 27.3，`claude -p --plugin-dir plugin`，2026-11-18 與 11-19）：說明送到 2 次；擋下 5 次，每次重送都照常執行。兩個情境在最後的程式上各重跑過一次 |
 | 模型收到 hook 的說明之後載入對應的 skill | 已實測，次數很少（同上的版本，模型是 Sonnet）：訊息情境 2 次中 2 次載入 `dropbox-fix`，但訊息本身就提到 Dropbox 不同步，分不出是不是說明的作用；用現在的說明文字，3 次中 3 次先載入 `dropbox-use` 再跑 `local-status`（備份整個資料夾 1 次、複製單一路徑 2 次）。hook 不保證模型一定載入 |
 | 從 marketplace 安裝後的 hook、subagent 裡的 hook、工作目錄在 Dropbox 資料夾裡的實際 session | 未驗證 |

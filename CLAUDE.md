@@ -74,20 +74,21 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 | `plugin/scripts/dropbox-fix.sh` `probe`／`match`／`list`／`show`／`validate` | 量測、比對、讀知識庫 | 不會 |
 | `plugin/scripts/dropbox-fix.sh restart-fileproviderd` | 對目前使用者的 `fileproviderd` 送結束訊號，等新的出現 | 會：所有雲端資料夾短暫重連 |
 | `plugin/scripts/dropbox-fix.sh local-status PATH` | Dropbox 資料夾裡的檔數、僅線上的檔數與大小、剩餘空間、`materialize_policy` | 不會 |
-| `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載；`materialize_policy` 是 `off` 或 `default` 時不讀，結束碼 5 | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
-| `plugin/scripts/dropbox-fix.sh download-via-terminal PATH` | 在 `$TMPDIR` 建執行目錄，用 `osascript` 叫 Terminal.app 開新視窗跑 `download`，立刻返回並印 `run_dir=`；AppleScript 是固定文字，路徑只以參數傳入；暫存資料夾別的帳號能改或路徑有安全字元以外的字元時拒絕（1）；讀不到每個檔時 7；`osascript` 失敗或逾時結束碼 6 | 會：在使用者桌面開一個 Terminal 視窗，該視窗下載檔案 |
-| `plugin/scripts/dropbox-fix.sh terminal-result RUN_DIR [SECONDS]` | 讀那個執行目錄（只接受名稱正確、不是捷徑、屬於目前使用者、有標記檔的）：`started=`、`finished=`、`exit_code=` 與輸出；跑完就刪掉它寫的檔再 `rmdir` | 會：刪掉它讀完的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載；`materialize_policy` 是 `off` 或 `default` 時不讀，結束碼 5；檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒，`fileproviderd` 的 pid 變了就停（`stopped=fileproviderd_restarted`，2） | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
+| `plugin/scripts/dropbox-fix.sh download-via-terminal PATH` | 在 `~/.local/state/mac-dropbox/runs/<run id>` 建執行目錄（700，交接檔與 `dropbox-fix.sh`、`iopolicy.js` 的複本唯讀；複本要通過 `bash -n`），用 `osascript` 叫 Terminal.app 開新視窗跑 `download`（檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒，預設 180），立刻返回並印 `run_id=`；AppleScript 是固定文字，路徑只以參數傳入；從 `/` 到執行目錄有一層別的帳號能改、或路徑有安全字元以外的字元時拒絕（1）；讀不到每個檔時 7；`osascript` 失敗或逾時結束碼 6。runner 先以 `claim` 符號連結佔住執行，再檢查目錄與複本，不符就記成 8；跑的是複本，改 plugin 不影響進行中的下載 | 會：在使用者桌面開一個 Terminal 視窗，該視窗下載檔案 |
+| `plugin/scripts/dropbox-fix.sh terminal-result RUN_ID [SECONDS]` | 讀那次執行（只接受 8 個英數字的 run id，目錄不是捷徑、屬於目前使用者、700、有標記檔）：`started=`、`finished=`、`exit_code=`、`--- download output ---` 與輸出；跑完就刪掉它寫的檔再 `rmdir` | 會：刪掉它讀完的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh terminal-cancel RUN_ID` | 以指向 `cancel` 的 `claim` 取消還沒開始的執行：成功就刪目錄、印 `cancelled=yes`；runner 已佔住時印 `cancelled=no`、`started=yes` | 會：刪掉被取消的執行目錄 |
 | `plugin/scripts/kb.js` | 由 `dropbox-fix.sh` 呼叫，用 `osascript -l JavaScript` 讀 JSON | 不會 |
 | `plugin/scripts/iopolicy.js` | 由 `dropbox-fix.sh` 呼叫，印出這個程序的 dataless materialization policy（`default`／`off`／`on`／`unknown`）；只讀，不呼叫 `setiopolicy_np` | 不會 |
 | `plugin/scripts/skill-hint.sh prompt`／`bash` | hook 的入口：從 stdin 讀 hook 的輸入，印出零個或一個 JSON 物件，結束碼一律是 0 | 會：在 plugin 的資料目錄寫空的記號檔；`bash` 模式每個 session 會讓一個指令被擋一次 |
 | `plugin/scripts/hint.js` | 由 `skill-hint.sh` 呼叫，解讀 hook 的輸入並判斷；詞表、動詞、路徑的封閉列舉在檔案開頭 | 不會 |
 
-測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`）與 `stat`、`df`、`dd`、`osascript`（`iopolicy.js` 照設定回答；叫 Terminal 的那一次只記錄參數與輸入，不開視窗）（`test_local.sh`），不碰真的 daemon 與 Dropbox：
+測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`）與 `stat`、`df`、`dd`、`osascript`（`iopolicy.js` 照設定回答；叫 Terminal 的那一次只記錄參數與輸入，不開視窗）、`pgrep`（照設定回答 `fileproviderd` 的 pid）（`test_local.sh`），不碰真的 daemon 與 Dropbox：
 
 ```bash
 bash tests/test_probe.sh
 bash tests/test_kb.sh
-bash tests/test_local.sh       # local-status、download、download-via-terminal、terminal-result
+bash tests/test_local.sh       # local-status、download、download-via-terminal、terminal-result、terminal-cancel
 bash tests/test_skill_use.sh   # dropbox-use 的四張表與複製標籤
 bash tests/test_hooks.sh       # hook 腳本、hooks.json、文件裡對 hook 的說明
 bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允許值、檔名，與不在工作樹時 exit 2
