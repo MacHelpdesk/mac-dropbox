@@ -51,6 +51,15 @@ rows() { # text
   printf '%s\n' "$1" | awk '/^\|/ { n++; if (n > 2) print } !/^\|/ { n = 0 }'
 }
 
+# Like section, but runs to the next level-2 heading, so a step's subsections are included.
+chapter() { # heading prefix
+  awk -v h="$1" '
+    index($0, h) == 1 { on = 1; next }
+    on && /^## / { exit }
+    on { print }
+  ' "$SKILL"
+}
+
 line_of() { # heading prefix: its line number, or 0
   awk -v h="$1" 'index($0, h) == 1 { print NR; found = 1; exit } END { if (!found) print 0 }' "$SKILL"
 }
@@ -78,6 +87,10 @@ for h in "$DIRECT" "$ASK" "$USER_ONLY" "$NEVER"; do
 done
 assert_has "lists: closed lists are not extended by analogy" "不得依性質相似類推" "$(section "## 行為界線")"
 assert_has   "lists: local-status done directly"     "dropbox-fix.sh local-status" "$(section "$DIRECT")"
+assert_has   "lists: terminal-result done directly"  "dropbox-fix.sh terminal-result" "$(section "$DIRECT")"
+assert_lacks "lists: terminal-result not asked first" "dropbox-fix.sh terminal-result" "$(section "$ASK")"
+assert_has   "lists: download-via-terminal asked first" "dropbox-fix.sh download-via-terminal" "$(section "$ASK")"
+assert_lacks "lists: download-via-terminal not done directly" "download-via-terminal" "$(section "$DIRECT")"
 assert_lacks "lists: download not done directly"     "dropbox-fix.sh download"     "$(section "$DIRECT")"
 assert_has   "lists: download asked first"           "dropbox-fix.sh download"     "$(section "$ASK")"
 assert_lacks "lists: local-status not asked first"   "dropbox-fix.sh local-status" "$(section "$ASK")"
@@ -90,11 +103,20 @@ assert_has   "lists: nucleus.sqlite3 never touched"  "nucleus.sqlite3"          
 assert_lacks "lists: no subcommand in the never list" "dropbox-fix.sh"             "$(section "$NEVER")"
 
 # spec-example: dropbox-use-skill / required mentions in the download entry
-entry="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh download')"
+entry="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh download' | grep -v 'download-via-terminal')"
 for k in online_only online_only_bytes free_bytes; do
   assert_has "download entry: names $k" "\`$k\`" "$entry"
 done
 assert_has "download entry: says files can be evicted again" "回收" "$entry"
+
+# spec-example: dropbox-use-skill / required mentions in the download-via-terminal entry
+ventry="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh download-via-terminal')"
+for k in online_only online_only_bytes free_bytes; do
+  assert_has "download-via-terminal entry: names $k" "\`$k\`" "$ventry"
+done
+for k in "回收" "Terminal" "檔名"; do
+  assert_has "download-via-terminal entry: mentions $k" "$k" "$ventry"
+done
 
 # spec-example: dropbox-use-skill / four never items
 never="$(rows "$(section "$NEVER")")"
@@ -117,26 +139,40 @@ verified="$(printf '%s\n' "$copying" | grep -E '\| verified')"
 assert_eq "copying: verified lines name the macOS and Dropbox versions" "" \
   "$(printf '%s\n' "$verified" | grep . | grep -vE 'macOS [0-9][0-9.]*.*Dropbox [0-9][0-9.]*')"
 
-# spec-example: dropbox-use-skill / off hand-off wording
 whole="$(cat "$SKILL")"
 step2="$(section "## Step 2")"
 # spec-example: dropbox-use-skill / fast-failure guidance
-step3="$(section "## Step 3")"
+step3="$(chapter "## Step 3")"
 ff="$(printf '%s\n' "$step3" | grep 'stopped=fast_failures')"
 for k in "stopped=fast_failures" "materialize_policy" "選單列"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
-# spec-example: dropbox-use-skill / Step 0 completes after the user downloads
+# spec-example: dropbox-use-skill / Step 0 completes after the download
 step0="$(section "## Step 0")"
-for k in "\`default\`" "online_only=0" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
-# spec-example: dropbox-use-skill / default is handed off like off
-assert_has "default: the off line of Step 2 names default" "materialize_policy=default" "$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
+for k in "\`default\`" "online_only=0" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
+# spec-example: dropbox-use-skill / off routes to Terminal
+offline="$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
+for k in "materialize_policy=default" "download-via-terminal" "terminal-result"; do
+  assert_has "off: the off line of Step 2 names $k" "$k" "$offline"
+done
 assert_has   "off: the skill names materialize_policy=off" "materialize_policy=off" "$whole"
-assert_has   "off: Step 2 handles materialize_policy=off"  "materialize_policy=off" "$step2"
-assert_has   "off: Step 2 gives the user the Finder offline step" "設為離線存取" \
-  "$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
 assert_eq    "off: the download exit-code table has a row for 5" 1 \
-  "$(rows "$(section "## Step 3")" | grep -c '^| 5 |')"
+  "$(rows "$(section "### 在 Claude 的程序裡下載")" | grep -c '^| 5 |')"
 assert_lacks "off: no unconditional claim that a plain read downloads" \
   "一般的讀取本來就會讓那個檔案下載" "$whole"
+# spec-example: dropbox-use-skill / the four fall-back cases
+FALLBACK="### 交給使用者在 Finder 下載"
+fb="$(section "$FALLBACK")"
+assert_has "fall-back: the heading says it is closed" "只有這四種" "$(grep -m1 "^$FALLBACK" "$SKILL")"
+assert_has "fall-back: not extended by analogy" "不得依性質相似類推" "$fb"
+fbrows="$(rows "$fb")"
+assert_eq  "fall-back: exactly four rows" 4 "$(printf '%s\n' "$fbrows" | grep -c .)"
+assert_has "fall-back: row 1 is exit 6"         "結束碼 6"    "$(printf '%s\n' "$fbrows" | sed -n 1p)"
+assert_has "fall-back: row 2 is started=no"     "started=no"  "$(printf '%s\n' "$fbrows" | sed -n 2p)"
+assert_has "fall-back: row 3 is exit_code=5"    "exit_code=5" "$(printf '%s\n' "$fbrows" | sed -n 3p)"
+assert_has "fall-back: row 4 is exit_code=2"    "exit_code=2" "$(printf '%s\n' "$fbrows" | sed -n 4p)"
+assert_has "fall-back: names the Finder offline step" "設為離線存取" "$fb"
+# spec-example: dropbox-use-skill / Terminal row wording
+trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal')"
+for k in "2026-12-05" "282.3.8974" "tmux" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / measured wording only
 README="$REPO_ROOT/README.md"

@@ -7,7 +7,7 @@ allowed-tools:
 
 # dropbox-use：在 Dropbox 資料夾裡動檔案之前，先確認它在不在這台 Mac 上
 
-Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔（僅線上）：`ls -l` 顯示完整大小，內容卻還在雲端。發出讀取的程序的 `materialize_policy` 是 `off` 時，讀取會立刻失敗（`Resource deadlock avoided`，已實測）；`default` 跟隨系統預設 `off`；是 `on` 時，`man getiopolicy_np` 只寫 ON 會讓這個程序能 materialize dataless 檔，讀取會不會下載完沒有實測。拿一批佔位檔去複製或搬移，等於邊下載邊做，中途斷線就做了一半。所以這個 skill 先量，需要時先問再下載，最後才做使用者原本要做的事。
+Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔（僅線上）：`ls -l` 顯示完整大小，內容卻還在雲端。發出讀取的程序的 `materialize_policy` 是 `off` 時，讀取會立刻失敗（`Resource deadlock avoided`，已實測）；`default` 跟隨系統預設 `off`；是 `on` 時，`man getiopolicy_np` 只寫 ON 會讓這個程序能 materialize dataless 檔，讀取會不會下載完沒有實測。Claude 的 shell 量到的是 `off`，Terminal.app 新開的視窗量到過 `on`，所以 `off`／`default` 時改在 Terminal.app 的視窗裡跑下載（見 Step 2）。拿一批佔位檔去複製或搬移，等於邊下載邊做，中途斷線就做了一半。所以這個 skill 先量，需要時先問再下載，最後才做使用者原本要做的事。
 
 **實測範圍**：見最後的〈驗證到哪裡〉。跟使用者說明時，把每一項的驗證狀態一起說出來。
 
@@ -22,34 +22,36 @@ Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔
 | 3 | 下載並再量一次 | 機械 |
 | 4 | 做使用者原本要做的事，說明複製方法的驗證狀態 | **判斷** |
 
-沒有僅線上的檔案時，第 3 個 task 標 completed 並註明「不需要下載」。`materialize_policy` 是 `off` 或 `default` 時不跑 `download`：使用者在 Finder 下載完、再跑一次 `local-status` 量到 `online_only=0`，第 3 個 task 才標 completed，並註明「由使用者下載」。
+沒有僅線上的檔案時，第 3 個 task 標 completed 並註明「不需要下載」。`materialize_policy` 是 `off` 或 `default` 時不跑 `download`，改用 `download-via-terminal`：再跑一次 `local-status` 量到 `online_only=0`，第 3 個 task 才標 completed，並註明「經 Terminal.app 下載」；落到〈交給使用者在 Finder 下載〉的情況，使用者下載完、量到 `online_only=0` 才標 completed，並註明「由使用者下載」。
 
 ## 腳本的位置
 
 - 腳本：`${CLAUDE_PLUGIN_ROOT}/scripts/dropbox-fix.sh`，與 `dropbox-fix` skill 共用。這個路徑讀不到時，改用載入本 skill 時顯示的 base directory 往上兩層的 `scripts/dropbox-fix.sh`。下文寫成 `dropbox-fix.sh <子命令>`。
-- 兩個子命令都只接受 `~/Library/CloudStorage` 底下 Dropbox 資料夾裡的路徑，其他路徑結束碼是 1。
+- `local-status`、`download`、`download-via-terminal` 都只接受 `~/Library/CloudStorage` 底下 Dropbox 資料夾裡的路徑，其他路徑結束碼是 1。`terminal-result` 只接受 `download-via-terminal` 建的執行目錄。
 
 ## 行為界線
 
 下面四張表是封閉列舉，不得依性質相似類推。
 
-### 直接做，做完回報：只有這一件
+### 直接做，做完回報：只有這兩件
 
 | # | 動作 |
 |---|---|
 | 1 | `dropbox-fix.sh local-status PATH`：只讀，不讀任何檔案的內容 |
+| 2 | `dropbox-fix.sh terminal-result RUN_DIR [SECONDS]`：讀在 Terminal.app 跑的那次下載的結果；跑完了就印出結果並刪掉執行目錄 |
 
-### 先問，使用者在這次對話同意才做：只有這一件
+### 先問，使用者在這次對話同意才做：只有這兩件
 
 | # | 動作 | 問之前要說的 |
 |---|---|---|
-| 1 | `dropbox-fix.sh download PATH` | `local-status` 量到的 `online_only`（幾個僅線上檔案）、`online_only_bytes`（總共多大）、`free_bytes`（剩餘空間）；以及下載完之後，系統之後仍可能把檔案回收成僅線上（要避免，見下一張表） |
+| 1 | `dropbox-fix.sh download PATH`（`materialize_policy` 是 `on` 或 `unknown` 時） | `local-status` 量到的 `online_only`（幾個僅線上檔案）、`online_only_bytes`（總共多大）、`free_bytes`（剩餘空間）；以及下載完之後，系統之後仍可能把檔案回收成僅線上（要避免，見下一張表） |
+| 2 | `dropbox-fix.sh download-via-terminal PATH`（`materialize_policy` 是 `off` 或 `default` 時） | 同上一列：`online_only`、`online_only_bytes`、`free_bytes`，以及下載完仍可能被系統回收成僅線上；另外說明：使用者的桌面會開一個 Terminal 視窗跑下載，視窗裡只顯示啟動那次執行的指令，檔名寫在暫存的輸出檔裡、不顯示在視窗上；跑完視窗依 Terminal 的設定關閉或留著；第一次用時 macOS 可能先問是否允許控制 Terminal |
 
 ### 只說明步驟，由使用者自己做：只有這兩件
 
 | # | 動作 | 怎麼做 |
 |---|---|---|
-| 1 | 把資料夾或檔案設為離線存取：避免下載完又被系統回收成僅線上；`local-status` 量到 `materialize_policy` 是 `off` 或 `default` 時，也靠它下載 | 在 Finder 對資料夾或檔案按右鍵，選 Dropbox 選單的「設為離線存取」（繁體中文介面的文字；同一個選單裡的「設為僅供線上存取」是反方向，會移除本機的下載） |
+| 1 | 把資料夾或檔案設為離線存取：避免下載完又被系統回收成僅線上；落到〈交給使用者在 Finder 下載〉的情況時，也靠它下載 | 在 Finder 對資料夾或檔案按右鍵，選 Dropbox 選單的「設為離線存取」（繁體中文介面的文字；同一個選單裡的「設為僅供線上存取」是反方向，會移除本機的下載） |
 | 2 | 用 App 打開檔案，可能讓檔案下載（未驗證：只在 `off` 時試過一次，下載是不是 App 觸發的沒有確定） | 在使用者自己的終端機跑 `open 檔案路徑`，或在 Finder 直接打開。會在桌面開 App，私密文件用完要關。Claude 不替使用者跑 `open`。實測一次（2026-12-01）：第一個檔約 2 分鐘內可讀，第二個是不是 App 觸發的沒有確定 |
 
 ### 不做：只有這四件
@@ -77,20 +79,24 @@ dropbox-fix.sh local-status PATH
 | `free_bytes` | PATH 所在磁碟的剩餘空間（讀不到時這一行不會出現） |
 | `materialize_policy` | 這個程序讀僅線上的檔時會不會讓 File Provider 下載：`off` 不會，讀取立刻回 `Resource deadlock avoided`（已實測）；`on` 依 `man getiopolicy_np` 讓這個程序能 materialize dataless 檔，讀取會不會下載完沒有實測；`default` 依 `man getiopolicy_np` 等同系統預設的 `off`，量過的程序沒有出現過這個值；`unknown` 是量不到 |
 
-這個值會從上層程序繼承，系統預設是 `off`（`man getiopolicy_np`）。2026-12-01 在 Claude Code 的 Bash 工具、launchd 起的一般程序與一個第三方終端機 App 裡量到的都是 `off`；2026-12-02 在 Terminal.app 新開的視窗裡量到 `on`。由什麼決定，沒有量到。
+這個值會從上層程序繼承，系統預設是 `off`（`man getiopolicy_np`）。2026-12-01 在 Claude Code 的 Bash 工具、launchd 起的一般程序與一個第三方終端機 App 裡量到的都是 `off`；2026-12-02 在 Terminal.app 新開的視窗裡量到 `on`；2026-12-05 用 `osascript` 叫 Terminal 開的視窗也是 `on`，Claude Code 開的 tmux 裡是 `off`（tmux 繼承啟動它的程序）。由什麼決定，沒有量到。
 
 結束碼 1：路徑不存在，或不在 Dropbox 資料夾裡。把 stderr 的原因告訴使用者，停在這裡。
 
 ## Step 2：說明，要下載就先問
 
 - `online_only=0`：檔案都在這台 Mac 上，不需要下載，直接進 Step 4。
-- `online_only` 大於 0 而且 `materialize_policy=off` 或 `materialize_policy=default`：這個程序下載不了任何檔案（`default` 跟隨系統預設 `off`），`download` 會拒絕（結束碼 5），不要跑它，也不要試別的讀法。這一點先於空間：空間也不夠時，結束碼仍是 5。照〈只說明步驟，由使用者自己做〉請使用者在 Finder 對那些檔案或資料夾選「設為離線存取」（或自己用 App 打開，這個做法未驗證），等他說下載完了，再跑一次 `local-status`，`online_only=0` 才進 Step 4。
+- `online_only` 大於 0 而且 `materialize_policy=off` 或 `materialize_policy=default`：Claude 這個程序下載不了任何檔案（`default` 跟隨系統預設 `off`），`download` 會拒絕（結束碼 5），不要跑它，也不要試別的讀法；改照〈行為界線〉先問，同意後跑 `download-via-terminal`，用 `terminal-result` 讀結果，再跑一次 `local-status`（見 Step 3）。只有落到〈交給使用者在 Finder 下載〉的四種情況，才請使用者在 Finder 對那些檔案或資料夾選「設為離線存取」，等他說下載完了，再跑一次 `local-status`，`online_only=0` 才進 Step 4。
 - `free_bytes` 小於 `online_only_bytes`：空間不夠，`download` 會拒絕（結束碼 4）。告訴使用者兩個數字，請他先清出空間，或縮小 PATH。
 - 其餘情況，使用者原本的工作要讀取、複製或搬移這些檔案時，照〈行為界線〉先問。
 
 只讀一兩個檔案時，只有 `materialize_policy` 是 `on`，一般的讀取才可能讓那個檔案下載（`on` 時能不能下載完未驗證）；是 `off` 或 `default` 時照上面第二點處理。
 
 ## Step 3：下載並再量一次
+
+`materialize_policy` 是 `on` 或 `unknown` 時用 `download`（下一節）；是 `off` 或 `default` 時用 `download-via-terminal`（再下一節）。
+
+### 在 Claude 的程序裡下載：`download`
 
 ```bash
 dropbox-fix.sh download PATH
@@ -101,18 +107,52 @@ dropbox-fix.sh download PATH
 | 0 | 僅線上的檔案都下載了 | 進 Step 4 |
 | 2 | 還有檔案是僅線上，輸出逐一列出 `online_only_file=` | 把清單給使用者看，不要對這些檔案做原本的工作；輸出有 `stopped=fast_failures` 時見下面的說明，不要重跑 |
 | 4 | 剩餘空間不夠，一個檔都沒讀 | 見 Step 2 |
-| 5 | `materialize_policy` 是 `off` 或 `default`：這個程序下載不了檔案，一個檔都沒讀 | 見 Step 2 的第二點，交給使用者在 Finder 下載 |
+| 5 | `materialize_policy` 是 `off` 或 `default`：這個程序下載不了檔案，一個檔都沒讀 | 見 Step 2 的第二點，改用 `download-via-terminal`（下一節） |
 | 1 | 路徑錯誤 | 見 Step 1 |
 
 stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>: <路徑>`，讀完印 `done in`、`failed after` 或 `stopped after` 加秒數，長時間沒有結果時可以看出卡在哪個檔。
 
 逾時被停掉不一定代表下載失敗。2026-11-14 實測一次：200 MB 的檔第一輪讀到 300 秒被停掉，第二輪 1 秒就讀完，被停掉的讀取沒有讓下載從頭來過；同一輪裡，四個幾十 byte 的小檔各花了 78 到 123 秒，當時那個大檔正在下載。這兩點都只看過一次。
 
-輸出有 `stopped=fast_failures` 時，表示連續三個檔案的讀取都很快就失敗（約三秒內）、檔案仍是僅線上：讀取被拒絕，不是逾時，原因沒有判定；不要再重跑 `download`。先跑 `local-status` 看 `materialize_policy`，是 `off` 或 `default` 就照 Step 2 交給使用者下載；是 `on` 或 `unknown` 時，請使用者看 Dropbox 本身：選單列的 Dropbox 圖示有沒有錯誤、同步是不是暫停了、是不是要重新登入，必要時結束 Dropbox 再打開（只說明步驟，由使用者自己做）。這個情況在 `on` 的程序上還沒有實測（#6）。
+輸出有 `stopped=fast_failures` 時，表示連續三個檔案的讀取都很快就失敗（約三秒內）、檔案仍是僅線上：讀取被拒絕，不是逾時，原因沒有判定；不要再重跑 `download`。先跑 `local-status` 看 `materialize_policy`，是 `off` 或 `default` 就照 Step 2 改用 `download-via-terminal`；是 `on` 或 `unknown` 時，請使用者看 Dropbox 本身：選單列的 Dropbox 圖示有沒有錯誤、同步是不是暫停了、是不是要重新登入，必要時結束 Dropbox 再打開（只說明步驟，由使用者自己做）。這個情況在 `on` 的程序上還沒有實測（#6）。
 
 輸出有 `stopped=timeouts` 時，表示連續三個檔案讀取逾時就停了。最常見的原因是這台 Mac 沒有網路；網路正常時，也可能是有一個很大的檔正在下載，接下來的幾個檔都等太久。請使用者確認網路後再跑一次。每個檔案的讀取上限是 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）；網路正常但檔案很大時，可以設大一點再跑。
 
 下載完再跑一次 `local-status`，確認 `online_only=0`。
+
+### 在 Terminal.app 的視窗裡下載：`download-via-terminal`
+
+```bash
+dropbox-fix.sh download-via-terminal PATH
+```
+
+它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，自己立刻返回，印出 `run_dir=<執行目錄>`。路徑不會寫進 AppleScript 或視窗裡的指令。結束碼：0 已交給 Terminal；`online_only=0` 時什麼都不開、結束碼 0；4 空間不夠，沒開 Terminal；6 叫不動 Terminal（`osascript` 失敗，或 60 秒內沒回應，常見原因是 macOS 在問是否允許控制 Terminal；這時仍會印 `run_dir=`）；1 路徑錯誤。
+
+接著讀結果，每次最多等 SECONDS 秒（建議 120，Bash 工具一次呼叫有時間上限）：
+
+```bash
+dropbox-fix.sh terminal-result RUN_DIR 120
+```
+
+印出 `started=yes|no`、`finished=yes|no`；跑完時另印 `exit_code=<n>` 與 `download` 的完整輸出（結束碼與上一節的表相同），並刪掉執行目錄。還沒跑完就再呼叫一次；每個檔最多讀 300 秒，檔案多時要等比較久。
+
+跑完之後：
+
+- `exit_code=0`：再跑一次 `local-status` 確認 `online_only=0`，進 Step 4。
+- `exit_code=2`：先跑一次 `local-status`。讀取逾時或失敗之後檔案仍可能自己下載完（2026-12-05 看過一次）；仍有僅線上的檔，就用同一個同意再跑一次 `download-via-terminal`（第二輪常常很快，見上一節的逾時說明）。
+- 輸出有 `stopped=timeouts` 時，照上一節 `stopped=timeouts` 的說明。
+- 輸出有 `stopped=fast_failures` 時，Terminal 視窗裡的讀取也被拒絕了：不要再跑 `download-via-terminal`，照上一節請使用者看 Dropbox 本身（選單列圖示、暫停、重新登入、重開 Dropbox）；Claude 這邊的 `local-status` 量到的是 Claude 自己的 policy，不是那個視窗的，不用來判斷這件事。
+
+### 交給使用者在 Finder 下載：只有這四種情況
+
+下表是封閉列舉，不得依性質相似類推。落到任一種，就照〈只說明步驟，由使用者自己做〉第 1 列請使用者在 Finder 選「設為離線存取」，等他說下載完了再跑 `local-status`。
+
+| # | 情況 |
+|---|---|
+| 1 | `download-via-terminal` 結束碼 6（叫不動 Terminal）。告訴使用者原因；他允許 Claude 控制 Terminal 之後可以再試一次 |
+| 2 | `terminal-result` 等過之後仍是 `started=no`（Terminal 沒有開始跑）。執行目錄留著，不刪 |
+| 3 | Terminal 裡的下載回 `exit_code=5`（那個視窗的 policy 也是 `off` 或 `default`） |
+| 4 | 第二次 `download-via-terminal` 之後仍有僅線上的檔（回 `exit_code=2`，或 `local-status` 量到 `online_only` 大於 0） |
 
 ## Step 4：做使用者原本要做的事
 
@@ -139,6 +179,8 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 | 僅線上的檔案帶 `dataless` flag，`ls -l` 仍顯示完整大小 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14） |
 | 讀取檔案內容會讓 File Provider 下載它 | 已實測一次（2026-11-14）：117 個檔、約 117 MB、約 18 分鐘；當時是四個檔平行讀取，不是 `download` 子命令；當時還沒有 `materialize_policy`，那個程序的 policy 沒量 |
 | `local-status` 與 `download` 的輸出、結束碼、空間檢查、逾時、連續逾時就停 | 只在測試裡用替身指令驗過（`tests/test_local.sh`） |
+| `download-via-terminal` 與 `terminal-result` 的輸出、結束碼、AppleScript 不含路徑、執行目錄的建立與刪除 | 只在測試裡用替身 `osascript` 驗過（`tests/test_local.sh`），測試不開真的 Terminal；AppleScript 本身編譯過、`osascript -` 把含單引號的路徑正確引號化實測過（2026-12-05）；這兩個子命令在真的 Terminal 與 Dropbox 上還沒有跑過 |
+| 在 Terminal.app 的視窗裡下載（`download-via-terminal` 的做法） | 實測一次（macOS 27.3、Dropbox 282.3.8974，2026-12-05，用手寫的 script 以同樣方式叫 Terminal，不是用這個子命令）：`osascript` 叫 Terminal 開的視窗裡 `materialize_policy=on`，從 Claude Code 開的 tmux 裡是 `off`；在那個視窗跑 `download`，前兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB，一個約 0.5 MB 的檔讀了 127 秒失敗、之後檔案變成本機的；還沒讀的檔是 0 區塊。讀取不再被立刻拒絕，但能不能把檔案下載完，未驗證 |
 | `local-status` 在真的 Dropbox 資料夾上，分得出本機與僅線上 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔設為僅供線上存取後量到 `online_only=5`（當時還沒有 `materialize_policy` 這一行） |
 | `download` 在真的 Dropbox 資料夾上跑 | 已實測一次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔、200 MB，712 秒，結束碼 0；大檔第一輪 300 秒被停、第二輪 1 秒讀完；沒有留下讀取程序。當時還沒有 `materialize_policy`，那個程序的 policy 沒量 |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：`stopped after 300s`，之後沒有殘留的讀取程序 |
