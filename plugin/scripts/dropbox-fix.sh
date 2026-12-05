@@ -15,6 +15,12 @@
 #                                          download (materialize_policy), one key=value per line
 #   dropbox-fix.sh download PATH           read every online-only file under PATH so that
 #                                          File Provider downloads it, see below
+#   dropbox-fix.sh download-via-terminal PATH
+#                                          run download PATH in a new Terminal.app window and
+#                                          return at once with run_dir=FOLDER, see below
+#   dropbox-fix.sh terminal-result RUN_DIR [SECONDS]
+#                                          whether that run started and finished, its exit code
+#                                          and output; waits up to SECONDS (default 0)
 #
 # probe, match, list, show, validate and local-status read; they change nothing. probe starts
 # `fileproviderctl dump` for the Dropbox provider and stops it as soon as the fields it
@@ -38,6 +44,19 @@
 # seconds (default 300), retries only after a pass that made a file local (at most three
 # passes), and stops at once after three reads in a row time out. Files still online-only
 # at the end are listed (exit 2). Whether to run it is decided in the dropbox-use skill.
+#
+# download-via-terminal exists because a shell in a Terminal.app window can have the policy
+# on while the process running this script has it off. It checks PATH and free space like
+# download (exit 1, 4; nothing online-only prints online_only=0 and opens nothing), writes a
+# run folder mac-dropbox-dl.XXXXXX under $TMPDIR (a marker file, the PATH, this script's
+# path and a runner of fixed content) and asks Terminal, through osascript, to run the
+# runner. The AppleScript is fixed text: the runner's path is its only argument and is
+# quoted with `quoted form of`, so no file name ever becomes AppleScript or shell source.
+# osascript failing, or not ending within DROPBOX_FIX_OSA_WAIT seconds (default 60; the
+# first call can wait on the Automation permission prompt), is exit 6. The runner writes
+# started, then download's output to output and its exit status to exit_code; it does not
+# print file names in the window. terminal-result reads that folder and removes it once the
+# run has finished.
 #
 # The knowledge base is ../data/problems.json. A person's own additions go in
 # ~/.config/mac-dropbox/problems.local.json (before 0.7.0: ~/.config/mac-dropbox-fix/); see README.md.
@@ -65,17 +84,22 @@ RESTART_WAIT="${DROPBOX_FIX_RESTART_WAIT:-30}"
 DUMP_LINES=400
 READ_WAIT="${DROPBOX_FIX_READ_WAIT:-300}"
 KILL_WAIT="${DROPBOX_FIX_KILL_WAIT:-5}"
+OSA_WAIT="${DROPBOX_FIX_OSA_WAIT:-60}"
+SELF="$HERE/$(basename "$0")"
+RUN_MARKER="mac-dropbox-run"
 
 ME="$(id -u)"
 TMPD=""
 DUMP_PID=""
 DUMP_RESULT=""
 READ_PID=""
+OSA_PID=""
 
 # DUMP_PID, READ_PID and TMPD are set in this shell, never in a subshell, so this sees them.
 cleanup() {
   if [ -n "$DUMP_PID" ]; then kill "$DUMP_PID" 2>/dev/null; fi
   if [ -n "$READ_PID" ]; then kill -9 "$READ_PID" 2>/dev/null; fi
+  if [ -n "$OSA_PID" ]; then kill -9 "$OSA_PID" 2>/dev/null; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
 }
 trap cleanup EXIT
@@ -531,6 +555,114 @@ download() { # path
   return 0
 }
 
+# The AppleScript download-via-terminal sends on standard input. It never contains a path:
+# the runner's path is item 1 of argv and reaches the shell through `quoted form of`.
+APPLESCRIPT='on run argv
+	tell application "Terminal"
+		do script "/bin/bash " & quoted form of (item 1 of argv) & "; exit"
+	end tell
+end run'
+
+# runner.sh, the same text for every run. It finds its folder from its own path and reads
+# the PATH and the script path from NUL-terminated files, so no name is part of its source.
+RUNNER='#!/bin/bash
+# Written by dropbox-fix.sh download-via-terminal. Runs download in this Terminal window
+# and records the result for dropbox-fix.sh terminal-result; file names go to the output
+# file, not to this window.
+dir="$(cd "$(dirname "$0")" && pwd)" || exit 1
+: > "$dir/started"
+IFS= read -r -d "" script < "$dir/script"
+IFS= read -r -d "" target < "$dir/path"
+/bin/bash "$script" download "$target" > "$dir/output" 2>&1
+echo "$?" > "$dir/exit_code.tmp"
+mv "$dir/exit_code.tmp" "$dir/exit_code"'
+
+# Ends the osascript in OSA_PID: TERM, a short wait, then KILL.
+stop_osa() {
+  local n=0
+  kill "$OSA_PID" 2>/dev/null
+  while kill -0 "$OSA_PID" 2>/dev/null && [ "$n" -lt 2 ]; do sleep 1; n=$((n + 1)); done
+  kill -9 "$OSA_PID" 2>/dev/null
+  wait "$OSA_PID" 2>/dev/null
+  OSA_PID=""
+}
+
+download_via_terminal() { # path
+  local phys free base run waited=0 status
+  [ -n "${1:-}" ] || usage
+  phys="$(dropbox_path "$1")" || exit 1
+  need_tmpd
+  scan "$phys"
+  if [ "$ONLINE" -eq 0 ]; then
+    echo "online_only=0"
+    return 0
+  fi
+  free="$(free_bytes "$phys")"
+  if [ -z "$free" ]; then
+    echo "could not read the free space on this volume; downloading anyway" >&2
+  elif [ "$free" -lt "$ONLINE_BYTES" ]; then
+    echo "not enough free space: free_bytes=$free, online_only_bytes=$ONLINE_BYTES; Terminal was not asked" >&2
+    exit 4
+  fi
+  base="${TMPDIR:-/tmp}"
+  base="${base%/}"
+  run="$(mktemp -d "$base/mac-dropbox-dl.XXXXXX")" || { echo "could not create a run folder under $base" >&2; exit 1; }
+  : > "$run/$RUN_MARKER"
+  printf '%s\0' "$phys" > "$run/path"
+  printf '%s\0' "$SELF" > "$run/script"
+  printf '%s\n' "$RUNNER" > "$run/runner.sh"
+  printf '%s\n' "$APPLESCRIPT" | osascript - "$run/runner.sh" > "$TMPD/osa.out" 2> "$TMPD/osa.err" &
+  OSA_PID=$!
+  while kill -0 "$OSA_PID" 2>/dev/null; do
+    if [ "$waited" -ge "$OSA_WAIT" ]; then
+      stop_osa
+      echo "osascript did not return within ${OSA_WAIT}s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with terminal-result" >&2
+      echo "run_dir=$run"
+      exit 6
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$OSA_PID"
+  status=$?
+  OSA_PID=""
+  if [ "$status" -ne 0 ]; then
+    echo "osascript could not ask Terminal to run the download (exit $status): $(head -c 300 "$TMPD/osa.err" | tr '\n' ' ')" >&2
+    rm -rf "$run"
+    exit 6
+  fi
+  echo "run_dir=$run"
+  return 0
+}
+
+terminal_result() { # run folder, seconds
+  local run="${1:-}" wait="${2:-0}" waited=0
+  [ -n "$run" ] || usage
+  case "$wait" in ''|*[!0-9]*) usage ;; esac
+  case "${run%/}" in
+    */mac-dropbox-dl.*|mac-dropbox-dl.*) ;;
+    *) echo "not a run folder of download-via-terminal: $run" >&2; exit 1 ;;
+  esac
+  if [ -L "${run%/}" ] || [ ! -d "$run" ] || [ ! -f "$run/$RUN_MARKER" ]; then
+    echo "not a run folder of download-via-terminal: $run" >&2
+    exit 1
+  fi
+  while [ ! -f "$run/exit_code" ] && [ "$waited" -lt "$wait" ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ -f "$run/started" ]; then echo "started=yes"; else echo "started=no"; fi
+  if [ -f "$run/exit_code" ]; then
+    echo "finished=yes"
+    echo "exit_code=$(tr -cd '0-9' < "$run/exit_code")"
+    [ -f "$run/output" ] && cat "$run/output"
+    rm -rf "$run"
+  else
+    echo "finished=no"
+  fi
+  return 0
+}
+
 match() { # [signals file]
   local file="${1:-}" found
   if [ -z "$file" ]; then
@@ -586,5 +718,7 @@ case "${1:-}" in
   restart-fileproviderd) restart_fileproviderd ;;
   local-status)          local_status "${2:-}" ;;
   download)              download "${2:-}" ;;
+  download-via-terminal) download_via_terminal "${2:-}" ;;
+  terminal-result)       terminal_result "${2:-}" "${3:-0}" ;;
   *)                     usage ;;
 esac

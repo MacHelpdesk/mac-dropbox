@@ -121,7 +121,11 @@ awk -F'\t' -v OFS='\t' -v n="$name" '
 exit 0
 EOF
   # osascript answers iopolicy.js from $STUB_STATE/policy (on when the file is
-  # missing) and passes every other script to the real osascript.
+  # missing) and passes other JavaScript to the real osascript. Every other call (the
+  # AppleScript of download-via-terminal) never reaches the real osascript, so no test
+  # opens a Terminal window: its arguments go to $STUB_STATE/osa_args (one per line),
+  # its standard input to $STUB_STATE/osa_stdin, and $STUB_STATE/osa_mode decides the
+  # rest: ok (default) exits 0, fail exits 1, hang sleeps 30 seconds.
   cat > "$T/bin/osascript" <<'EOF'
 #!/bin/bash
 for a in "$@"; do
@@ -131,7 +135,16 @@ for a in "$@"; do
       exit 0 ;;
   esac
 done
-exec /usr/bin/osascript "$@"
+if [ "${1:-}" = "-l" ] && [ "${2:-}" = "JavaScript" ]; then exec /usr/bin/osascript "$@"; fi
+printf '%s\n' "$@" > "$STUB_STATE/osa_args"
+cat > "$STUB_STATE/osa_stdin"
+echo $$ > "$STUB_STATE/osa_pid"
+case "$(cat "$STUB_STATE/osa_mode" 2>/dev/null)" in
+  fail) echo "execution error: Not authorized to send Apple events to Terminal. (-1743)" >&2; exit 1 ;;
+  hang) exec sleep 30 ;;
+esac
+echo "tab 1 of window id 1"
+exit 0
 EOF
   chmod +x "$T/bin/stat" "$T/bin/df" "$T/bin/dd" "$T/bin/osascript"
   OLD_PATH="$PATH"
@@ -195,7 +208,7 @@ teardown
 
 # spec-example: dropbox-local-files / path scope cases
 # Every subcommand that takes a PATH runs through the same physical-path check.
-SCOPED_SUBCOMMANDS="local-status download"
+SCOPED_SUBCOMMANDS="local-status download download-via-terminal"
 setup
 CS="$HOME/Library/CloudStorage"
 mkdir -p "$DBX/work" "$CS/Dropbox-Personal/work" "$HOME/Documents/work" "$CS/GoogleDrive-x/work"
@@ -456,6 +469,160 @@ assert_eq "osascript fails: local-status reports unknown" unknown "$(sig materia
 OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
 assert_eq "osascript fails: download still reads" 1 "$(reads a.pdf)"
 assert_eq "osascript fails: exit status" 0 "$rc"
+teardown
+
+# --- download-via-terminal, the runner and terminal-result (#33) ---
+
+run_dir_of() { printf '%s\n' "$OUT" | sed -n 's/^run_dir=//p' | head -1; }
+terminal_calls() { [ -f "$STUB_STATE/osa_args" ] && echo 1 || echo 0; }
+
+# spec-example: dropbox-local-files / nothing online-only, no Terminal
+setup
+mkfile a.pdf 1000 ""
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "via terminal, nothing online-only: exit status" 0 "$rc"
+assert_eq "via terminal, nothing online-only: output" "online_only=0" "$OUT"
+assert_eq "via terminal, nothing online-only: no Terminal call" 0 "$(terminal_calls)"
+assert_eq "via terminal, nothing online-only: no run folder" "" "$(ls -A "$TMPDIR")"
+teardown
+
+# spec-example: dropbox-local-files / too little space, no Terminal
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.docx 500 dataless
+echo 1 > "$STUB_STATE/free_kb"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+ERR="$(cat "$T/stderr")"
+assert_eq  "via terminal, no space: exit status" 4 "$rc"
+assert_has "via terminal, no space: free bytes named" 1024 "$ERR"
+assert_has "via terminal, no space: needed bytes named" 1500 "$ERR"
+assert_eq  "via terminal, no space: no Terminal call" 0 "$(terminal_calls)"
+assert_eq  "via terminal, no space: no run folder" "" "$(ls -A "$TMPDIR")"
+teardown
+
+# spec-example: dropbox-local-files / AppleScript source holds no path
+setup
+ODD="it's \$(x) a"
+mkdir -p "$DBX/$ODD"
+head -c 100 /dev/zero > "$DBX/$ODD/b'c d.pdf"
+printf '%s\t%s\n' "b'c d.pdf" dataless >> "$STUB_STATE/flags"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX/$ODD" 2>/dev/null)"; rc=$?
+RUN="$(run_dir_of)"
+assert_eq  "via terminal: exit status" 0 "$rc"
+[ -n "$RUN" ] && [ -d "$RUN" ] && ok "via terminal: run_dir printed and exists" || bad "via terminal: run_dir printed and exists" "[$OUT]"
+assert_eq  "via terminal: osascript arguments" "$(printf -- '-\n%s' "$RUN/runner.sh")" "$(cat "$STUB_STATE/osa_args" 2>/dev/null)"
+STDIN="$(cat "$STUB_STATE/osa_stdin" 2>/dev/null)"
+assert_has "via terminal: AppleScript quotes its argument" "quoted form of" "$STDIN"
+assert_has "via terminal: AppleScript runs do script" "do script" "$STDIN"
+case "$STDIN" in *"$ODD"*|*"$RUN"*|*"b'c d"*) bad "via terminal: no path in the AppleScript" "[$STDIN]" ;; *) ok "via terminal: no path in the AppleScript" ;; esac
+assert_eq  "via terminal: path file" "$(cd "$DBX/$ODD" && pwd -P)" "$(cat "$RUN/path" 2>/dev/null)"
+[ -f "$RUN/mac-dropbox-run" ] && ok "via terminal: marker file" || bad "via terminal: marker file" "missing"
+case "$(cat "$RUN/runner.sh" 2>/dev/null)" in *"$ODD"*) bad "via terminal: runner holds no path" "path found" ;; '') bad "via terminal: runner holds no path" "no runner" ;; *) ok "via terminal: runner holds no path" ;; esac
+assert_eq  "via terminal: no file read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / osascript refused
+setup
+mkfile a.pdf 1000 dataless
+echo fail > "$STUB_STATE/osa_mode"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq "via terminal refused: exit status" 6 "$rc"
+[ -s "$T/stderr" ] && ok "via terminal refused: reason on stderr" || bad "via terminal refused: reason on stderr" "stderr was empty"
+assert_eq "via terminal refused: no run folder left" "" "$(ls -A "$TMPDIR" | grep '^mac-dropbox-dl\.')"
+teardown
+
+# spec-example: dropbox-local-files / osascript hangs
+setup
+mkfile a.pdf 1000 dataless
+echo hang > "$STUB_STATE/osa_mode"
+t0=$SECONDS
+OUT="$(DROPBOX_FIX_OSA_WAIT=2 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+took=$((SECONDS - t0))
+assert_eq "via terminal hangs: exit status" 6 "$rc"
+[ "$took" -le 10 ] && ok "via terminal hangs: ends within 10 seconds ($took)" || bad "via terminal hangs: ends within 10 seconds" "took $took"
+[ -n "$(run_dir_of)" ] && ok "via terminal hangs: run_dir printed" || bad "via terminal hangs: run_dir printed" "[$OUT]"
+PID="$(cat "$STUB_STATE/osa_pid" 2>/dev/null)"
+if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then bad "via terminal hangs: osascript stopped" "pid $PID alive"; kill -9 "$PID"; else ok "via terminal hangs: osascript stopped"; fi
+teardown
+
+# spec-example: dropbox-local-files / runner records the download
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(run_dir_of)"
+( cd / && env -u DROPBOX_FIX_READ_WAIT /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1
+[ -f "$RUN/started" ] && ok "runner: started written" || bad "runner: started written" "missing"
+assert_eq  "runner: exit_code" 0 "$(cat "$RUN/exit_code" 2>/dev/null)"
+assert_has "runner: output" "downloaded=1" "$(cat "$RUN/output" 2>/dev/null)"
+assert_eq  "runner: a.pdf read once" 1 "$(reads a.pdf)"
+teardown
+
+mkrun() { # folder with the marker; extra files named by the arguments
+  RUN="$TMPDIR/mac-dropbox-dl.test"
+  mkdir -p "$RUN"
+  : > "$RUN/mac-dropbox-run"
+  for f in "$@"; do : > "$RUN/$f"; done
+}
+
+# spec-example: dropbox-local-files / not started
+setup
+mkrun
+OUT="$(/bin/bash "$SCRIPT" terminal-result "$RUN" 2>/dev/null)"; rc=$?
+assert_eq "result not started: exit status" 0 "$rc"
+assert_eq "result not started: started" no "$(sig started)"
+assert_eq "result not started: finished" no "$(sig finished)"
+[ -d "$RUN" ] && ok "result not started: folder kept" || bad "result not started: folder kept" "removed"
+teardown
+
+# spec-example: dropbox-local-files / started, not finished
+setup
+mkrun started
+t0=$SECONDS
+OUT="$(/bin/bash "$SCRIPT" terminal-result "$RUN" 1 2>/dev/null)"; rc=$?
+assert_eq "result running: exit status" 0 "$rc"
+assert_eq "result running: started" yes "$(sig started)"
+assert_eq "result running: finished" no "$(sig finished)"
+[ $((SECONDS - t0)) -le 4 ] && ok "result running: bounded wait" || bad "result running: bounded wait" "took $((SECONDS - t0))"
+[ -d "$RUN" ] && ok "result running: folder kept" || bad "result running: folder kept" "removed"
+teardown
+
+# spec-example: dropbox-local-files / finished, then removed
+setup
+mkrun started
+echo 2 > "$RUN/exit_code"
+printf 'downloaded=0\nstill_online_only=1\n' > "$RUN/output"
+OUT="$(/bin/bash "$SCRIPT" terminal-result "$RUN" 2>/dev/null)"; rc=$?
+assert_eq  "result finished: exit status" 0 "$rc"
+assert_eq  "result finished: finished" yes "$(sig finished)"
+assert_eq  "result finished: exit_code" 2 "$(sig exit_code)"
+assert_has "result finished: output" "still_online_only=1" "$OUT"
+[ -e "$RUN" ] && bad "result finished: folder removed" "still there" || ok "result finished: folder removed"
+teardown
+
+# A run that finishes while terminal-result waits is reported in that call.
+setup
+mkrun started
+( sleep 1; echo 0 > "$RUN/exit_code.tmp"; : > "$RUN/output"; mv "$RUN/exit_code.tmp" "$RUN/exit_code" ) &
+OUT="$(/bin/bash "$SCRIPT" terminal-result "$RUN" 5 2>/dev/null)"
+assert_eq "result waits: finished" yes "$(sig finished)"
+assert_eq "result waits: exit_code" 0 "$(sig exit_code)"
+wait
+teardown
+
+# spec-example: dropbox-local-files / folder without marker refused
+setup
+mkdir -p "$TMPDIR/plain"
+/bin/bash "$SCRIPT" terminal-result "$TMPDIR/plain" >/dev/null 2>&1; rc=$?
+assert_eq "result no marker: exit status" 1 "$rc"
+[ -d "$TMPDIR/plain" ] && ok "result no marker: folder kept" || bad "result no marker: folder kept" "removed"
+mkrun
+/bin/bash "$SCRIPT" terminal-result "$RUN" x >/dev/null 2>&1; rc=$?
+assert_eq "result bad seconds: usage" 64 "$rc"
+/bin/bash "$SCRIPT" terminal-result >/dev/null 2>&1; rc=$?
+assert_eq "result without RUN_DIR: usage" 64 "$rc"
+/bin/bash "$SCRIPT" download-via-terminal >/dev/null 2>&1; rc=$?
+assert_eq "via terminal without PATH: usage" 64 "$rc"
 teardown
 
 # spec-example: dropbox-local-files / one word, no setter
