@@ -151,7 +151,7 @@ total_indexable=1283295
 `download-via-terminal` 在 `materialize_policy` 是 `off` 或 `default` 時使用：Claude 的程序讀不了，Terminal.app 新開的視窗裡量到過 `on`。
 
 - 檢查路徑與剩餘空間的方式與 `download` 相同（結束碼 1、4、7）；沒有僅線上的檔就印 `online_only=0`，不開 Terminal。
-- 契約：交給 Terminal 的東西與這次執行寫出的所有檔案（下載清單、進度、結果、停止原因），都只放在它自己建立的執行目錄 `~/.local/state/mac-dropbox/runs/<run id>` 裡。`runs` 資料夾（沒有就以權限 700 建立）與執行目錄都必須是你自己的、權限 700、沒有任何 ACL 項目（ACL 讀不到也算有）；不符合就不開 Terminal，結束碼 1，既有資料夾的權限不會被改。`runs` 上層的資料夾不檢查。
+- 契約：交給 Terminal 的東西與這次執行寫出的所有檔案（下載清單、進度、結果、停止原因），都只放在它自己建立的執行目錄 `~/.local/state/mac-dropbox/runs/<run id>` 裡。`runs` 資料夾（沒有就以權限 700 建立）與執行目錄都必須是你自己的、權限 700、沒有任何 ACL 項目（ACL 讀不到也算有）。從家目錄到 `runs` 的每一層都不可以是捷徑；用的是 `cd -P` 解析出的實體路徑，交給 Terminal 的也是它；從 `/` 到 `runs` 的每一層都必須屬於你或 root、group 與 others 不能寫（有 sticky bit 的除外）、沒有允許任何權限的 ACL 項目。只拒絕不允許：macOS 的家目錄本來就帶 `group:everyone deny delete`，這種只收回權限的項目不擋。不符合就不開 Terminal，結束碼 1，既有資料夾的權限不會被改。runner 開始時也再檢查一次自己的執行目錄與 `runs`。
 - 只防別的帳號。同一個帳號的程序本來就能讀寫這些檔案，視為可信；檢查與使用之間被同帳號的程序換掉檔案，不在防範範圍內。
 - 建一個以 8 個英數字為名的執行目錄，交給 runner 的路徑、停頓秒數，以及當下 `dropbox-fix.sh` 與 `iopolicy.js` 的複本都寫成唯讀檔（複本要先通過 `bash -n`，否則不開 Terminal、結束碼 1），用 `osascript` 叫 Terminal 開新視窗跑裡面的 runner，等 Terminal 接下指令（最多 `DROPBOX_FIX_OSA_WAIT` 秒）就返回並印 `run_id=`。AppleScript 是固定的文字，路徑只以參數傳入、用 `quoted form of` 引號化，檔名不會變成 AppleScript 或 shell 的原始碼；視窗裡只顯示啟動 runner 的那一行，檔名寫在執行目錄的輸出檔裡。
 - 一次只能有一個 Terminal 下載。runner 以建立資料夾 `runs/lock` 取得鎖，裡面記著它的 pid 與 run id，結束時移除；另一個在跑時，`download-via-terminal` 不開 Terminal、結束碼 9，runner 也拒絕（結果的 `exit_code=9`）。殘留的鎖這樣辨認：裡面的 pid 已經不在，或建立 60 秒後仍沒有 pid。殘留的鎖下一次會自動移除並在 stderr 說明；要手動清，確認 `cat ~/.local/state/mac-dropbox/runs/lock/pid` 那個程序不在之後，刪掉這個 `lock` 資料夾。
@@ -226,7 +226,7 @@ plugin/scripts/dropbox-fix.sh validate
 | `local-status` 分得出本機與僅線上的檔 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：設為僅供線上存取的 5 個檔量到 `online_only=5`；當時還沒有 `materialize_policy`，那一次的 policy 沒量 |
 | `download` 在真的 Dropbox 資料夾上下載 | 已實測一次：5 個檔、200 MB，712 秒，結束碼 0，沒有留下讀取程序；大檔第一輪 300 秒被停、第二輪 1 秒讀完；當時還沒有 `materialize_policy`，policy 沒量 |
 | `cp -p` 帶著原檔的 Dropbox 屬性複製 | 已實測一次：90 秒內 Dropbox 換上副本自己的屬性，沒有衝突的複本；副本有沒有出現在 dropbox.com 沒在網頁上核對 |
-| `local-status`、`download`、`download-via-terminal`、`terminal-result`、`terminal-cancel` 的輸出、結束碼、空間檢查、逾時、重試、停頓與停止規則（含 `fileproviderd` 重啟就停）；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 337 項、`tests/test_skill_use.sh` 111 項）；測試不開真的 Terminal |
+| `local-status`、`download`、`download-via-terminal`、`terminal-result`、`terminal-cancel` 的輸出、結束碼、空間檢查、逾時、重試、停頓與停止規則（含 `fileproviderd` 重啟就停）；`dropbox-use` 的四張表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 348 項、`tests/test_skill_use.sh` 111 項）；測試不開真的 Terminal |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次：之後沒有殘留的讀取程序 |
 | 沒有設為離線存取的資料夾，下載後會被系統回收成僅線上 | 觀察到一次（macOS 27.3、Dropbox 281.3.5375）：2026-11-14 全部下載的資料夾，2026-11-18 量到 148 個檔裡 143 個回到僅線上 |
 | 離線時 `download` 停得下來；「設為離線存取」之後檔案還會不會被回收 | 未驗證（追蹤在 #3） |

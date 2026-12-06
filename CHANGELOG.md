@@ -7,7 +7,7 @@
 ### Scripts
 
 - `download-via-terminal PATH`：路徑與空間照 `download` 檢查（結束碼 1、4，沒有僅線上的檔就不開 Terminal），在 `~/.local/state/mac-dropbox/runs/` 建一個以 8 個英數字為名的執行目錄，用 `osascript` 叫 Terminal.app 開新視窗跑同一個 `download`，等 Terminal 接下指令（最多 `DROPBOX_FIX_OSA_WAIT` 秒，預設 60）就返回並印 `run_id=`。AppleScript 是固定文字，路徑只以參數傳入、用 `quoted form of` 引號化；Dropbox 路徑由 runner 從檔案讀，檔名不進 AppleScript、不進視窗裡的指令。`osascript` 失敗時先把這次執行標成取消，成功就結束碼 6、不印 `run_id=`；逾時或狀態不明時結束碼 6 並印 `run_id=`；等待途中被中斷時，還沒開始的執行會被取消，否則印出 `run_id=`。
-- 契約：交給 Terminal 的東西與執行寫出的所有檔案（下載清單、進度、結果、停止原因）都只放在它自己建立的執行目錄裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限 700、沒有任何 ACL（讀不到也算有），否則結束碼 1，既有資料夾的權限不改。只防別的帳號，同帳號的程序視為可信。交給 runner 的 `path`、`pause`、標記檔，以及 `dropbox-fix.sh` 與 `iopolicy.js` 的複本是唯讀（400），`runner.sh` 是 500；`dropbox-fix.sh` 的複本通不過 `bash -n` 時不開 Terminal（結束碼 1）。
+- 契約：交給 Terminal 的東西與執行寫出的所有檔案（下載清單、進度、結果、停止原因）都只放在它自己建立的執行目錄裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限 700、沒有任何 ACL（讀不到也算有）；從家目錄到 `runs` 的每一層都不可以是捷徑；用的是 `cd -P` 解析出的實體路徑，交給 Terminal 的也是它；從 `/` 到 `runs` 的每一層都必須屬於你或 root、group 與 others 不能寫（有 sticky bit 的除外）、沒有允許任何權限的 ACL 項目。只拒絕不允許：macOS 的家目錄本來就帶 `group:everyone deny delete`，這種只收回權限的項目不擋。否則結束碼 1，既有資料夾的權限不改。只防別的帳號，同帳號的程序視為可信。交給 runner 的 `path`、`pause`、標記檔，以及 `dropbox-fix.sh` 與 `iopolicy.js` 的複本是唯讀（400），`runner.sh` 是 500；`dropbox-fix.sh` 的複本通不過 `bash -n` 時不開 Terminal（結束碼 1）。
 - 一次一個 Terminal 下載：runner 以資料夾 `runs/lock`（記著 pid 與 run id）取得鎖，結束時移除；另一個在跑時 `download-via-terminal` 結束碼 9、runner 記成 `exit_code=9`。pid 已不在、或建立 60 秒後仍沒有 pid 的鎖是殘留的，下一次自動移除並說明。
 - runner：先確認執行目錄符合契約，不符合就什麼都不寫；再建立指向 `runner` 的 `claim` 並讀回確認（`claim` 已存在、或不是符號連結就什麼都不做），取鎖，確認 `path` 剛好一個路徑、`pause` 剛好一個數字，不符合就記成 8。`download` 的工作清單放在執行目錄的 `work`，標準輸出寫進 `output`、進度訊息寫進 `messages`，結束碼寫成功才發布。每次讀取的時間記在 `runs/last-read`，下一次執行的第一個讀取前先等到距離它滿停頓秒數（紀錄讀不到時等滿）。
 - `terminal-result RUN_ID [SECONDS]`：run id 要是 8 個英數字（否則 64）；找 run 時不建立也不修改任何資料夾；`runs` 或執行目錄不符合契約、沒有標記檔時結束碼 1，不刪任何東西。最多等 SECONDS 秒（給了就要 1 到 5 位數字），等待途中目錄被刪就結束碼 1。還沒跑完印 `started=`、`finished=no`，runner 已經不在時另印 `interrupted=yes`。跑完時先讀完輸出與訊息（不是一般檔或讀不到就結束碼 1），再印 `started=yes`、`finished=yes`、`exit_code=`、`stopped=`（`output` 有這一行時；不是已知原因或空值印 `unknown`）、`--- download output ---` 與輸出、`--- download messages ---` 與進度訊息，寫出成功才刪掉它自己寫的檔再 `rmdir`。
@@ -29,7 +29,7 @@
 ### 實測範圍
 
 - 經 Terminal.app 下載實測兩次（macOS 27.3、Dropbox 282.3.8974，2026-12-05），都不是用這一版的子命令：`osascript` 叫 Terminal 開的視窗裡 `materialize_policy=on`，Claude Code 開的 tmux 裡是 `off`。第一次在一個視窗連續讀檔：兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB；一個約 0.5 MB 的檔讀了 127 秒失敗，之後變成本機的；沒有一個讀取在上限內讀完；18:40 `fileproviderd` 自己結束（#34）。第二次 18:59 到 19:24，一個視窗只讀一個檔、檔與檔之間停 180 秒：剩下的五個檔全部下載完，`fileproviderd` 的 pid 沒變。停頓是不是讀得完的原因，只有這一次，未驗證。
-- 只在測試裡驗過：三個子命令與 `download` 的停頓、跨執行的等待與鎖、停止原因的優先順序（`tests/test_local.sh` 337 項，替身 `osascript`、`pgrep`、`find`、`sort`，不開真的 Terminal）；skill 的表、處理順序與退回條件（`tests/test_skill_use.sh` 111 項）；hook（`tests/test_hooks.sh` 147 項）。AppleScript 編譯過；`osascript -` 對含單引號路徑的引號化實測過。讀取停不下來的情況沒有測試（替身做不出殺不掉的程序）。
+- 只在測試裡驗過：三個子命令與 `download` 的停頓、跨執行的等待與鎖、停止原因的優先順序（`tests/test_local.sh` 348 項，替身 `osascript`、`pgrep`、`find`、`sort`，不開真的 Terminal）；skill 的表、處理順序與退回條件（`tests/test_skill_use.sh` 111 項）；hook（`tests/test_hooks.sh` 147 項）。AppleScript 編譯過；`osascript -` 對含單引號路徑的引號化實測過。讀取停不下來的情況沒有測試（替身做不出殺不掉的程序）。
 - 未驗證：三個子命令在真的 Terminal 與 Dropbox 上跑。
 
 ## 0.8.1 — 2026-12-02

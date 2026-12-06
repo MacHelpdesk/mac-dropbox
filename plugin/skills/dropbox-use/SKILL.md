@@ -134,7 +134,7 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 dropbox-fix.sh download-via-terminal PATH
 ```
 
-它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，等 Terminal 接下指令就返回（最多等 60 秒），印出 `run_id=<8 個英數字>`。路徑不會寫進 AppleScript 或視窗裡的指令；它的契約是：交給視窗的東西與這次執行寫出的所有檔案（下載清單、進度、結果、停止原因），都只放在它自己建立的執行目錄 `~/.local/state/mac-dropbox/runs/<run id>` 裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限 700、沒有任何 ACL，否則不開 Terminal。只防別的帳號：同一個帳號的程序本來就能改這些檔案，視為可信。視窗跑的是建立執行目錄當下複製的腳本，之後更新 plugin 不影響它。一次只能有一個 Terminal 下載：視窗裡的程式在 `runs/lock` 取得鎖，另一個在跑時新的會被拒絕（結束碼 9）。鎖裡記著持有者的 pid 與 run id，那個 pid 已經不在、或建立 60 秒後仍沒有 pid 的鎖，就是殘留的鎖，下一次會自動清掉並在 stderr 說明。
+它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，等 Terminal 接下指令就返回（最多等 60 秒），印出 `run_id=<8 個英數字>`。路徑不會寫進 AppleScript 或視窗裡的指令；它的契約是：交給視窗的東西與這次執行寫出的所有檔案（下載清單、進度、結果、停止原因），都只放在它自己建立的執行目錄 `~/.local/state/mac-dropbox/runs/<run id>` 裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限 700、沒有任何 ACL；從家目錄到 `runs` 的每一層不可以是捷徑，從 `/` 到 `runs` 的每一層都不能讓別的帳號修改（屬於使用者或 root、group 與 others 不能寫、沒有允許權限的 ACL），交給 Terminal 的是檢查過的實體路徑；否則不開 Terminal。只防別的帳號：同一個帳號的程序本來就能改這些檔案，視為可信。視窗跑的是建立執行目錄當下複製的腳本，之後更新 plugin 不影響它。一次只能有一個 Terminal 下載：視窗裡的程式在 `runs/lock` 取得鎖，另一個在跑時新的會被拒絕（結束碼 9）。鎖裡記著持有者的 pid 與 run id，那個 pid 已經不在、或建立 60 秒後仍沒有 pid 的鎖，就是殘留的鎖，下一次會自動清掉並在 stderr 說明。
 
 視窗那邊一次只下載一個檔，檔與檔之間停 180 秒；第二次執行也會先等到距離上一次執行最後一個讀取滿 180 秒（時間記在 `runs/last-read`；紀錄讀不到時等滿 180 秒）。`fileproviderd` 的 pid 中途變了就整批停下，輸出 `stopped=fileproviderd_restarted`（2026-12-05 連續讀檔時 `fileproviderd` 自己結束過一次，見 #34）；開始時讀不到 pid 就不做這個比對。某個讀取停不下來也整批停下，輸出 `stopped=read_not_stopped`。這兩個停止原因優先於 `stopped=timeouts`、`stopped=fast_failures`。每個檔的讀取上限是預設的 300 秒。結束碼：
 
