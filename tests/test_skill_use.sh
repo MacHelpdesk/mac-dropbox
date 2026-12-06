@@ -149,7 +149,7 @@ ff="$(printf '%s\n' "$step3" | grep 'stopped=fast_failures')"
 for k in "stopped=fast_failures" "materialize_policy" "選單列"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
 # spec-example: dropbox-use-skill / Step 0 completes after the download
 step0="$(section "## Step 0")"
-for k in "materialize_policy" "\`default\`" "online_only=0" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
+for k in "materialize_policy" "\`default\`" "online_only=0" "scan_errors=" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
 # spec-example: dropbox-use-skill / off routes to Terminal
 offline="$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
 for k in "materialize_policy=default" "download-via-terminal" "terminal-result"; do
@@ -172,7 +172,21 @@ assert_has "fall-back: row 1 is without run_id" "run_id"     "$(printf '%s\n' "$
 assert_has "fall-back: row 2 cancels first" "terminal-cancel" "$(printf '%s\n' "$fbrows" | sed -n 2p)"
 assert_has "fall-back: row 2 is started=no"     "started=no"  "$(printf '%s\n' "$fbrows" | sed -n 2p)"
 assert_has "fall-back: row 3 is exit_code=5"    "exit_code=5" "$(printf '%s\n' "$fbrows" | sed -n 3p)"
-assert_has "fall-back: row 4 is exit_code=2"    "exit_code=2" "$(printf '%s\n' "$fbrows" | sed -n 4p)"
+row4="$(printf '%s\n' "$fbrows" | sed -n 4p)"
+assert_has   "fall-back: row 4 is after the second run" "第二次" "$row4"
+assert_has   "fall-back: row 4 needs a complete local-status" "local-status" "$row4"
+assert_has   "fall-back: row 4 needs no scan_errors" "scan_errors=" "$row4"
+assert_lacks "fall-back: row 4 is not an exit code alone" "exit_code=2" "$row4"
+# spec-example: dropbox-use-skill / the order after a Terminal run
+termsec="$(section "### 在 Terminal.app 的視窗裡下載")"
+order="$(rows "$(printf '%s\n' "$termsec" | sed -n '/^跑完之後照下表處理/,/^### /p')")"
+assert_eq  "order: five rows" 5 "$(printf '%s\n' "$order" | grep -c .)"
+assert_has "order: row 1 is a restart" "stopped=fileproviderd_restarted" "$(printf '%s\n' "$order" | sed -n 1p)"
+assert_has "order: row 1 is a read that did not stop" "stopped=read_not_stopped" "$(printf '%s\n' "$order" | sed -n 1p)"
+assert_has "order: row 1 does not go to Finder" "不交給 Finder" "$(printf '%s\n' "$order" | sed -n 1p)"
+assert_has "order: row 2 is exit 8" "8" "$(printf '%s\n' "$order" | sed -n 2p)"
+assert_has "order: row 4 measures again" "local-status" "$(printf '%s\n' "$order" | sed -n 4p)"
+assert_has "order: the list is closed" "不得依性質相似類推" "$termsec"
 assert_has "fall-back: names the Finder offline step" "設為離線存取" "$fb"
 # spec-example: dropbox-use-skill / attempts are counted
 term="$(section "### 在 Terminal.app 的視窗裡下載")"
