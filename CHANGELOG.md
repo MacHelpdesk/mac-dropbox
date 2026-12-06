@@ -27,7 +27,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_local.sh` 418 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 125 項、`swift test` 18 項。
+- 只在測試裡驗過：`tests/test_local.sh` 424 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 125 項、`swift test` 18 項。
 - bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版在真的 Terminal 與 Dropbox 上未驗證。
 - 預建二進位的簽章、公證與 Release 還沒做，`dropbox-run.pin` 還不存在。
 

@@ -1211,7 +1211,7 @@ OUT="$(/bin/bash "$SCRIPT" terminal-result zzzz9999 2>/dev/null)"
 assert_eq  "runs folder 755: lookup leaves the mode" 755 "$(mode_of "$HOME/.local/state/mac-dropbox/runs")"
 teardown
 
-# spec-example: dropbox-local-files / any ACL entry is refused
+# spec-example: dropbox-local-files / any ACL entry on the runs folder is refused
 setup
 mkfile a.pdf 1000 dataless
 mkdir -p "$HOME/.local/state/mac-dropbox/runs"
@@ -1452,7 +1452,7 @@ assert_eq "runs 1700: exit status" 1 "$rc"
 assert_eq "runs 1700: no Terminal call" 0 "$(terminal_calls)"
 teardown
 
-# spec-example: dropbox-local-files / no record waits the whole pause
+# No record: the first read waits the whole pause.
 setup
 mkfile a.pdf 1000 dataless
 echo on > "$STUB_STATE/policy"
@@ -1463,13 +1463,13 @@ assert_has "no record: full pause" "pausing 1s since the last read of an earlier
 assert_eq  "no record: exit_code" 0 "$(cat "$RUN/exit_code" 2>/dev/null)"
 teardown
 
-# spec-example: dropbox-local-files / a record in the future waits the whole pause
+# A done record of this boot whose time is ahead of the clock waits the whole pause.
 setup
 mkfile a.pdf 1000 dataless
 echo on > "$STUB_STATE/policy"
 OUT="$(DROPBOX_FIX_PAUSE=1 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
 RUN="$(runs_dir)/$(run_id_of)"
-echo $(( $(date +%s) + 3600 )) > "$(runs_dir)/last-read"
+printf 'mac-dropbox-pace 1 %s 18000000000000000000 done\n' "$(sysctl -n kern.bootsessionuuid)" > "$(runs_dir)/last-read"
 ( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1
 assert_has "future record: full pause" "pausing 1s since the last read of an earlier run" "$(cat "$RUN/messages" 2>/dev/null)"
 teardown
@@ -1680,6 +1680,38 @@ else
   bad "CI: swift build, then swift test, then the bash suites" "build=$bline test=$tline bash=$shline"
 fi
 assert_has "CI: the bash suites get the tool" "DROPBOX_FIX_TOOL" "$(cat "$CI")"
+
+# Round 7 of #33, item 3: pending is written before every read, not only the first.
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+echo b.pdf > "$STUB_STATE/block"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+( cd / && exec "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1 &
+RP=$!
+n=0; while [ "$(reads b.pdf)" -lt 1 ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+assert_eq "pending per read: a.pdf was read first" 1 "$(reads a.pdf)"
+case "$(cat "$(runs_dir)/last-read" 2>/dev/null)" in *" pending") ok "pending per read: pending during the second read" ;; *) bad "pending per read: pending during the second read" "[$(cat "$(runs_dir)/last-read" 2>/dev/null)]" ;; esac
+touch "$STUB_STATE/release"
+wait "$RP"
+case "$(cat "$(runs_dir)/last-read" 2>/dev/null)" in *" done") ok "pending per read: done after it" ;; *) bad "pending per read: done after it" "[$(cat "$(runs_dir)/last-read" 2>/dev/null)]" ;; esac
+teardown
+
+# Round 7 of #33, item 10: a refusal whose reason cannot be written publishes no exit code.
+setup
+mkfile a.pdf 1000 dataless
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+chmod 600 "$RUN/pause"
+printf 'x\n' > "$RUN/pause"
+mkdir "$RUN/output"
+( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1; rc=$?
+assert_eq "refusal without output: exit status" 8 "$rc"
+[ -e "$RUN/exit_code" ] && bad "refusal without output: no exit_code" "exit_code written" || ok "refusal without output: no exit_code"
+assert_eq "refusal without output: no read" 0 "$(reads)"
+teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

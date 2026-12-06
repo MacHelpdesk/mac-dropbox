@@ -60,6 +60,7 @@ func setAcl(_ path: String, _ kinds: [AclEntryKind], withPerm: Bool = true) -> B
     return acl_set_fd_np(fd.fd, acl, ACL_TYPE_EXTENDED) == 0
 }
 
+// spec-example: dropbox-local-files / ACL entries are read by tag
 @Suite("ACL entries are read by tag")
 struct AclTests {
     @Test func `no entry passes on the way and as the runs folder`() throws {
@@ -211,6 +212,7 @@ struct PaceTests {
         #expect(PaceRecord.parse(Array(text.utf8)) == nil)
     }
 
+    // spec-example: dropbox-local-files / records that are not trusted wait the full pause
     @Test func `records that are not trusted wait the full pause`() {
         let now: UInt64 = 1_000_000_000_000
         let other = PaceRecord(boot: "OTHER-BOOT", nanos: now - 1_000_000_000, state: .done)
@@ -223,6 +225,7 @@ struct PaceTests {
         #expect(secondsLeft(record: PaceRecord(boot: boot, nanos: 0, state: .done), pause: 7, boot: nil, now: now) == 7)
     }
 
+    // spec-example: dropbox-local-files / a recent record shortens the wait
     @Test func `a recent record shortens the wait`() {
         let now: UInt64 = 1_000_000_000_000
         let three = PaceRecord(boot: boot, nanos: now - 3_000_000_000, state: .done)

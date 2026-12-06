@@ -91,7 +91,7 @@
 
 - **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
 - **WHEN** a test reads the Terminal section of Step 3 and Step 0
-- **THEN** the Terminal section names `~/.local/state/mac-dropbox/runs`, `沒有任何 ACL`, `只防別的帳號`, `dropbox-run`, a row starting `| 9 |` that names `系統` and does not name `殘留`, a row starting `| 1 |` that names `run_id=`, and `沒有可信的紀錄`, and Step 0 names `不需要下載`
+- **THEN** the Terminal section names `~/.local/state/mac-dropbox/runs`, `沒有任何 ACL`, `只防別的帳號`, `dropbox-run`, a row starting `| 9 |` that names `系統` and does not name `殘留`, a row starting `| 1，有印` that names `run_id=`, and `沒有可信的紀錄`, and Step 0 names `不需要下載`
 
 ---
 ### Requirement: the verification table records the Terminal.app route as measured

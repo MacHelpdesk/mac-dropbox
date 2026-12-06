@@ -195,7 +195,7 @@ assert_has "lock: exit 9 row" "| 9 |" "$termsec0"
 assert_has   "contract: names dropbox-run" "dropbox-run" "$termsec0"
 assert_has   "lock: exit 9 row says the system releases it" "系統" "$(printf '%s\n' "$termsec0" | grep '^| 9 |')"
 assert_lacks "lock: exit 9 row has no lock left behind" "殘留" "$(printf '%s\n' "$termsec0" | grep '^| 9 |')"
-assert_has   "launcher: an exit 1 row names run_id=" "run_id=" "$(printf '%s\n' "$termsec0" | grep '^| 1')"
+assert_has   "launcher: the exit 1 row after run_id= names it" "run_id=" "$(printf '%s\n' "$termsec0" | grep '^| 1，有印')"
 assert_has "pause: no trustworthy record waits the full pause" "沒有可信的紀錄" "$termsec0"
 assert_has "step 0: a launcher that opened nothing" "不需要下載" "$step0"
 # spec-example: dropbox-use-skill / the order after a Terminal run

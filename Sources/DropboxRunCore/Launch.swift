@@ -181,9 +181,9 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
     var pipeFDs: [Int32] = [0, 0]
     guard pipe(&pipeFDs) == 0 else { removeRun(run); return 1 }
     let readEnd = FD(pipeFDs[0])
-    let writeEnd = FD(pipeFDs[1])
+    var writeEnd: FD? = FD(pipeFDs[1])
     _ = fcntl(readEnd.fd, F_SETFD, FD_CLOEXEC)
-    _ = fcntl(writeEnd.fd, F_SETFD, FD_CLOEXEC)
+    _ = fcntl(writeEnd!.fd, F_SETFD, FD_CLOEXEC)
     let errFD = openat(run.dir.fd, "osa.err", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard errFD >= 0 else { removeRun(run); warn("could not write the run folder \(run.path); Terminal was not asked"); return 1 }
     let osaErr = FD(errFD)
@@ -198,8 +198,8 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
     } catch { removeRun(run); return 6 }
     // From here the Apple event may be on its way: the run is cancelled when it can be,
     // and its id is printed otherwise.
-    _ = writeAll(writeEnd.fd, Array(launchAppleScript.utf8))
-    close(writeEnd.fd)
+    _ = writeAll(writeEnd!.fd, Array(launchAppleScript.utf8))
+    writeEnd = nil   // closes it, so osascript reads the end of the script
     let outcome = waitChild(pid, timeout: o.osaWait)
     switch outcome {
     case .timedOut:
