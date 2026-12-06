@@ -6,19 +6,20 @@
 
 ### Scripts
 
-- `download-via-terminal PATH`：路徑與空間照 `download` 檢查（結束碼 1、4，沒有僅線上的檔就不開 Terminal），在 `~/.local/state/mac-dropbox/runs/` 建一個以 8 個英數字為名的執行目錄（權限 700），用 `osascript` 叫 Terminal.app 開新視窗跑同一個 `download`，立刻返回並印 `run_id=`。AppleScript 是固定文字，路徑只以參數傳入、用 `quoted form of` 引號化；Dropbox 路徑由 runner 從檔案讀，檔名不進 AppleScript、不進視窗裡的指令。`osascript` 失敗時先試著取消這次執行，取消成功就刪目錄、結束碼 6；`DROPBOX_FIX_OSA_WAIT` 秒（預設 60）內沒回應，結束碼 6 並印 `run_id=`。
-- 執行目錄的安全：從 `/` 到 runs 資料夾的每一層，有一層屬於別的帳號（root 除外）、別的帳號可寫又沒有 sticky bit、或有允許寫入的 ACL，或路徑有字母數字與 `/._-` 以外的字元時拒絕（結束碼 1）。交給 runner 的 `path`、`pause`、標記檔，以及 `dropbox-fix.sh` 與 `iopolicy.js` 的複本是唯讀（400），`runner.sh` 是 500；`dropbox-fix.sh` 的複本通不過 `bash -n` 時不開 Terminal（結束碼 1）。runner 跑的是執行目錄裡的複本，下載途中改了或更新了 plugin 也不影響它。
-- runner：先以原子動作建立指向 `runner` 的 `claim` 佔住這次執行，已經有 `claim`（被取消）就什麼都不做；再確認執行目錄屬於你、權限 700，兩個複本是一般檔、不是捷徑、屬於你、別的帳號不能寫，任一項不符就不讀、結束碼記成 8。結束碼寫成功才發布。
-- `terminal-result RUN_ID [SECONDS]`：run id 要是 8 個英數字（否則 64）；目錄不是捷徑、屬於目前使用者、700、有標記檔才讀（否則 1，不刪任何東西）。最多等 SECONDS 秒（給了就要 1 到 5 位數字），印 `started=`、`finished=`，跑完時另印 `exit_code=`、一行 `--- download output ---` 與 `download` 的輸出，刪掉它自己寫的檔再 `rmdir`；結束碼檔或輸出檔是捷徑、讀不到時留著目錄、結束碼 1。
-- `terminal-cancel RUN_ID`（新）：以指向 `cancel` 的 `claim` 取消還沒開始的執行，成功就刪目錄、印 `cancelled=yes`；runner 已佔住時印 `cancelled=no`、`started=yes`。
-- `download`：一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（預設 0；經 Terminal 時預設 180）；讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對，變了就停，印 `stopped=fileproviderd_restarted`，結束碼 2。`DROPBOX_FIX_PAUSE` 不是 1 到 5 位數字時是用法錯誤。
-- `local-status`、`download`、`download-via-terminal`：路徑解析不再經過命令替換，名稱結尾的換行不會被吃掉。掃描時有子資料夾列不出來、列檔或排序失敗、或檔案的 flags 讀不到，`local-status` 多印 `scan_errors=`，`download` 與 `download-via-terminal` 不讀、不開 Terminal，結束碼 7。
+- `download-via-terminal PATH`：路徑與空間照 `download` 檢查（結束碼 1、4，沒有僅線上的檔就不開 Terminal），在 `~/.local/state/mac-dropbox/runs/` 建一個以 8 個英數字為名的執行目錄（權限 700），用 `osascript` 叫 Terminal.app 開新視窗跑同一個 `download`，等 Terminal 接下指令（最多 `DROPBOX_FIX_OSA_WAIT` 秒，預設 60）就返回並印 `run_id=`。AppleScript 是固定文字，路徑只以參數傳入、用 `quoted form of` 引號化；Dropbox 路徑由 runner 從檔案讀，檔名不進 AppleScript、不進視窗裡的指令。`osascript` 失敗時先把這次執行標成取消，成功就刪目錄、結束碼 6；逾時或狀態不明時結束碼 6 並印 `run_id=`；等待途中被中斷時，還沒開始的執行會被取消，否則印出 `run_id=`。
+- 執行目錄的安全：缺少的層級在已檢查過的上一層裡建立（700），既有資料夾的權限不改；從 `/` 到 runs 資料夾的每一層，有一層屬於別的帳號（root 除外）、別的帳號可寫又沒有 sticky bit、有允許寫入或刪除的 ACL（讀不到也算）、家目錄以下有一層是捷徑、`runs` 不是你的 700 資料夾，或路徑有字母數字與 `/._-` 以外的字元時拒絕（結束碼 1）。掃描時的檔案清單放在 runs 資料夾裡，不放在 `$TMPDIR`。只防別的帳號，同帳號的程序視為可信。
+- 交給 runner 的 `path`、`pause`、標記檔，以及 `dropbox-fix.sh` 與 `iopolicy.js` 的複本是唯讀（400），`runner.sh` 是 500；`dropbox-fix.sh` 的複本通不過 `bash -n` 時不開 Terminal（結束碼 1）。runner 跑的是執行目錄裡的複本，下載途中改了或更新了 plugin 也不影響它。
+- runner：先以原子動作建立指向 `runner` 的 `claim` 並讀回確認，已經有 `claim` 就什麼都不做；執行目錄不屬於你時不寫任何東西。再確認執行目錄是 700、沒有允許別人修改的 ACL，`path`、`pause` 與兩個複本是一般檔、不是捷徑、屬於你、別的帳號不能寫，`path` 剛好一個路徑、`pause` 剛好一個數字；任一項不符就不讀、結束碼記成 8。`download` 的標準輸出寫進 `output`、進度訊息寫進 `messages`，結束碼寫成功才發布。
+- `terminal-result RUN_ID [SECONDS]`：run id 要是 8 個英數字（否則 64）；不建立也不修改任何資料夾；目錄不是捷徑、屬於目前使用者、700、沒有允許別人修改的 ACL、有標記檔才讀（否則 1，不刪任何東西）。最多等 SECONDS 秒（給了就要 1 到 5 位數字），等待途中目錄被刪就結束碼 1。還沒跑完印 `started=`、`finished=no`，runner 已經不在時另印 `interrupted=yes`。跑完時先讀完輸出，再印 `started=yes`、`finished=yes`、`exit_code=`、`stopped=`（有的話）、`--- download output ---` 與輸出、`--- download messages ---` 與進度訊息，刪掉它自己寫的檔再 `rmdir`。
+- `terminal-cancel RUN_ID`（新）：建立指向 `cancel` 的 `claim` 並讀回確認，刪掉其他檔、最後才刪 `claim`，印 `cancelled=yes`；有檔刪不掉時保留 `claim`。runner 已佔住時印 `cancelled=no`、`started=yes`；`claim` 是別的東西時結束碼 1。
+- `download`：一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（預設 0；經 Terminal 時預設 180），上一次執行最後一個讀取不滿這個秒數時第一個讀取前也先等（`~/.local/state/mac-dropbox/last-read`）。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對，變了就停，印 `stopped=fileproviderd_restarted`；讀取停不下來也停，印 `stopped=read_not_stopped`；兩者都是結束碼 2，優先於 `stopped=timeouts`、`stopped=fast_failures`。下載途中檔案清單寫不進去或讀不到時不印摘要、結束碼 1。`DROPBOX_FIX_PAUSE` 不是 1 到 5 位數字時是用法錯誤。
+- `local-status`、`download`、`download-via-terminal`：路徑解析不再經過命令替換，名稱結尾的換行不會被吃掉；相對路徑單獨一個 `-` 當成資料夾，不當成上一個目錄。掃描時列檔失敗（`find` 非零或印出任何訊息，整段算一個錯誤）、排序失敗、清單寫不進去、或檔案的 flags 讀不到（每個檔算一個），`local-status` 多印 `scan_errors=`，`download` 與 `download-via-terminal` 不讀、不開 Terminal，結束碼 7。
 
 ### Skill
 
-- `dropbox-use`：`off`／`default` 時先問（另外說明桌面會開一個 Terminal 視窗、檔名寫在輸出檔不顯示在視窗、一次一個檔且檔與檔之間停 180 秒），再用 `download-via-terminal` 與 `terminal-result`，依第一次、第二次處理：第一次跑完先量，仍有僅線上的檔就再跑一次；`stopped=timeouts`、`stopped=fast_failures` 只當診斷；`stopped=fileproviderd_restarted` 就停下告訴使用者，不跑第二次、不交給 Finder。結束碼 6 但有印 `run_id=` 時先讀那次執行，不再叫一次。等待的上限是對話裡等多久，之後可用同一個 run id 再讀。交給使用者在 Finder 下載只剩四種情況（封閉列舉）：結束碼 6 且沒有 `run_id=`、等過 2 分鐘仍 `started=no` 而且 `terminal-cancel` 印 `cancelled=yes`、`exit_code=5`、第二次之後仍有僅線上的檔。
-- 每次 `local-status` 都先看 `scan_errors=`：有就不把 `online_only=0` 當成不用下載，不進 Step 4。
-- 在 Claude 程序裡的 `download` 也帶 `DROPBOX_FIX_PAUSE=180`。
+- `dropbox-use`：`off`／`default` 時先問（另外說明桌面會開一個 Terminal 視窗、檔名寫在輸出檔不顯示在視窗、一次一個檔且檔與檔之間停 180 秒），再用 `download-via-terminal` 與 `terminal-result`。跑完之後照一張有順序的表處理：`stopped=fileproviderd_restarted`、`stopped=read_not_stopped`、`stopped=unknown` 先停下，不跑第二次、不交給 Finder；結束碼 1、4、7、8 停下；5 交給 Finder；0 或 2 才重新量，第一次之後仍有僅線上的檔就再跑一次，第二次之後才交給 Finder。`stopped=` 只看 `terminal-result` 印的那一行。結束碼 6 但有印 `run_id=` 時先讀那次執行，不再叫一次。等待的上限是對話裡等多久，之後可用同一個 run id 再讀；等待上限用完時不建議同時在 Finder 下載。交給使用者在 Finder 下載只剩四種情況（封閉列舉）：結束碼 6 且沒有 `run_id=`、等過 2 分鐘仍 `started=no` 而且 `terminal-cancel` 印 `cancelled=yes`、`exit_code=5`、第二次之後完整的 `local-status` 仍有僅線上的檔。
+- 每次 `local-status` 都先看 `scan_errors=`：有就不把 `online_only=0` 當成不用下載，不進 Step 4；`download` 結束碼 0 之後也要先量。
+- 在 Claude 程序裡的 `download` 也帶 `DROPBOX_FIX_PAUSE=180`；它回 5 改走 Terminal 時，重新說明並徵求同意。
 - 〈行為界線〉：`terminal-result`、`terminal-cancel` 進「直接做」，`download-via-terminal` 進「先問」。
 
 ### Hook
@@ -28,7 +29,7 @@
 ### 實測範圍
 
 - 經 Terminal.app 下載實測兩次（macOS 27.3、Dropbox 282.3.8974，2026-12-05），都不是用這一版的子命令：`osascript` 叫 Terminal 開的視窗裡 `materialize_policy=on`，Claude Code 開的 tmux 裡是 `off`。第一次在一個視窗連續讀檔：兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB；一個約 0.5 MB 的檔讀了 127 秒失敗，之後變成本機的；沒有一個讀取在上限內讀完；18:40 `fileproviderd` 自己結束（#34）。第二次 18:59 到 19:24，一個視窗只讀一個檔、檔與檔之間停 180 秒：剩下的五個檔全部下載完，`fileproviderd` 的 pid 沒變。停頓是不是讀得完的原因，只有這一次，未驗證。
-- 只在測試裡驗過：三個子命令與 `download` 的停頓、`fileproviderd` 重啟就停（`tests/test_local.sh` 267 項，替身 `osascript` 與 `pgrep`，不開真的 Terminal）；skill 的表與退回條件（`tests/test_skill_use.sh` 94 項）；hook（`tests/test_hooks.sh` 147 項）。AppleScript 編譯過；`osascript -` 對含單引號路徑的引號化實測過。
+- 只在測試裡驗過：三個子命令與 `download` 的停頓、跨執行的等待、停止原因的優先順序（`tests/test_local.sh` 318 項，替身 `osascript`、`pgrep`、`find`，不開真的 Terminal）；skill 的表、處理順序與退回條件（`tests/test_skill_use.sh` 105 項）；hook（`tests/test_hooks.sh` 147 項）。AppleScript 編譯過；`osascript -` 對含單引號路徑的引號化實測過。讀取停不下來的情況沒有測試（替身做不出殺不掉的程序）。
 - 未驗證：三個子命令在真的 Terminal 與 Dropbox 上跑。
 
 ## 0.8.1 — 2026-12-02
