@@ -8,7 +8,7 @@ The `local-status` and `download` subcommands of `dropbox-fix.sh` tell whether f
 
 ### Requirement: local-status reports online-only files by the dataless flag
 
-`dropbox-fix.sh local-status PATH` SHALL count regular files under PATH, SHALL treat a file as online-only exactly when `stat -f %Sf` lists `dataless`, and SHALL print `files=`, `online_only=`, `online_only_bytes=` (sum of the online-only files' `st_size`), `free_bytes=` (free space on PATH's volume as `df -Pk` reports it, converted to bytes, so a multiple of 1024) and `materialize_policy=` (the value `iopolicy.js` prints for this process: `default`, `off`, `on` or `unknown`), one per line in that order. When a file's flags cannot be read or `find` reports an error, it SHALL also print `scan_errors=<n>` (the number of such errors) after `online_only_bytes=`; with no errors that line SHALL be left out. When the free space cannot be read, the `free_bytes=` line SHALL be left out and the other four lines SHALL keep their order. It SHALL NOT read any file's content and SHALL exit 0.
+`dropbox-fix.sh local-status PATH` SHALL count regular files under PATH, SHALL treat a file as online-only exactly when `stat -f %Sf` lists `dataless`, and SHALL print `files=`, `online_only=`, `online_only_bytes=` (sum of the online-only files' `st_size`), `free_bytes=` (free space on PATH's volume as `df -Pk` reports it, converted to bytes, so a multiple of 1024) and `materialize_policy=` (the value `iopolicy.js` prints for this process: `default`, `off`, `on` or `unknown`), one per line in that order. When the scan is incomplete it SHALL also print `scan_errors=<n>` after `online_only_bytes=`, where n counts one for the listing when `find` exits non-zero or prints anything (however many lines), one when sorting fails or a list file cannot be written or read, and one for each file whose flags cannot be read; with no errors that line SHALL be left out. When the free space cannot be read, the `free_bytes=` line SHALL be left out and the other four lines SHALL keep their order. It SHALL NOT read any file's content and SHALL exit 0.
 
 #### Scenario: count online-only files without reading them
 
@@ -33,10 +33,22 @@ The `local-status` and `download` subcommands of `dropbox-fix.sh` tell whether f
 - **WHEN** `dropbox-fix.sh local-status <folder>` runs
 - **THEN** stdout contains `scan_errors=1` and the exit code is 0
 
+##### Example: the listing counts as one error
+
+- **GIVEN** a Dropbox folder holding `a.pdf` online-only and two subfolders that cannot be listed
+- **WHEN** `dropbox-fix.sh local-status <folder>` runs
+- **THEN** stdout contains `scan_errors=1`
+
+##### Example: find fails without a message
+
+- **GIVEN** a Dropbox folder holding `a.pdf` online-only and a `find` that lists the files and then exits 1 without printing anything
+- **WHEN** `dropbox-fix.sh local-status <folder>` and `dropbox-fix.sh download <folder>` run
+- **THEN** local-status prints `scan_errors=1`, download exits 7, and no file is read
+
 ---
 ### Requirement: both subcommands accept only paths inside a Dropbox folder under CloudStorage
 
-`local-status` and `download` SHALL resolve PATH to a physical path and SHALL accept it only when it lies under `$HOME/Library/CloudStorage/` inside a top-level folder whose name starts with `Dropbox`. Otherwise they SHALL print one reason line on stderr, read nothing, and exit 1.
+`local-status` and `download` SHALL resolve PATH to a physical path (a relative PATH is resolved from the current folder, so a lone `-` names the folder `-`, never the previous folder) and SHALL accept it only when it lies under `$HOME/Library/CloudStorage/` inside a top-level folder whose name starts with `Dropbox`. Otherwise they SHALL print one reason line on stderr, read nothing, and exit 1.
 
 #### Scenario: path outside Dropbox is refused before any read
 
@@ -53,6 +65,12 @@ The `local-status` and `download` subcommands of `dropbox-fix.sh` tell whether f
 | `$HOME/Library/CloudStorage/GoogleDrive-x/work` | 1 | another provider |
 | `$HOME/Library/CloudStorage/Dropbox/link-out` where `link-out` is a symlink to `$HOME/Documents` | 1 | resolved physically, lands outside |
 | `$HOME/Library/CloudStorage/Dropbox/missing` | 1 | does not exist |
+
+##### Example: a lone dash is a folder
+
+- **GIVEN** a Dropbox folder holding a subfolder named `-` with `a.pdf` online-only
+- **WHEN** `dropbox-fix.sh local-status -` runs with the Dropbox folder as the current folder
+- **THEN** the exit code is 0 and stdout contains `files=1` and `online_only=1`
 
 ---
 ### Requirement: download reads online-only files until none remain
@@ -243,7 +261,7 @@ When PATH holds at least one online-only file and `iopolicy.js` prints `off` or 
 ---
 ### Requirement: a scan that cannot read every file stops download
 
-When `find` exits with an error or prints one, when sorting the file list fails, or when a file's flags under PATH cannot be read, `download` and `download-via-terminal` SHALL read no file, SHALL NOT call `osascript`, SHALL print the number of errors on stderr, and SHALL exit 7. The check SHALL run before the `online_only=0` check, so a partial scan is never reported as nothing to download. During `download`, a file whose flags cannot be read after its read SHALL be counted as still online-only.
+When the scan is incomplete as `local-status` defines it (the listing fails, sorting fails, a list file cannot be written or read, or a file's flags cannot be read), `download` and `download-via-terminal` SHALL read no file, SHALL NOT call `osascript`, SHALL print the number of errors on stderr, and SHALL exit 7. The check SHALL run before the `online_only=0` check, so a partial scan is never reported as nothing to download. During `download`, a file whose flags cannot be read after its read SHALL be counted as still online-only, and when a list of files being downloaded cannot be written or read it SHALL print no summary, say so on stderr and exit 1.
 
 #### Scenario: a folder that cannot be listed
 
@@ -259,7 +277,7 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 ---
 ### Requirement: download-via-terminal runs download from a private run folder
 
-`dropbox-fix.sh download-via-terminal PATH` SHALL accept PATH under the same rules as `download` (exit 1 otherwise) and SHALL print the usage text and exit 64 without PATH. `DROPBOX_FIX_OSA_WAIT` (default 60) and `DROPBOX_FIX_PAUSE` (default 180) SHALL each be 1 to 5 digits when set, an empty value included; otherwise it SHALL print the usage text and exit 64. When PATH holds no online-only file it SHALL print `online_only=0` and exit 0 without calling `osascript`; when free space is smaller than the online-only total it SHALL exit 4 without calling `osascript`. Otherwise it SHALL use the folder `~/.local/state/mac-dropbox/runs` (created with mode 700 when missing), resolved to its physical path, and SHALL exit 1 without calling `osascript` when that path holds a character other than ASCII letters, digits, `/`, `.`, `_` and `-`, when any folder from `/` down to it is owned by an account other than the current user and root, is writable by its group or others without the sticky bit, or has an ACL entry that allows writing, or when the folder itself is not a mode 700 folder of the current user. It SHALL create a run folder there named by an 8-character run id of letters and digits, mode 700, holding the marker file `mac-dropbox-run`, `path` (the physical PATH, NUL-terminated, byte for byte), `pause` (the pause in seconds), copies of `dropbox-fix.sh` and `iopolicy.js` taken at that moment, and `runner.sh` (content that does not depend on PATH); the marker, `path`, `pause` and both copies SHALL be mode 400 and `runner.sh` mode 500, so that editing or updating the plugin while a download runs does not change the script the run executes; when any of this fails, or when the copy of `dropbox-fix.sh` does not pass `bash -n`, it SHALL remove the run folder, print a reason on stderr and exit 1 without calling `osascript`. It SHALL run `osascript -` with a fixed AppleScript on standard input and the path of `runner.sh` as its only argument, built into the Terminal `do script` command with `quoted form of`, so that neither PATH nor the run folder appears in the AppleScript source. On success it SHALL print `run_id=<id>` and exit 0. When `osascript` exits non-zero it SHALL try to claim the run for cancelling (see the runner requirement); when that succeeds it SHALL remove the run folder, print a reason on stderr and exit 6 without printing `run_id=`; when the runner has already claimed the run it SHALL print `run_id=<id>` and exit 0. When `osascript` has not ended within `DROPBOX_FIX_OSA_WAIT` seconds it SHALL stop it within a bounded time, say on stderr whether it stopped, print `run_id=<id>` and exit 6.
+`dropbox-fix.sh download-via-terminal PATH` SHALL accept PATH under the same rules as `download` (exit 1 otherwise) and SHALL print the usage text and exit 64 without PATH. `DROPBOX_FIX_OSA_WAIT` (default 60) and `DROPBOX_FIX_PAUSE` (default 180) SHALL each be 1 to 5 digits when set, an empty value included; otherwise it SHALL print the usage text and exit 64. When PATH holds no online-only file it SHALL print `online_only=0` and exit 0 without calling `osascript`; when free space is smaller than the online-only total it SHALL exit 4 without calling `osascript`. It SHALL use the folder `~/.local/state/mac-dropbox/runs` under the physical home folder, before scanning: each missing level SHALL be created mode 700 inside a parent already checked, and the mode of an existing folder SHALL NOT be changed. It SHALL exit 1 without calling `osascript` when the path holds a character other than ASCII letters, digits, `/`, `.`, `_` and `-`, when a level below the home folder is a symbolic link, when any folder from `/` down to `runs` is owned by an account other than the current user and root, is writable by its group or others without the sticky bit, or has an ACL entry that allows writing, appending, deleting, adding entries or changing the owner (an ACL that cannot be read counts as one that does), or when `runs` is not a mode 700 folder of the current user. The scan's file lists SHALL be kept in a folder inside `runs`, not in `$TMPDIR`. These checks guard against other accounts only: processes of the current user are trusted. It SHALL create a run folder there named by an 8-character run id of letters and digits, mode 700, holding the marker file `mac-dropbox-run`, `path` (the physical PATH, NUL-terminated, byte for byte), `pause` (the pause in seconds), copies of `dropbox-fix.sh` and `iopolicy.js` taken at that moment, and `runner.sh` (content that does not depend on PATH); the marker, `path`, `pause` and both copies SHALL be mode 400 and `runner.sh` mode 500, so that editing or updating the plugin while a download runs does not change the script the run executes; when any of this fails, or when the copy of `dropbox-fix.sh` does not pass `bash -n`, it SHALL remove the run folder, print a reason on stderr and exit 1 without calling `osascript`. It SHALL run `osascript -` with a fixed AppleScript on standard input and the path of `runner.sh` as its only argument, built into the Terminal `do script` command with `quoted form of`, so that neither PATH nor the run folder appears in the AppleScript source. On success it SHALL print `run_id=<id>` and exit 0. When `osascript` exits non-zero it SHALL claim the run for cancelling as `terminal-cancel` does; when the claim is cancel it SHALL remove the run, print a reason on stderr and exit 6 without printing `run_id=`; when the runner has the claim it SHALL print `run_id=<id>` and exit 0; otherwise it SHALL print `run_id=<id>` and exit 6. When it is interrupted while `osascript` runs, it SHALL cancel the run when it can and otherwise print `run_id=<id>`. When `osascript` has not ended within `DROPBOX_FIX_OSA_WAIT` seconds it SHALL stop it within a bounded time, say on stderr whether it stopped, print `run_id=<id>` and exit 6.
 
 #### Scenario: download handed to Terminal.app
 
@@ -282,7 +300,7 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 
 - **GIVEN** a Dropbox folder named `it's $(x) a` holding an online-only file `b'c d.pdf`, and an `osascript` stub that records its arguments and standard input and exits 0
 - **WHEN** `dropbox-fix.sh download-via-terminal <folder>` runs
-- **THEN** the exit code is 0, stdout has an 8-character `run_id=`, the stub received exactly `-` and `<run folder>/runner.sh`, its standard input contains `quoted form of` and `do script` and neither the folder name nor the run folder, the `path` file holds the folder, the run folder holds byte-identical copies of `dropbox-fix.sh` and `iopolicy.js`, the run folder is mode 700, `path` and the copy of `dropbox-fix.sh` are mode 400, `runner.sh` is mode 500, `pause` holds 180, and no file was read
+- **THEN** the exit code is 0, stdout has an 8-character `run_id=`, the stub was called once and received exactly `-` and `<run folder>/runner.sh`, its standard input contains `quoted form of` and `do script` and neither the folder name nor the run folder, the `path` file holds the folder, the run folder holds byte-identical copies of `dropbox-fix.sh` and `iopolicy.js`, the run folder is mode 700, `path` and the copy of `dropbox-fix.sh` are mode 400, `runner.sh` is mode 500, `pause` holds 180, and no file was read
 
 ##### Example: osascript refused
 
@@ -308,6 +326,24 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 - **WHEN** `dropbox-fix.sh download-via-terminal <folder>` runs with `DROPBOX_FIX_OSA_WAIT=x`, with `DROPBOX_FIX_OSA_WAIT` set to the empty string, and with `DROPBOX_FIX_PAUSE=x`
 - **THEN** each exit code is 64 and the stubbed `osascript` records no Terminal call
 
+##### Example: an open runs folder is refused and left as it is
+
+- **GIVEN** a Dropbox folder with one online-only file and an existing `runs` folder with mode 755
+- **WHEN** `dropbox-fix.sh download-via-terminal <folder>` and then `dropbox-fix.sh terminal-result zzzz9999` run
+- **THEN** the first exits 1 with no Terminal call, and the mode of `runs` is still 755 after both
+
+##### Example: a linked state folder is refused
+
+- **GIVEN** a Dropbox folder with one online-only file and `~/.local/state/mac-dropbox` as a symbolic link to an empty folder elsewhere
+- **WHEN** `dropbox-fix.sh download-via-terminal <folder>` runs
+- **THEN** the exit code is 1, stderr names a symbolic link, the folder elsewhere is still empty, and the stubbed `osascript` records no Terminal call
+
+##### Example: an ACL that allows deleting is refused
+
+- **GIVEN** a Dropbox folder with one online-only file and a `runs` folder of mode 700 with the ACL entry `everyone allow delete`
+- **WHEN** `dropbox-fix.sh download-via-terminal <folder>` runs
+- **THEN** the exit code is 1 and the stubbed `osascript` records no Terminal call
+
 ##### Example: a folder on the way that others can change is refused
 
 - **GIVEN** a Dropbox folder with one online-only file and a home folder with mode 777 and no sticky bit
@@ -330,12 +366,12 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 
 - **GIVEN** a Dropbox folder holding an online-only file named `b.pdf` followed by a newline and another online-only file named `b.pdf`
 - **WHEN** `dropbox-fix.sh download-via-terminal` runs on the path of the first one
-- **THEN** the exit code is 0 and the run folder's `path` file holds that path with its trailing newline
+- **THEN** the exit code is 0, reading the run folder's `path` file up to a NUL succeeds, and it holds that path with its trailing newline
 
 ---
 ### Requirement: the Terminal runner claims the run and checks what it runs
 
-`runner.sh` SHALL work inside its own folder and SHALL first create the symbolic link `claim` pointing to `runner`; when `claim` already exists it SHALL exit 0 without reading anything. It SHALL then check that its folder belongs to the current user and is mode 700, that `path` and `pause` are complete (a NUL-terminated path, a pause of 1 to 5 digits), and that the copies `dropbox-fix.sh` and `iopolicy.js` in its folder are regular files, not symbolic links, owned by the current user and not writable by their group or others; when any check fails it SHALL write the reason to `output`, publish `8` as `exit_code` and read no file. Otherwise it SHALL run `/bin/bash ./dropbox-fix.sh download <path>` from its folder, never the plugin's own copy, with `DROPBOX_FIX_PAUSE` set to the pause, write standard output and standard error to `output`, and publish the exit status as `exit_code` by writing a temporary file and renaming it only when the write succeeded. It SHALL NOT print file names in the Terminal window.
+`runner.sh` SHALL work inside its own folder and SHALL first create the symbolic link `claim` pointing to `runner` and read it back; when `claim` already exists, or is not then a link to `runner`, it SHALL exit 0 without reading anything. When its folder does not belong to the current user it SHALL exit without writing anything; otherwise it SHALL record its process id in `pid`. It SHALL then check that its folder is mode 700 with no ACL entry that lets another account change it, that `path`, `pause` and the copies `dropbox-fix.sh` and `iopolicy.js` are regular files, not symbolic links, owned by the current user, not writable by their group or others and without such an ACL entry, that `path` holds exactly one NUL-terminated path and `pause` exactly one line of 1 to 5 digits; when any check fails it SHALL write the reason to `output`, publish `8` as `exit_code` and read no file. Otherwise it SHALL run `/bin/bash ./dropbox-fix.sh download <path>` from its folder, never the plugin's own copy, with `DROPBOX_FIX_PAUSE` set to the pause, write standard output to `output` and standard error to `messages`, and publish the exit status as `exit_code` by writing a temporary file and renaming it only when the write succeeded. It SHALL NOT print file names in the Terminal window.
 
 #### Scenario: a finished run
 
@@ -372,10 +408,28 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 - **WHEN** `runner.sh` is run with `/bin/bash`
 - **THEN** `exit_code` holds `8`, `output` says the script can be changed by other accounts, and no file is read
 
+##### Example: the runner does nothing when the claim is a folder
+
+- **GIVEN** a run created by `download-via-terminal` with a folder named `claim` in it
+- **WHEN** `runner.sh` is run with `/bin/bash`
+- **THEN** the exit code is 0 and no file is read
+
+##### Example: runner refuses a path file with more than one path
+
+- **GIVEN** a run created by `download-via-terminal` whose `path` file has a second NUL-terminated path appended
+- **WHEN** `runner.sh` is run with `/bin/bash`
+- **THEN** `exit_code` holds `8`, `output` says the path file does not hold exactly one path, and no file is read
+
+##### Example: the runner keeps messages apart from the output
+
+- **GIVEN** a run created by `download-via-terminal` for a Dropbox folder with `a.pdf` online-only and a policy of `on`
+- **WHEN** `runner.sh` is run with `/bin/bash` and then `terminal-result` reads the run
+- **THEN** `messages` contains `pass 1, file 1/1`, `output` does not, and the result contains `--- download messages ---`
+
 ---
 ### Requirement: terminal-result reports a run by its id
 
-`dropbox-fix.sh terminal-result RUN_ID [SECONDS]` SHALL print the usage text and exit 64 when RUN_ID is not 8 ASCII letters or digits, or when a given SECONDS is not 1 to 5 digits (SECONDS defaults to 0 only when omitted). It SHALL locate the run in the runs folder checked as for `download-via-terminal` and SHALL exit 1 without removing anything when the run folder is a symbolic link, is not a mode 700 folder of the current user, or lacks a regular, non-link marker file. It SHALL wait at most SECONDS seconds for `exit_code`, stopping early when the run is cancelled. Without `exit_code` it SHALL print `started=yes` when `claim` points to `runner`, otherwise `started=no` (and `cancelled=yes` when `claim` points to `cancel`), then `finished=no`, and exit 0. With `exit_code` it SHALL exit 1 and keep the folder when `exit_code` is a symbolic link, not a regular file, unreadable or not only digits, or when `output` is a symbolic link, not a regular file or unreadable; otherwise it SHALL print `started=yes`, `finished=yes`, `exit_code=<n>`, the line `--- download output ---`, then the content of `output` unchanged, remove the files a run writes (and no other file), remove the folder with `rmdir`, and exit 0.
+`dropbox-fix.sh terminal-result RUN_ID [SECONDS]` SHALL print the usage text and exit 64 when RUN_ID is not 8 ASCII letters or digits, or when a given SECONDS is not 1 to 5 digits (SECONDS defaults to 0 only when omitted). It SHALL locate the run in the runs folder checked as for `download-via-terminal` without creating any folder or changing any mode (no runs folder means exit 1), and SHALL exit 1 without removing anything when the run folder is a symbolic link, is not a mode 700 folder of the current user, has an ACL entry that lets another account change it, or lacks a regular, non-link marker file. It SHALL wait at most SECONDS seconds for `exit_code`, stopping early when the run is cancelled; when the run folder disappears while it waits it SHALL say so on stderr and exit 1. Without `exit_code` it SHALL print `started=yes` when `claim` points to `runner` (followed by `interrupted=yes` when `pid` names a process that no longer exists), otherwise `started=no` (and `cancelled=yes` when `claim` points to `cancel`), then `finished=no`, and exit 0. With `exit_code` it SHALL exit 1 and keep the folder when `exit_code` is a symbolic link, not a regular file, unreadable or not only digits, or when `output` or `messages` is a symbolic link or cannot be read, or `output` is missing; it SHALL read both before printing anything, then print `started=yes`, `finished=yes`, `exit_code=<n>`, `stopped=<reason>` when `output` has a line starting `stopped=` (the reason as written when it is `timeouts`, `fast_failures`, `fileproviderd_restarted` or `read_not_stopped`, otherwise `unknown`), the line `--- download output ---`, the content of `output` unchanged, the line `--- download messages ---`, the content of `messages` unchanged, then remove the run as `terminal-cancel` does, and exit 0.
 
 #### Scenario: polling a run
 
@@ -424,10 +478,34 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 - **WHEN** `terminal-result` runs with `abc`, with `../x/yy`, with an unknown 8-character id, with `linked01`, with the run after its marker is removed, with an empty SECONDS and with SECONDS `9999999`
 - **THEN** the short id, the id with a slash and both SECONDS values exit 64; the unknown id, `linked01` and the run without a marker exit 1; and no folder is removed
 
+##### Example: the stop reason is reported before the output
+
+- **GIVEN** a finished run whose `output` starts with `stopped=fileproviderd_restarted`, and another whose `output` starts with `stopped=something_else`
+- **WHEN** `terminal-result` reads each
+- **THEN** the lines before `--- download output ---` hold `stopped=fileproviderd_restarted` for the first and `stopped=unknown` for the second
+
+##### Example: an interrupted run
+
+- **GIVEN** a run folder with the marker, `claim` pointing to `runner`, no `exit_code`, and `pid` naming a process that has ended
+- **WHEN** `dropbox-fix.sh terminal-result <id>` runs
+- **THEN** the exit code is 0 and stdout contains `started=yes`, `interrupted=yes` and `finished=no`
+
+##### Example: a run removed while waiting
+
+- **GIVEN** a run folder with the marker and `claim` pointing to `runner` that is removed three seconds later
+- **WHEN** `dropbox-fix.sh terminal-result <id> 8` runs
+- **THEN** the exit code is 1 and stderr says the run was removed while waiting
+
+##### Example: a lookup creates nothing
+
+- **GIVEN** a home folder without `~/.local`
+- **WHEN** `terminal-result zzzz9999` and `terminal-cancel zzzz9999` run
+- **THEN** both exit 1 and `~/.local` still does not exist
+
 ---
 ### Requirement: terminal-cancel cancels a run that has not started
 
-`dropbox-fix.sh terminal-cancel RUN_ID` SHALL locate the run as `terminal-result` does. It SHALL try to create `claim` pointing to `cancel`. When that succeeds it SHALL remove the run's files and folder as `terminal-result` does, print `cancelled=yes` and exit 0; the runner, started later, then finds `claim` or no folder and reads nothing. When `claim` already points to `runner` it SHALL print `cancelled=no` and `started=yes`, keep the folder and exit 0; when it already points to `cancel` it SHALL print `cancelled=yes` and exit 0.
+`dropbox-fix.sh terminal-cancel RUN_ID` SHALL locate the run as `terminal-result` does. It SHALL try to create `claim` pointing to `cancel` and read it back. When `claim` is a link to `cancel` it SHALL remove the run's own files, then `claim`, then the folder with `rmdir`; when any of the run's files cannot be removed it SHALL keep `claim`, so the run stays cancelled. It SHALL then print `cancelled=yes` and exit 0; a runner started later finds `claim` or no folder and reads nothing. When `claim` is a link to `runner` it SHALL print `cancelled=no` and `started=yes`, keep the folder and exit 0. When `claim` is anything else it SHALL change nothing and exit 1.
 
 #### Scenario: cancelling before Finder takes over
 
@@ -446,10 +524,22 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 - **WHEN** `dropbox-fix.sh terminal-cancel <id>` runs
 - **THEN** stdout contains `cancelled=no` and `started=yes`, the folder still exists, and the exit code is 0
 
+##### Example: a cancel whose cleanup fails stays cancelled
+
+- **GIVEN** a run folder with the marker and a `path` file that cannot be removed (immutable flag)
+- **WHEN** `dropbox-fix.sh terminal-cancel <id>` runs
+- **THEN** the exit code is 0, stdout contains `cancelled=yes`, and `claim` still points to `cancel`
+
+##### Example: a claim that is a folder
+
+- **GIVEN** a run folder with the marker and a folder named `claim`
+- **WHEN** `dropbox-fix.sh terminal-cancel <id>` runs
+- **THEN** the exit code is 1 and stdout has no `cancelled=` line
+
 ---
 ### Requirement: download paces its reads and stops when fileproviderd restarts
 
-`download` SHALL read one file at a time and, before every read after the first, wait `DROPBOX_FIX_PAUSE` seconds (default 0; a value that is not 1 to 5 digits SHALL print the usage text and exit 64), printing `  pausing <n>s` on stderr. It SHALL note the pid of the current user's `fileproviderd` before the first read and compare it after every read and every pause; when it differs it SHALL read no further file, print `stopped=fileproviderd_restarted` before `downloaded=`, say on stderr that `fileproviderd` changed, and exit 2. When no `fileproviderd` pid can be read at the start, this check SHALL be skipped.
+`download` SHALL read one file at a time and, before every read after the first, wait `DROPBOX_FIX_PAUSE` seconds (default 0; a value that is not 1 to 5 digits SHALL print the usage text and exit 64), printing `  pausing <n>s` on stderr; before its first read it SHALL also wait until that many seconds have passed since the last read of any earlier run, recorded in `~/.local/state/mac-dropbox/last-read`, saying so on stderr. It SHALL record the time after every read. It SHALL note the pid of the current user's `fileproviderd` before the first read and compare it after every read and every pause; when it differs it SHALL read no further file, print `stopped=fileproviderd_restarted` before `downloaded=`, say on stderr that `fileproviderd` changed, and exit 2. When no `fileproviderd` pid can be read at the start, this check SHALL be skipped. When a read cannot be stopped after its time limit it SHALL read no further file, print `stopped=read_not_stopped` and exit 2. These two reasons SHALL take precedence over `timeouts` and `fast_failures`: a lower-ranked reason never replaces a higher one.
 
 #### Scenario: Dropbox's daemon restarts during a download
 
@@ -467,3 +557,15 @@ When `find` exits with an error or prints one, when sorting the file list fails,
 - **GIVEN** a Dropbox folder with `a.pdf` and `b.pdf` online-only, a policy of `on`, and a `pgrep` stub that answers 100 and then 200
 - **WHEN** `dropbox-fix.sh download <folder>` runs
 - **THEN** the exit code is 2, stdout contains `stopped=fileproviderd_restarted`, exactly one file is read, and stderr says `fileproviderd changed`
+
+##### Example: a restart outranks fast failures
+
+- **GIVEN** a Dropbox folder with four online-only files whose reads fail at once, a policy of `on`, and a `pgrep` stub whose answer changes at the third read
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** the exit code is 2, stdout contains `stopped=fileproviderd_restarted`, and three files are read
+
+##### Example: a second run waits after the first run's last read
+
+- **GIVEN** a Dropbox folder with `a.pdf` online-only, a policy of `on`, and `last-read` holding the current time
+- **WHEN** `DROPBOX_FIX_PAUSE=2 dropbox-fix.sh download <folder>` runs
+- **THEN** the exit code is 0, stderr says it is pausing since the last read of an earlier run, it takes at least one second, and `last-read` holds a number afterwards

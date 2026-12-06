@@ -186,7 +186,7 @@ A Bash command that runs `dropbox-fix.sh` SHALL never be refused. Running means 
 | First Bash input (session `s1`) | Its output | Then `cp -R ~/Dropbox/a /tmp/a` |
 | --- | --- | --- |
 | bash /p/scripts/dropbox-fix.sh download-via-terminal ~/Dropbox/a | nothing | nothing |
-| bash /p/scripts/dropbox-fix.sh terminal-result /tmp/r | nothing | nothing |
+| bash /p/scripts/dropbox-fix.sh terminal-result abcd1234 | nothing | nothing |
 | bash /p/scripts/dropbox-fix.sh terminal-cancel abcd1234 | nothing | nothing |
 
 ---
