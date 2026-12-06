@@ -1,0 +1,239 @@
+import Darwin
+import MachO
+
+/// The AppleScript `launch` sends on standard input. It never contains a path: the copied
+/// tool and the run folder are items 1 and 2 of argv and reach the shell through
+/// `quoted form of`.
+public let launchAppleScript = """
+on run argv
+\ttell application "Terminal"
+\t\tdo script quoted form of (item 1 of argv) & " run " & quoted form of (item 2 of argv) & "; exit"
+\tend tell
+end run
+
+"""
+
+public struct LaunchOptions {
+    public var script: String
+    public var iopolicy: String
+    public var pause: Int
+    public var osaWait: Int
+    public var path: [UInt8]
+}
+
+/// The path of this executable, resolved.
+func selfExecutable() -> String? {
+    var size: UInt32 = 0
+    _NSGetExecutablePath(nil, &size)
+    var buf = [CChar](repeating: 0, count: Int(size) + 1)
+    guard _NSGetExecutablePath(&buf, &size) == 0, let real = realpath(buf, nil) else { return nil }
+    defer { free(real) }
+    return String(cString: real)
+}
+
+/// Copies a file into the run folder with a mode.
+func copyInto(_ run: Run, from source: String, as name: String, mode: mode_t) -> Bool {
+    let fd = open(source, O_RDONLY | O_CLOEXEC)
+    guard fd >= 0 else { return false }
+    let h = FD(fd)
+    guard let st = fstatOf(h.fd), isReg(st), let bytes = readAll(h.fd, limit: 256 << 20) else { return false }
+    return createFileAt(run.dir.fd, name, bytes, mode: mode)
+}
+
+/// Prints the run id. When it cannot be written the id goes to stderr and the exit code
+/// is 1: the run may start, so this is not a case for the Finder step.
+func printRunID(_ id: String) -> Int32? {
+    if writeAll(1, Array("run_id=\(id)\n".utf8)) { return nil }
+    warn("could not print the run id; the run may start: run_id=\(id)")
+    return 1
+}
+
+/// `launch`: everything `download-via-terminal` does after its PATH was checked.
+public func launch(_ o: LaunchOptions) -> Int32 {
+    blockHandledSignals()
+    let runs: OpenFolder
+    do {
+        runs = try openRunsFolder(create: true)
+        if let held = try lockHeldMessage(runs) {
+            warn(held)
+            return 9
+        }
+    } catch let e as ToolError {
+        warn(e.message)
+        return e.code
+    } catch { return 1 }
+    if let s = takePendingSignal() { return 128 + s }
+
+    let run: Run
+    do { run = try createRun(in: runs) } catch let e as ToolError {
+        warn(e.message)
+        return e.code
+    } catch { return 1 }
+    // From here until Terminal is asked, every way out removes the run.
+    func giveUp(_ code: Int32, _ message: String? = nil) -> Int32 {
+        if let message { warn(message) }
+        removeRun(run)
+        return code
+    }
+    guard let me = selfExecutable() else { return giveUp(1, "cannot find the dropbox-run executable to copy; Terminal was not asked") }
+    guard createFileAt(run.dir.fd, runMarker, [], mode: 0o400),
+          copyInto(run, from: o.script, as: "dropbox-fix.sh", mode: 0o400),
+          copyInto(run, from: o.iopolicy, as: "iopolicy.js", mode: 0o400),
+          copyInto(run, from: me, as: "dropbox-run", mode: 0o500)
+    else { return giveUp(1, "could not write the run folder \(run.path); Terminal was not asked") }
+    if let s = takePendingSignal() { return giveUp(128 + s, "interrupted; the run was removed") }
+
+    // A copy taken while the plugin was being rewritten may be cut short.
+    do {
+        let pid = try spawn(SpawnSpec(path: "/bin/bash", argv: ["bash", "-n", run.path + "/dropbox-fix.sh"]))
+        switch waitChild(pid) {
+        case .exited(0): break
+        case .exited:
+            return giveUp(1, "the copy of dropbox-fix.sh does not parse (was the plugin being updated?); Terminal was not asked")
+        case .signal(let s):
+            _ = stopChild(pid)
+            return giveUp(128 + s, "interrupted; the run was removed")
+        case .timedOut: return giveUp(1)
+        }
+    } catch let e as ToolError { return giveUp(1, e.message) } catch { return giveUp(1) }
+
+    // The scan and the free-space check, run by the copy inside the run folder, so that the
+    // scan's lists stay there.
+    switch preflight(run, o) {
+    case .proceed: break
+    case .nothingOnline:
+        removeRun(run)
+        return writeAll(1, Array("online_only=0\n".utf8)) ? 0 : 1
+    case .stop(let code, let message): return giveUp(code, message)
+    }
+
+    var pathFile = o.path
+    pathFile.append(0)
+    guard createFileAt(run.dir.fd, "path", pathFile, mode: 0o400),
+          createFileAt(run.dir.fd, "pause", Array("\(o.pause)\n".utf8), mode: 0o400)
+    else { return giveUp(1, "could not write the run folder \(run.path); Terminal was not asked") }
+
+    // The lock may have been taken while this run was being prepared.
+    do {
+        if let held = try lockHeldMessage(runs) { return giveUp(9, held) }
+    } catch let e as ToolError { return giveUp(e.code, e.message) } catch { return giveUp(1) }
+    if let s = takePendingSignal() { return giveUp(128 + s, "interrupted; the run was removed") }
+    return askTerminal(run, o)
+}
+
+enum PreflightResult: Equatable {
+    case proceed
+    case nothingOnline
+    case stop(Int32, String?)
+}
+
+func preflight(_ run: Run, _ o: LaunchOptions) -> PreflightResult {
+    var pipeFDs: [Int32] = [0, 0]
+    guard pipe(&pipeFDs) == 0 else { return .stop(1, "cannot create a pipe") }
+    let readEnd = FD(pipeFDs[0])
+    var writeEnd: FD? = FD(pipeFDs[1])
+    _ = fcntl(readEnd.fd, F_SETFD, FD_CLOEXEC)
+    _ = fcntl(writeEnd!.fd, F_SETFD, FD_CLOEXEC)
+    var env = currentEnvironment()
+    env["DROPBOX_FIX_RUN_DIR"] = run.path
+    let pathString = String(decoding: o.path, as: UTF8.self)
+    // A path that is not valid UTF-8 cannot be passed through argv as a String unchanged.
+    guard Array(pathString.utf8) == o.path else { return .stop(1, "the path is not valid UTF-8; Terminal was not asked") }
+    let pid: pid_t
+    do {
+        pid = try spawn(SpawnSpec(path: "/bin/bash", argv: ["bash", "./dropbox-fix.sh", "preflight", pathString],
+                                  env: env, cwd: run.path, stdout: writeEnd!.fd, stderr: 2))
+    } catch let e as ToolError { return .stop(1, e.message) } catch { return .stop(1, nil) }
+    writeEnd = nil
+    _ = fcntl(readEnd.fd, F_SETFL, O_NONBLOCK)
+    var out: [UInt8] = []
+    var buf = [UInt8](repeating: 0, count: 4096)
+    var status: Int32? = nil
+    while status == nil {
+        let n = buf.withUnsafeMutableBytes { read(readEnd.fd, $0.baseAddress!, $0.count) }
+        if n > 0 { out.append(contentsOf: buf[0..<n]); if out.count > 4096 { break } ; continue }
+        var st: Int32 = 0
+        if waitpid(pid, &st, WNOHANG) == pid { status = decodeStatus(st); break }
+        if let s = takePendingSignal() {
+            _ = stopChild(pid)
+            return .stop(128 + s, "interrupted; the run was removed")
+        }
+        sleepMillis(50)
+    }
+    while true {
+        let n = buf.withUnsafeMutableBytes { read(readEnd.fd, $0.baseAddress!, $0.count) }
+        if n <= 0 { break }
+        out.append(contentsOf: buf[0..<n])
+    }
+    guard let code = status else { _ = stopChild(pid); return .stop(1, "the scan printed more than expected; Terminal was not asked") }
+    if code != 0 { return .stop(code, nil) }
+    let text = String(decoding: out, as: UTF8.self)
+    if text == "online_only=0\n" { return .nothingOnline }
+    if text.hasPrefix("online_only="), text.hasSuffix("\n"),
+       let n = Int(text.dropFirst("online_only=".count).dropLast()), n > 0 {
+        return .proceed
+    }
+    return .stop(1, "the scan did not report how many files are online-only; Terminal was not asked")
+}
+
+/// Asks Terminal to run `<run>/dropbox-run run <run>` and handles what comes back.
+func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
+    var pipeFDs: [Int32] = [0, 0]
+    guard pipe(&pipeFDs) == 0 else { removeRun(run); return 1 }
+    let readEnd = FD(pipeFDs[0])
+    let writeEnd = FD(pipeFDs[1])
+    _ = fcntl(readEnd.fd, F_SETFD, FD_CLOEXEC)
+    _ = fcntl(writeEnd.fd, F_SETFD, FD_CLOEXEC)
+    let errFD = openat(run.dir.fd, "osa.err", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard errFD >= 0 else { removeRun(run); warn("could not write the run folder \(run.path); Terminal was not asked"); return 1 }
+    let osaErr = FD(errFD)
+    let pid: pid_t
+    do {
+        pid = try spawn(SpawnSpec(path: "osascript", argv: ["osascript", "-", run.path + "/dropbox-run", run.path],
+                                  searchPath: true, stdin: readEnd.fd, stderr: osaErr.fd))
+    } catch let e as ToolError {
+        removeRun(run)
+        warn("\(e.message); Terminal was not asked")
+        return 6
+    } catch { removeRun(run); return 6 }
+    // From here the Apple event may be on its way: the run is cancelled when it can be,
+    // and its id is printed otherwise.
+    _ = writeAll(writeEnd.fd, Array(launchAppleScript.utf8))
+    close(writeEnd.fd)
+    let outcome = waitChild(pid, timeout: o.osaWait)
+    switch outcome {
+    case .timedOut:
+        let stopped = stopChild(pid)
+        warn(stopped
+             ? "osascript did not return within \(o.osaWait)s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel"
+             : "osascript did not return within \(o.osaWait)s and could not be stopped. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel")
+        return printRunID(run.id) ?? 6
+    case .signal(let s):
+        _ = stopChild(pid)
+        if makeClaim(run.dir.fd, "cancel") == .cancel {
+            removeRun(run)
+            warn("interrupted while asking Terminal; the run was cancelled")
+        } else {
+            _ = printRunID(run.id)
+            warn("interrupted while asking Terminal; the run may have started: read it with terminal-result")
+        }
+        return 128 + s
+    case .exited(0):
+        return printRunID(run.id) ?? 0
+    case .exited(let code):
+        switch makeClaim(run.dir.fd, "cancel") {
+        case .cancel:
+            let text = (readFileAt(run.dir.fd, "osa.err", limit: 1 << 20) ?? []).prefix(300)
+            let reason = String(decoding: text.map { $0 == 10 ? 32 : $0 }, as: UTF8.self)
+            removeRun(run)
+            warn("osascript could not ask Terminal to run the download (exit \(code)): \(reason); the run was cancelled")
+            return 6
+        case .runner:
+            warn("osascript reported an error (exit \(code)), but the run has already started")
+            return printRunID(run.id) ?? 0
+        default:
+            warn("osascript reported an error (exit \(code)) and the run's claim is neither runner nor cancel; check it with terminal-result")
+            return printRunID(run.id) ?? 6
+        }
+    }
+}

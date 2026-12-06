@@ -1,0 +1,131 @@
+import Darwin
+
+/// Checks a run's hand-off files. Returns the path bytes and the pause, or the reason.
+public func checkHandoff(path: [UInt8]?, pause: [UInt8]?) -> Result<([UInt8], Int), HandoffError> {
+    guard let p = path, p.count >= 2, p.last == 0, !p.dropLast().contains(0) else {
+        return .failure(HandoffError("the path file does not hold exactly one path"))
+    }
+    guard let q = pause, q.last == 10, let s = Optional(String(decoding: q.dropLast(), as: UTF8.self)),
+          !q.dropLast().contains(10), let n = parseSeconds(s) else {
+        return .failure(HandoffError("the pause file is not one line of 1 to 5 digits"))
+    }
+    return .success((Array(p.dropLast()), n))
+}
+
+public struct HandoffError: Error, Equatable {
+    public let reason: String
+    init(_ r: String) { reason = r }
+}
+
+/// `run RUNFOLDER`: what Terminal runs.
+public func runner(_ folder: String) -> Int32 {
+    blockHandledSignals(resetIgnored: true)
+    // The contract: this folder and the runs folder above it are this user's, mode 700,
+    // without any ACL. Otherwise nothing is written here at all.
+    let dfd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard dfd >= 0 else {
+        // A run cancelled and removed before Terminal started this runner: nothing to do.
+        if errno == ENOENT { return 0 }
+        warn("cannot open the run folder")
+        return 8
+    }
+    let dir = FD(dfd)
+    let ufd = openat(dir.fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard ufd >= 0 else { warn("cannot open the runs folder"); return 8 }
+    let runsFD = FD(ufd)
+    do {
+        try checkContract(dir.fd, folder)
+        try checkContract(runsFD.fd, "the runs folder")
+    } catch let e as ToolError {
+        warn(e.message)
+        return 8
+    } catch { return 8 }
+
+    // Claim the run before writing anything: a cancel that came first wins.
+    if readClaim(dir.fd) != .none { return 0 }
+    if symlinkat("runner", dir.fd, "claim") != 0 { return 0 }
+    if readClaim(dir.fd) != .runner { return 0 }
+    guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else { return 8 }
+
+    func publish(_ code: Int32) {
+        _ = replaceFileAt(dir.fd, "exit_code", Array("\(code)\n".utf8))
+    }
+    // A refusal is published only when its reason was written, so an exit code never
+    // comes without an output.
+    func refuse(_ code: Int32, _ reason: String) -> Int32 {
+        let line = Array("the runner did not start the download: \(reason)\n".utf8)
+        if createFileAt(dir.fd, "output", line, mode: 0o600) && createFileAt(dir.fd, "messages", [], mode: 0o600) {
+            publish(code)
+        }
+        return code
+    }
+
+    let lockFD = openat(runsFD.fd, "lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
+    guard lockFD >= 0 else { return refuse(8, "could not open the lock") }
+    let lock = FD(lockFD)
+    guard let lst = fstatOf(lock.fd), isReg(lst), lst.st_uid == getuid(), lst.st_nlink == 1 else {
+        return refuse(8, "the lock is not a regular file of this user")
+    }
+    _ = fcntl(lock.fd, F_SETFL, 0)
+    var locked = false
+    for attempt in 0..<5 {
+        if flock(lock.fd, LOCK_EX | LOCK_NB) == 0 { locked = true; break }
+        if errno != EWOULDBLOCK { return refuse(8, "could not take the lock") }
+        if attempt < 4 { sleepMillis(200) }
+    }
+    guard locked else {
+        return refuse(9, "another Terminal download, or a read it started, is still running; the system releases the lock when they end")
+    }
+    let id = String(folder.split(separator: "/").last ?? "")
+    _ = ftruncate(lock.fd, 0)
+    _ = Array("\(id) \(getpid())\n".utf8).withUnsafeBytes { pwrite(lock.fd, $0.baseAddress!, $0.count, 0) }
+
+    let handoff = checkHandoff(path: readFileAt(dir.fd, "path", limit: 1 << 20),
+                               pause: readFileAt(dir.fd, "pause", limit: 64))
+    let target: [UInt8]
+    let pause: Int
+    switch handoff {
+    case .failure(let e): return refuse(8, e.reason)
+    case .success(let v): (target, pause) = v
+    }
+    let targetString = String(decoding: target, as: UTF8.self)
+    guard Array(targetString.utf8) == target else { return refuse(8, "the path is not valid UTF-8") }
+
+    let outFD = openat(dir.fd, "output", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard outFD >= 0 else { return 8 }
+    let out = FD(outFD)
+    let msgFD = openat(dir.fd, "messages", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard msgFD >= 0 else { return 8 }
+    let msgs = FD(msgFD)
+
+    var env = currentEnvironment()
+    env["DROPBOX_FIX_RUN_DIR"] = folder
+    env["DROPBOX_FIX_PAUSE"] = "\(pause)"
+    env["DROPBOX_FIX_TOOL"] = folder + "/dropbox-run"
+    let child: pid_t
+    do {
+        child = try spawn(SpawnSpec(path: "/bin/bash", argv: ["bash", "./dropbox-fix.sh", "download", targetString],
+                                    env: env, cwd: folder, stdout: out.fd, stderr: msgs.fd,
+                                    inherit: [lock.fd], newProcessGroup: true))
+    } catch let e as ToolError {
+        _ = writeAll(out.fd, Array("the runner did not start the download: \(e.message)\n".utf8))
+        publish(8)
+        return 8
+    } catch { return 8 }
+
+    // Ctrl-C and closing the window reach this process only (the download runs in its own
+    // group, without the terminal): pass each signal on to the download's group.
+    var status: Int32 = 0
+    while true {
+        let r = waitpid(child, &status, WNOHANG)
+        if r == child { break }
+        if r < 0 && errno != EINTR { status = 127 << 8; break }
+        if let s = takePendingSignal() { kill(-child, s) }
+        sleepMillis(100)
+    }
+    let code = decodeStatus(status)
+    publish(code)
+    // The lock descriptor closes here, but every process of the download that still holds
+    // its copy keeps the lock until it ends.
+    return code
+}
