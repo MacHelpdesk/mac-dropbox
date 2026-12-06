@@ -114,6 +114,9 @@ SELF="$HERE/${0##*/}"
 PIN_FILE="$HERE/../data/dropbox-run.pin"
 TOOL=""
 TOOL_COPY_DIR=""
+# The installed dropbox-run is a few MB; anything larger than this is not it.
+TOOL_MAX_BYTES=$((64 * 1024 * 1024))
+TOOL_READ_WAIT=20
 PIN_VERSION=""
 PIN_SHA=""
 SAFE_CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -832,8 +835,31 @@ find_tool() {
     echo "the private folder for the dropbox-run copy is not this user's" >&2; return 1
   fi
   copy="$TOOL_COPY_DIR/dropbox-run"
-  if ! ( umask 077; /bin/cat -- "$bin" > "$copy" ) 2>/dev/null; then
+  # The type check above and this read are two lookups of the path, not one descriptor; a
+  # file swapped in between is caught by the SHA-256 of the copy. What the read itself must
+  # not do is hang (a FIFO) or fill the disk (a huge file): it reads at most one byte more
+  # than TOOL_MAX_BYTES, runs in the background and is stopped after TOOL_READ_WAIT seconds.
+  ( umask 077; exec /usr/bin/head -c "$((TOOL_MAX_BYTES + 1))" -- "$bin" > "$copy" ) 2>/dev/null &
+  local rpid=$! waited=0 rrc
+  while kill -0 "$rpid" 2>/dev/null && [ "$waited" -lt "$((TOOL_READ_WAIT * 5))" ]; do
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  if kill -0 "$rpid" 2>/dev/null; then
+    kill -9 "$rpid" 2>/dev/null
+    wait "$rpid" 2>/dev/null
+    echo "reading the installed dropbox-run did not finish within ${TOOL_READ_WAIT}s (is it a regular file?); use the Finder route" >&2
+    return 1
+  fi
+  wait "$rpid"; rrc=$?
+  if [ "$rrc" -ne 0 ]; then
     echo "could not read the installed dropbox-run" >&2; return 1
+  fi
+  if [ "$(/usr/bin/stat -f %z "$copy" 2>/dev/null || echo x)" = x ] \
+     || [ "$(/usr/bin/stat -f %z "$copy")" -gt "$TOOL_MAX_BYTES" ]; then
+    rm -f "$copy"
+    echo "the installed dropbox-run is larger than ${TOOL_MAX_BYTES} bytes; it is not used" >&2
+    return 1
   fi
   actual="$(sha256_of "$copy")" || actual=""
   if [ "$actual" != "$PIN_SHA" ]; then

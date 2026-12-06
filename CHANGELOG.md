@@ -18,6 +18,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 - verify 第 1 輪之後的修正：claim 與刪除執行目錄都在執行目錄本身的 `flock` 底下做，runner 只在標記檔還在時佔住（取消與 runner 不會再留下查不到的目錄）；家目錄路徑照位元組 `/` 切（名稱以組合字元開頭時不會少查一層）；新建資料夾不受 umask 影響，一律 0700；關閉的標準描述元先補上唯讀的 `/dev/null`；launch 把被忽略的訊號設回預設，child 結束或被停掉之後再看一次訊號；腳本送不進 `osascript` 算交接失敗；鎖以描述元 9 交給下載（下載腳本用的是 3），每一個 spawn 設定都檢查；啟動失敗的拒絕原因寫得進去才公布；查不到（不是「不存在」）的檔一律不當成不存在；`result` 的輸出與訊息沒有大小上限，空的輸出不補換行。
 - 已安裝的 `dropbox-run` 的信任等同 plugin 本身的腳本，兩者都不逐層檢查所在的資料夾（維護者 2026-12-06 決定）。
+- 複製已安裝的 `dropbox-run` 時最多讀 64 MiB 加 1 位元組、20 秒讀不完就停，超過上限就拒絕並刪掉複本（自動安全審查的 MEDIUM：路徑換成 FIFO 會卡住、換成很大的檔會寫滿磁碟）。
 - Swift tools 版本是 6.0；測試名稱不用反引號識別字。
 
 ### Scripts
@@ -34,7 +35,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_local.sh` 443 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 128 項、`swift test` 20 項。
+- 只在測試裡驗過：`tests/test_local.sh` 449 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 128 項、`swift test` 20 項。
 - bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版在真的 Terminal 與 Dropbox 上未驗證。
 - 預建二進位的簽章、公證與 Release 還沒做，`dropbox-run.pin` 還不存在。
 

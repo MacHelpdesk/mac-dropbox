@@ -1799,5 +1799,32 @@ assert_eq "umask 0177: the run folder is 700" 700 "$(mode_of "$(runs_dir)/$(run_
 teardown
 
 
+# The installed path is a FIFO: refused at once, nothing hangs.
+setup
+plugin_copy
+mkfile a.pdf 1000 dataless
+printf 'version=1.0.0\nsha256=%s\n' "$(digest "$TOOL_BIN")" > "$T/plugin/data/dropbox-run.pin"
+mkdir -p "$HOME/.local/share/mac-dropbox/bin"
+mkfifo "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+t0=$SECONDS
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "installed FIFO: exit 10" 10 "$rc"
+[ $((SECONDS - t0)) -le 5 ] && ok "installed FIFO: does not hang" || bad "installed FIFO: does not hang" "took $((SECONDS - t0))s"
+teardown
+
+# The installed file is larger than the limit: refused, and its copy is removed.
+setup
+plugin_copy
+mkfile a.pdf 1000 dataless
+printf 'version=1.0.0\nsha256=%s\n' "$(digest "$TOOL_BIN")" > "$T/plugin/data/dropbox-run.pin"
+mkdir -p "$HOME/.local/share/mac-dropbox/bin"
+/bin/dd if=/dev/zero of="$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" bs=1 count=1 seek=$((64 * 1024 * 1024 + 9)) 2>/dev/null
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "oversized tool: exit 10" 10 "$rc"
+assert_has "oversized tool: says it is too large" "larger than" "$(cat "$T/stderr")"
+assert_eq  "oversized tool: no copy left" "" "$(ls -A "$TMPDIR" | grep '^mac-dropbox-tool')"
+assert_eq  "oversized tool: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
