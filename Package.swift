@@ -1,4 +1,4 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.0
 // dropbox-run: the parts of the Terminal download route of dropbox-use that bash cannot
 // do reliably (MacHelpdesk/mac-dropbox#36). Darwin APIs only; no other packages.
 import PackageDescription

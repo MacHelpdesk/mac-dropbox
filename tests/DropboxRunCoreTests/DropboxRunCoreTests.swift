@@ -63,7 +63,7 @@ func setAcl(_ path: String, _ kinds: [AclEntryKind], withPerm: Bool = true) -> B
 // spec-example: dropbox-local-files / ACL entries are read by tag
 @Suite("ACL entries are read by tag")
 struct AclTests {
-    @Test func `no entry passes on the way and as the runs folder`() throws {
+    @Test("no entry passes on the way and as the runs folder") func noEntryPassesOnTheWayAndAsTheRunsFolder() throws {
         let t = try TempFolder()
         let d = openDir(t.sub("a"))
         #expect(aclKind(fd: d.fd) == AclKind.none)
@@ -71,13 +71,13 @@ struct AclTests {
         #expect(throws: Never.self) { try checkContract(d.fd, "a") }
     }
 
-    @Test(arguments: [
+    @Test("entries decide the level", arguments: [
         ([AclEntryKind.deny], true, AclKind.denyOnly, true),
         ([AclEntryKind.deny], false, AclKind.denyOnly, true),
         ([AclEntryKind.deny, .allow], true, AclKind.allows, false),
         ([AclEntryKind.allow], true, AclKind.allows, false),
     ])
-    func `entries decide the level`(kinds: [AclEntryKind], perm: Bool, kind: AclKind, passesOnTheWay: Bool) throws {
+    func entriesDecideTheLevel(kinds: [AclEntryKind], perm: Bool, kind: AclKind, passesOnTheWay: Bool) throws {
         let t = try TempFolder()
         let p = t.sub("a")
         try #require(setAcl(p, kinds, withPerm: perm), "this volume does not take ACLs")
@@ -94,8 +94,8 @@ struct AclTests {
 
 @Suite("folder modes")
 struct ModeTests {
-    @Test(arguments: [(mode_t(0o700), true), (0o755, false), (0o1700, false), (0o750, false)])
-    func `the contract needs exactly 0700`(mode: mode_t, passes: Bool) throws {
+    @Test("the contract needs exactly 0700", arguments: [(mode_t(0o700), true), (0o755, false), (0o1700, false), (0o750, false)])
+    func theContractNeedsExactly0700(mode: mode_t, passes: Bool) throws {
         let t = try TempFolder()
         let d = openDir(t.sub("r", mode: mode))
         if passes {
@@ -105,8 +105,8 @@ struct ModeTests {
         }
     }
 
-    @Test(arguments: [(mode_t(0o755), true), (0o775, false), (0o1777, true), (0o757, false)])
-    func `a level on the way is not writable by others unless sticky`(mode: mode_t, passes: Bool) throws {
+    @Test("a level on the way is not writable by others unless sticky", arguments: [(mode_t(0o755), true), (0o775, false), (0o1777, true), (0o757, false)])
+    func aLevelOnTheWayIsNotWritableByOthersUnlessSticky(mode: mode_t, passes: Bool) throws {
         let t = try TempFolder()
         let d = openDir(t.sub("w", mode: mode))
         if passes {
@@ -116,7 +116,7 @@ struct ModeTests {
         }
     }
 
-    @Test func `the runs folder is created from the home folder down and found again`() throws {
+    @Test("the runs folder is created from the home folder down and found again") func theRunsFolderIsCreatedFromTheHomeFolderDownAndFoundAgain() throws {
         let t = try TempFolder()
         let home = t.sub("home", mode: 0o755)
         #expect(throws: ToolError.self) { try openRunsFolder(create: false, home: home) }
@@ -125,7 +125,26 @@ struct ModeTests {
         _ = try openRunsFolder(create: false, home: home)
     }
 
-    @Test func `a linked level is refused`() throws {
+    @Test("a name that starts with a combining mark is a level of its own")
+    func combiningMarkLevel() throws {
+        let t = try TempFolder()
+        let x = t.sub("x", mode: 0o777)
+        let level = x + "/\u{301}level"
+        mkdir(level, 0o755)
+        let home = level + "/home"
+        mkdir(home, 0o755)
+        chmod(level, 0o755)
+        chmod(home, 0o755)
+        do {
+            _ = try openRunsFolder(create: true, home: home)
+            Issue.record("a group-writable level before the combining mark was not checked")
+        } catch let e as ToolError {
+            #expect(e.message.contains("/x can be changed by another account"))
+        }
+        #expect(lstatAt(openDir(home).fd, ".local") == nil)
+    }
+
+    @Test("a linked level is refused") func aLinkedLevelIsRefused() throws {
         let t = try TempFolder()
         let home = t.sub("home", mode: 0o755)
         _ = t.sub("elsewhere")
@@ -144,7 +163,7 @@ struct RunTests {
         return (t, try openRunsFolder(create: true, home: home))
     }
 
-    @Test func `a cancel claim wins when there is none, and a runner claim is never overwritten`() throws {
+    @Test("a cancel claim wins when there is none, and a runner claim is never overwritten") func aCancelClaimWinsWhenThereIsNoneAndARunnerClaimIsNeverOverwritten() throws {
         let (tmp, runs) = try makeRuns()
         defer { withExtendedLifetime(tmp) {} }
         let run = try createRun(in: runs)
@@ -159,7 +178,7 @@ struct RunTests {
         #expect(makeClaim(run3.dir.fd, "cancel") == .other)
     }
 
-    @Test func `removal keeps the claim and marker when an entry cannot go`() throws {
+    @Test("removal keeps the claim and marker when an entry cannot go") func removalKeepsTheClaimAndMarkerWhenAnEntryCannotGo() throws {
         let (tmp, runs) = try makeRuns()
         defer { withExtendedLifetime(tmp) {} }
         let run = try createRun(in: runs)
@@ -174,7 +193,21 @@ struct RunTests {
         #expect(lstatAt(runs.fd.fd, run.id) == nil)
     }
 
-    @Test func `the lock reports its holder while held and is free after`() throws {
+    @Test("the run lock excludes a second holder of the run folder")
+    func runLockExcludes() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        let other = FD(openat(runs.fd.fd, run.id, O_RDONLY | O_DIRECTORY))
+        let blocked: Bool = withRunLock(run) {
+            flock(other.fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
+        }
+        #expect(blocked)
+        #expect(flock(other.fd, LOCK_EX | LOCK_NB) == 0)
+        flock(other.fd, LOCK_UN)
+    }
+
+    @Test("the lock reports its holder while held and is free after") func theLockReportsItsHolderWhileHeldAndIsFreeAfter() throws {
         let (tmp, runs) = try makeRuns()
         defer { withExtendedLifetime(tmp) {} }
         #expect(try lockHeldMessage(runs) == nil)
@@ -193,12 +226,12 @@ struct RunTests {
 struct PaceTests {
     let boot = "00000000-0000-0000-0000-000000000000"
 
-    @Test func `a record round-trips`() {
+    @Test("a record round-trips") func aRecordRoundTrips() {
         let r = PaceRecord(boot: boot, nanos: 42, state: .done)
         #expect(PaceRecord.parse(Array(r.line.utf8)) == r)
     }
 
-    @Test(arguments: [
+    @Test("malformed records are not records", arguments: [
         "",
         "pending\n",
         "mac-dropbox-pace 1 00000000-0000-0000-0000-000000000000 42 done",
@@ -208,12 +241,12 @@ struct PaceTests {
         "mac-dropbox-pace 1 00000000-0000-0000-0000-000000000000 -1 done\n",
         "mac-dropbox-pace 1 00000000-0000-0000-0000-000000000000 42 later\n",
     ])
-    func `malformed records are not records`(text: String) {
+    func malformedRecordsAreNotRecords(text: String) {
         #expect(PaceRecord.parse(Array(text.utf8)) == nil)
     }
 
     // spec-example: dropbox-local-files / records that are not trusted wait the full pause
-    @Test func `records that are not trusted wait the full pause`() {
+    @Test("records that are not trusted wait the full pause") func recordsThatAreNotTrustedWaitTheFullPause() {
         let now: UInt64 = 1_000_000_000_000
         let other = PaceRecord(boot: "OTHER-BOOT", nanos: now - 1_000_000_000, state: .done)
         let pending = PaceRecord(boot: boot, nanos: now - 1_000_000_000, state: .pending)
@@ -226,7 +259,7 @@ struct PaceTests {
     }
 
     // spec-example: dropbox-local-files / a recent record shortens the wait
-    @Test func `a recent record shortens the wait`() {
+    @Test("a recent record shortens the wait") func aRecentRecordShortensTheWait() {
         let now: UInt64 = 1_000_000_000_000
         let three = PaceRecord(boot: boot, nanos: now - 3_000_000_000, state: .done)
         #expect(secondsLeft(record: three, pause: 7, boot: boot, now: now) == 4)
@@ -236,14 +269,14 @@ struct PaceTests {
         #expect(secondsLeft(record: old, pause: 7, boot: boot, now: now) == 0)
     }
 
-    @Test func `the boot session can be read`() {
+    @Test("the boot session can be read") func theBootSessionCanBeRead() {
         #expect(bootSession() != nil)
     }
 }
 
 @Suite("hand-off and result parsing")
 struct ParseTests {
-    @Test func `hand-off files are checked strictly`() {
+    @Test("hand-off files are checked strictly") func handOffFilesAreCheckedStrictly() {
         let ok = checkHandoff(path: Array("/a b\0".utf8), pause: Array("180\n".utf8))
         if case .success(let v) = ok {
             #expect(v.0 == Array("/a b".utf8))
@@ -266,23 +299,23 @@ struct ParseTests {
         }
     }
 
-    @Test(arguments: [
+    @Test("the first stop line is reported", arguments: [
         ("downloaded=1\n", nil as String?),
         ("stopped=fileproviderd_restarted\ndownloaded=0\n", "fileproviderd_restarted"),
         ("stopped=something_else\n", "unknown"),
         ("stopped=\n", "unknown"),
         ("x\nstopped=timeouts\nstopped=read_not_stopped\n", "timeouts"),
     ])
-    func `the first stop line is reported`(output: String, reason: String?) {
+    func theFirstStopLineIsReported(output: String, reason: String?) {
         #expect(stopReason(in: Array(output.utf8)) == reason)
     }
 
-    @Test(arguments: [("0\n", 0 as Int?), ("2", 2), ("12\n\n", 12), ("", nil), ("x\n", nil), ("1 2\n", nil)])
-    func `exit status files`(text: String, code: Int?) {
+    @Test("exit status files", arguments: [("0\n", 0 as Int?), ("2", 2), ("12\n\n", 12), ("", nil), ("x\n", nil), ("1 2\n", nil)])
+    func exitStatusFiles(text: String, code: Int?) {
         #expect(parseExitCode(Array(text.utf8)) == code)
     }
 
-    @Test func `run ids and seconds`() {
+    @Test("run ids and seconds") func runIdsAndSeconds() {
         #expect(isRunID("abcD1234"))
         #expect(!isRunID("abc"))
         #expect(!isRunID("../x/yy1"))

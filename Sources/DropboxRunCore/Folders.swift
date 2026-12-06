@@ -118,7 +118,11 @@ public func openRunsFolder(create: Bool, home: String? = nil) throws -> OpenFold
     var cur = FD(rootFD)
     try checkWayLevel(cur.fd, "/")
     var path = ""
-    for part in phys.split(separator: "/", omittingEmptySubsequences: true).map(String.init) {
+    // Split on the byte "/", not on characters: a name that starts with a combining mark
+    // would otherwise join the slash before it and two levels would be looked up at once.
+    let parts = Array(phys.utf8).split(separator: 0x2F, omittingEmptySubsequences: true)
+        .map { String(decoding: $0, as: UTF8.self) }
+    for part in parts {
         path += "/" + part
         let next = try openFolderAt(cur.fd, part, path)
         try checkWayLevel(next.fd, path)
@@ -126,13 +130,20 @@ public func openRunsFolder(create: Bool, home: String? = nil) throws -> OpenFold
     }
     for level in runsLevels {
         path += "/" + level
+        var made = false
         if create, lstatAt(cur.fd, level) == nil, errno == ENOENT {
             // Another launcher may create it at the same moment: then it exists and is checked.
-            if mkdirat(cur.fd, level, 0o700) != 0 && errno != EEXIST {
+            if mkdirat(cur.fd, level, 0o700) == 0 {
+                made = true
+            } else if errno != EEXIST {
                 throw ToolError(1, "could not create \(path): \(errnoText(errno))")
             }
         }
         let next = try openFolderAt(cur.fd, level, path)
+        // mkdirat applies the umask; a folder made here gets exactly 0700 whatever it is.
+        if made && fchmod(next.fd, 0o700) != 0 {
+            throw ToolError(1, "could not set the mode of \(path)")
+        }
         if level == "runs" {
             try checkContract(next.fd, path)
         } else {

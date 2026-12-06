@@ -126,6 +126,17 @@ func replaceFileAt(_ dir: Int32, _ name: String, _ bytes: [UInt8]) -> Bool {
 /// not move when the wall clock is set.
 func monotonicNanos() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) }
 
+/// Opens /dev/null on any of the descriptors 0, 1 and 2 that is closed, so that no file this
+/// process opens later can land on a standard descriptor and be overwritten when a child's
+/// standard streams are set up. It is opened read-only, so that a write to a standard
+/// stream that was closed still fails, as it did before (a run id that cannot be printed).
+public func ensureStandardDescriptors() {
+    for fd in Int32(0)...2 where fcntl(fd, F_GETFD) == -1 {
+        let n = open("/dev/null", O_RDONLY)
+        if n >= 0 && n != fd { close(n) }
+    }
+}
+
 /// Sleeps for a number of milliseconds.
 func sleepMillis(_ ms: Int) { usleep(useconds_t(ms * 1000)) }
 

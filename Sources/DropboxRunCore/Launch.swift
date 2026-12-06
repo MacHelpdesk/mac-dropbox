@@ -53,6 +53,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     // dropbox-fix.sh starts launch in the background so that it can pass signals on, and a
     // shell starts background commands with SIGINT ignored: set it back so it can be handled.
     blockHandledSignals(resetIgnored: true)
+    ensureStandardDescriptors()
     let runs: OpenFolder
     do {
         runs = try openRunsFolder(create: true)
@@ -74,7 +75,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     // From here until Terminal is asked, every way out removes the run.
     func giveUp(_ code: Int32, _ message: String? = nil) -> Int32 {
         if let message { warn(message) }
-        removeRun(run)
+        withRunLock(run) { _ = removeRun(run) }
         return code
     }
     guard let me = selfExecutable() else { return giveUp(1, "cannot find the dropbox-run executable to copy; Terminal was not asked") }
@@ -104,7 +105,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     switch preflight(run, o) {
     case .proceed: break
     case .nothingOnline:
-        removeRun(run)
+        withRunLock(run) { _ = removeRun(run) }
         return writeAll(1, Array("online_only=0\n".utf8)) ? 0 : 1
     case .stop(let code, let message): return giveUp(code, message)
     }
@@ -168,6 +169,8 @@ func preflight(_ run: Run, _ o: LaunchOptions) -> PreflightResult {
         out.append(contentsOf: buf[0..<n])
     }
     guard let code = status else { _ = stopChild(pid); return .stop(1, "the scan printed more than expected; Terminal was not asked") }
+    // A signal that arrived while the scan was ending is handled, not lost.
+    if let s = takePendingSignal() { return .stop(128 + s, "interrupted; the run was removed") }
     if code != 0 { return .stop(code, nil) }
     let text = String(decoding: out, as: UTF8.self)
     if text == "online_only=0\n" { return .nothingOnline }
@@ -181,39 +184,58 @@ func preflight(_ run: Run, _ o: LaunchOptions) -> PreflightResult {
 /// Asks Terminal to run `<run>/dropbox-run run <run>` and handles what comes back.
 func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
     var pipeFDs: [Int32] = [0, 0]
-    guard pipe(&pipeFDs) == 0 else { removeRun(run); return 1 }
+    guard pipe(&pipeFDs) == 0 else { withRunLock(run) { _ = removeRun(run) }; return 1 }
     let readEnd = FD(pipeFDs[0])
     var writeEnd: FD? = FD(pipeFDs[1])
     _ = fcntl(readEnd.fd, F_SETFD, FD_CLOEXEC)
     _ = fcntl(writeEnd!.fd, F_SETFD, FD_CLOEXEC)
     let errFD = openat(run.dir.fd, "osa.err", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard errFD >= 0 else { removeRun(run); warn("could not write the run folder \(run.path); Terminal was not asked"); return 1 }
+    guard errFD >= 0 else { withRunLock(run) { _ = removeRun(run) }; warn("could not write the run folder \(run.path); Terminal was not asked"); return 1 }
     let osaErr = FD(errFD)
     let pid: pid_t
     do {
         pid = try spawn(SpawnSpec(path: "osascript", argv: ["osascript", "-", run.path + "/dropbox-run", run.path],
                                   searchPath: true, stdin: readEnd.fd, stderr: osaErr.fd))
     } catch let e as ToolError {
-        removeRun(run)
+        withRunLock(run) { _ = removeRun(run) }
         warn("\(e.message); Terminal was not asked")
         return 6
-    } catch { removeRun(run); return 6 }
+    } catch { withRunLock(run) { _ = removeRun(run) }; return 6 }
     // From here the Apple event may be on its way: the run is cancelled when it can be,
     // and its id is printed otherwise.
-    _ = writeAll(writeEnd!.fd, Array(launchAppleScript.utf8))
+    // A script that did not reach osascript is a failed hand-off even when osascript exits 0.
+    let sent = writeAll(writeEnd!.fd, Array(launchAppleScript.utf8))
     writeEnd = nil   // closes it, so osascript reads the end of the script
-    let outcome = waitChild(pid, timeout: o.osaWait)
+    var outcome = waitChild(pid, timeout: o.osaWait)
+    // Only a child that waitChild left running (a signal arrived first) still needs stopping.
+    var needsStop = false
+    if case .signal = outcome { needsStop = true }
+    if case .timedOut = outcome {
+        let stopped = stopChild(pid)
+        if let s = takePendingSignal() {
+            outcome = .signal(s)
+        } else {
+            warn(stopped
+                 ? "osascript did not return within \(o.osaWait)s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel"
+                 : "osascript did not return within \(o.osaWait)s and could not be stopped. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel")
+            return printRunID(run.id) ?? 6
+        }
+    } else if case .exited(let code) = outcome {
+        // A signal that arrived while osascript was ending is handled, not lost.
+        if let s = takePendingSignal() {
+            outcome = .signal(s)
+        } else if code == 0 && !sent {
+            outcome = .exited(70)
+        }
+    }
     switch outcome {
     case .timedOut:
-        let stopped = stopChild(pid)
-        warn(stopped
-             ? "osascript did not return within \(o.osaWait)s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel"
-             : "osascript did not return within \(o.osaWait)s and could not be stopped. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel")
-        return printRunID(run.id) ?? 6
+        return printRunID(run.id) ?? 6   // handled above
     case .signal(let s):
-        _ = stopChild(pid)
-        if makeClaim(run.dir.fd, "cancel") == .cancel {
-            removeRun(run)
+        // stopChild only on a child that has not been reaped: waitChild returns .signal
+        // before reaping, and the other paths above have already reaped or stopped it.
+        if needsStop { _ = stopChild(pid) }
+        if cancelAndRemove(run) == .cancel {
             warn("interrupted while asking Terminal; the run was cancelled")
         } else {
             _ = printRunID(run.id)
@@ -223,11 +245,11 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
     case .exited(0):
         return printRunID(run.id) ?? 0
     case .exited(let code):
-        switch makeClaim(run.dir.fd, "cancel") {
+        let text = (readFileAt(run.dir.fd, "osa.err", limit: 1 << 20) ?? []).prefix(300)
+        let reason = code == 70 && !sent ? "the script could not be sent to osascript"
+            : String(decoding: text.map { $0 == 10 ? 32 : $0 }, as: UTF8.self)
+        switch cancelAndRemove(run) {
         case .cancel:
-            let text = (readFileAt(run.dir.fd, "osa.err", limit: 1 << 20) ?? []).prefix(300)
-            let reason = String(decoding: text.map { $0 == 10 ? 32 : $0 }, as: UTF8.self)
-            removeRun(run)
             warn("osascript could not ask Terminal to run the download (exit \(code)): \(reason); the run was cancelled")
             return 6
         case .runner:

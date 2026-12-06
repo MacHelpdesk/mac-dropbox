@@ -115,6 +115,7 @@ echo "read $name" >> "$STUB_STATE/calls"
 echo "$(/bin/date +%s) $name" >> "$STUB_STATE/read_at"
 if [ -f "$STUB_STATE/block" ] && grep -qxF "$name" "$STUB_STATE/block"; then
   echo $$ >> "$STUB_STATE/hang_pids"
+  echo $PPID >> "$STUB_STATE/dd_parents"
   while [ ! -e "$STUB_STATE/release" ]; do sleep 0.2; done
 fi
 if grep -qxF "$name" "$STUB_STATE/hang"; then
@@ -1103,9 +1104,12 @@ RUN="$(runs_dir)/$(run_id_of)"
 RP=$!
 n=0; while [ "$(reads a.pdf)" -lt 1 ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 kill -9 "$RP"; wait "$RP" 2>/dev/null
+# Kill the download's shell as well, so that only the read itself is left holding the lock.
+while read -r pp; do [ -n "$pp" ] && kill -9 "$pp" 2>/dev/null; done < "$STUB_STATE/dd_parents"
+sleep 0.5
 mkfile b.pdf 1000 dataless
 OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX/b.pdf" 2>"$T/stderr")"; rc=$?
-assert_eq "read left behind: refused while the read lives" 9 "$rc"
+assert_eq "read left behind: refused while only the read lives" 9 "$rc"
 touch "$STUB_STATE/release"
 rc=9; n=0
 while [ "$rc" -eq 9 ] && [ "$n" -lt 30 ]; do
@@ -1763,6 +1767,37 @@ assert_eq "install onto a folder: exit status" 1 "$rc"
 assert_eq "install onto a folder: the folder stays empty" "" "$(ls -A "$BIN/dropbox-run-1.0.0")"
 assert_eq "install onto a folder: no temporary file left" "dropbox-run-1.0.0" "$(ls -A "$BIN")"
 teardown
+
+# A broken pipe on standard output: the run id goes to stderr and the exit status is 1.
+setup
+mkfile a.pdf 1000 dataless
+/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr" | { exec 0<&-; sleep 2; }
+rc=${PIPESTATUS[0]}
+assert_eq  "broken pipe: exit status" 1 "$rc"
+assert_has "broken pipe: run id on stderr" "run_id=" "$(cat "$T/stderr")"
+teardown
+
+# pace wait, run as the tool is run, gives less than the pause after a recent done record.
+setup
+mkdir -p "$(runs_dir)/abcd1234"
+chmod 700 "$HOME/.local" "$HOME/.local/state" "$HOME/.local/state/mac-dropbox" "$(runs_dir)" "$(runs_dir)/abcd1234"
+DROPBOX_FIX_RUN_DIR="$(runs_dir)/abcd1234" "$DROPBOX_FIX_TOOL" pace mark done
+sleep 2
+left="$(DROPBOX_FIX_RUN_DIR="$(runs_dir)/abcd1234" "$DROPBOX_FIX_TOOL" pace wait 30)"
+case "$left" in 2[6789]|30) [ "$left" -lt 30 ] && ok "pace wait: shorter than the pause ($left)" || bad "pace wait: shorter than the pause" "$left" ;; *) bad "pace wait: shorter than the pause" "[$left]" ;; esac
+assert_eq "pace wait: a pending record waits the whole pause" 30 "$(DROPBOX_FIX_RUN_DIR="$(runs_dir)/abcd1234" "$DROPBOX_FIX_TOOL" pace mark pending; DROPBOX_FIX_RUN_DIR="$(runs_dir)/abcd1234" "$DROPBOX_FIX_TOOL" pace wait 30)"
+teardown
+
+# A restrictive umask does not change the mode of the folders the tool creates.
+setup
+mkfile a.pdf 1000 dataless
+# 0177 takes the owner's search bit away from new folders, which would leave them unusable.
+OUT="$( umask 0177; /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "umask 0177: exit status" 0 "$rc"
+assert_eq "umask 0177: .local is 700" 700 "$(mode_of "$HOME/.local")"
+assert_eq "umask 0177: the run folder is 700" 700 "$(mode_of "$(runs_dir)/$(run_id_of)")"
+teardown
+
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

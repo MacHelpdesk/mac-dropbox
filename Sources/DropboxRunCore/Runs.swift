@@ -36,6 +36,7 @@ public func createRun(in runs: OpenFolder) throws -> Run {
             throw ToolError(1, "could not open the new run folder under \(runs.path)")
         }
         let run = Run(runs: runs, id: id, dir: FD(fd))
+        _ = fchmod(fd, 0o700)   // mkdirat applies the umask
         do {
             try checkContract(fd, run.path)
         } catch {
@@ -67,6 +68,26 @@ public func locateRun(_ id: String, home: String? = nil) throws -> Run {
 }
 
 public enum Claim: Equatable { case none, runner, cancel, other }
+
+/// Runs `body` while holding flock on the run folder itself. The runner claims a run and
+/// cancel or result remove one only under this lock, so a runner can never claim a run in
+/// the middle of its removal.
+public func withRunLock<T>(_ run: Run, _ body: () -> T) -> T {
+    while flock(run.dir.fd, LOCK_EX) != 0 && errno == EINTR {}
+    defer { flock(run.dir.fd, LOCK_UN) }
+    return body()
+}
+
+/// Claims a run for cancelling and, when the claim is cancel, removes it, both under the
+/// run lock. Returns the claim.
+@discardableResult
+public func cancelAndRemove(_ run: Run) -> Claim {
+    withRunLock(run) {
+        let c = makeClaim(run.dir.fd, "cancel")
+        if c == .cancel { removeRun(run) }
+        return c
+    }
+}
 
 /// The claim of a run: nothing, a link to exactly `runner` or `cancel`, or anything else.
 public func readClaim(_ dir: Int32) -> Claim {
@@ -129,8 +150,17 @@ private func removeInnerFolder(_ run: Run, _ name: String) -> Bool {
 public func removeRun(_ run: Run) -> Bool {
     var left = false
     let d = run.dir.fd
+    // A name that cannot be looked up (an error other than "no such file") is not taken as
+    // absent: the run is kept.
+    func look(_ f: String) -> stat?? {
+        if let st = lstatAt(d, f) { return .some(st) }
+        if errno == ENOENT { return .some(nil) }
+        warn("cannot check \(run.path)/\(f); the run is kept")
+        left = true
+        return nil
+    }
     for f in runFiles {
-        guard let st = lstatAt(d, f) else { continue }
+        guard let found = look(f), let st = found else { continue }
         if isReg(st) || isLink(st) {
             if unlinkat(d, f, 0) != 0 {
                 warn("could not remove \(run.path)/\(f)")
@@ -142,7 +172,7 @@ public func removeRun(_ run: Run) -> Bool {
         }
     }
     for f in runDirs {
-        guard let st = lstatAt(d, f) else { continue }
+        guard let found = look(f), let st = found else { continue }
         if isDir(st) {
             if !removeInnerFolder(run, f) {
                 warn("could not remove \(run.path)/\(f)")
@@ -157,11 +187,15 @@ public func removeRun(_ run: Run) -> Bool {
         warn("the run folder was not fully removed; its claim and marker are kept: \(run.path)")
         return false
     }
-    if let st = lstatAt(d, "claim"), isLink(st), unlinkat(d, "claim", 0) != 0 {
+    guard let claimFound = look("claim"), let markerFound = look(runMarker) else {
+        warn("the run folder was not fully removed; its claim and marker are kept: \(run.path)")
+        return false
+    }
+    if let st = claimFound, isLink(st), unlinkat(d, "claim", 0) != 0 {
         warn("could not remove \(run.path)/claim; the marker is kept")
         return false
     }
-    if let st = lstatAt(d, runMarker), isReg(st), unlinkat(d, runMarker, 0) != 0 {
+    if let st = markerFound, isReg(st), unlinkat(d, runMarker, 0) != 0 {
         return false
     }
     if unlinkat(run.runs.fd.fd, run.id, AT_REMOVEDIR) != 0 {

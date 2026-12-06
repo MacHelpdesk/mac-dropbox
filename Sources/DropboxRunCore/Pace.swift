@@ -96,7 +96,13 @@ public func paceMark(_ state: PaceState) throws {
         let rec = PaceRecord(boot: boot, nanos: monotonicNanos(), state: state)
         if replaceFileAt(runs.fd.fd, "last-read", Array(rec.line.utf8)) { return }
     }
-    if let st = lstatAt(runs.fd.fd, "last-read") {
+    // Only "no such file" means there is no old record; any other failure to look leaves it
+    // possibly in place, and the download must not go on trusting it.
+    let found = lstatAt(runs.fd.fd, "last-read")
+    if found == nil && errno != ENOENT {
+        throw ToolError(1, "the time of the reads could not be recorded, and whether the old record (\(runs.path)/last-read) is still there cannot be checked; stopping, the result is unknown")
+    }
+    if let st = found {
         if !(isReg(st) || isLink(st)) || unlinkat(runs.fd.fd, "last-read", 0) != 0 {
             throw ToolError(1, "the time of the reads could not be recorded nor the old record (\(runs.path)/last-read) removed; stopping, the result is unknown")
         }

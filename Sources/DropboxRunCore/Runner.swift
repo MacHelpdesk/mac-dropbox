@@ -20,6 +20,7 @@ public struct HandoffError: Error, Equatable {
 /// `run RUNFOLDER`: what Terminal runs.
 public func runner(_ folder: String) -> Int32 {
     blockHandledSignals(resetIgnored: true)
+    ensureStandardDescriptors()
     // The contract: this folder and the runs folder above it are this user's, mode 700,
     // without any ACL. Otherwise nothing is written here at all.
     let dfd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -41,11 +42,20 @@ public func runner(_ folder: String) -> Int32 {
         return 8
     } catch { return 8 }
 
-    // Claim the run before writing anything: a cancel that came first wins.
-    if readClaim(dir.fd) != .none { return 0 }
-    if symlinkat("runner", dir.fd, "claim") != 0 { return 0 }
-    if readClaim(dir.fd) != .runner { return 0 }
-    guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else { return 8 }
+    // Claim the run before writing anything, under the run lock: a cancel that came first
+    // wins, and a run whose marker is gone is being removed and is left alone.
+    let id = String(folder.split(separator: "/").last ?? "")
+    let runsFolder = OpenFolder(fd: runsFD, path: "the runs folder")
+    let runHandle = Run(runs: runsFolder, id: id, dir: dir)
+    let claimed: Int32? = withRunLock(runHandle) {
+        guard let m = lstatAt(dir.fd, runMarker), isReg(m) else { return 0 }
+        if readClaim(dir.fd) != .none { return 0 }
+        if symlinkat("runner", dir.fd, "claim") != 0 { return 0 }
+        if readClaim(dir.fd) != .runner { return 0 }
+        guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else { return 8 }
+        return nil
+    }
+    if let code = claimed { return code }
 
     func publish(_ code: Int32) {
         _ = replaceFileAt(dir.fd, "exit_code", Array("\(code)\n".utf8))
@@ -76,9 +86,11 @@ public func runner(_ folder: String) -> Int32 {
     guard locked else {
         return refuse(9, "another Terminal download, or a read it started, is still running; the system releases the lock when they end")
     }
-    let id = String(folder.split(separator: "/").last ?? "")
-    _ = ftruncate(lock.fd, 0)
-    _ = Array("\(id) \(getpid())\n".utf8).withUnsafeBytes { pwrite(lock.fd, $0.baseAddress!, $0.count, 0) }
+    let holder = Array("\(id) \(getpid())\n".utf8)
+    let wrote = holder.withUnsafeBytes { pwrite(lock.fd, $0.baseAddress!, $0.count, 0) }
+    guard wrote == holder.count, ftruncate(lock.fd, off_t(holder.count)) == 0 else {
+        return refuse(8, "could not record the holder of the lock")
+    }
 
     let handoff = checkHandoff(path: readFileAt(dir.fd, "path", limit: 1 << 20),
                                pause: readFileAt(dir.fd, "pause", limit: 64))
@@ -106,10 +118,12 @@ public func runner(_ folder: String) -> Int32 {
     do {
         child = try spawn(SpawnSpec(path: "/bin/bash", argv: ["bash", "./dropbox-fix.sh", "download", targetString],
                                     env: env, cwd: folder, stdout: out.fd, stderr: msgs.fd,
-                                    inherit: [lock.fd], newProcessGroup: true))
+                                    moves: [(lock.fd, 9)], newProcessGroup: true))
     } catch let e as ToolError {
-        _ = writeAll(out.fd, Array("the runner did not start the download: \(e.message)\n".utf8))
-        publish(8)
+        // Published only when the reason was written, as for every refusal.
+        if writeAll(out.fd, Array("the runner did not start the download: \(e.message)\n".utf8)) && fsync(out.fd) == 0 {
+            publish(8)
+        }
         return 8
     } catch { return 8 }
 

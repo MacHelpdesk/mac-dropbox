@@ -27,6 +27,7 @@ public func parseExitCode(_ bytes: [UInt8]) -> Int? {
 /// `result ID [SECONDS]`.
 public func result(_ id: String, wait: Int) -> Int32 {
     signal(SIGPIPE, SIG_IGN)
+    ensureStandardDescriptors()
     let run: Run
     do { run = try locateRun(id) } catch let e as ToolError {
         warn(e.message)
@@ -73,13 +74,17 @@ public func result(_ id: String, wait: Int) -> Int32 {
         warn("the exit status of run \(id) is not a number\(keep)")
         return 1
     }
-    guard let ost = lstatAt(d, "output"), isReg(ost), let output = readFileAt(d, "output") else {
+    guard let ost = lstatAt(d, "output"), isReg(ost), let output = readFileAt(d, "output", limit: Int.max) else {
         warn("the output of run \(id) is missing or cannot be read\(keep)")
         return 1
     }
     var messages: [UInt8] = []
+    if lstatAt(d, "messages") == nil && errno != ENOENT {
+        warn("cannot check the messages of run \(id)\(keep)")
+        return 1
+    }
     if let mst = lstatAt(d, "messages") {
-        guard isReg(mst), let m = readFileAt(d, "messages") else {
+        guard isReg(mst), let m = readFileAt(d, "messages", limit: Int.max) else {
             warn("the messages of run \(id) are not a regular file or cannot be read\(keep)")
             return 1
         }
@@ -95,21 +100,21 @@ public func result(_ id: String, wait: Int) -> Int32 {
         warn("could not write the result of run \(id)\(keep)")
         return 1
     }
-    removeRun(run)
+    withRunLock(run) { _ = removeRun(run) }
     return 0
 }
 
 /// `cancel ID`.
 public func cancel(_ id: String) -> Int32 {
     signal(SIGPIPE, SIG_IGN)
+    ensureStandardDescriptors()
     let run: Run
     do { run = try locateRun(id) } catch let e as ToolError {
         warn(e.message)
         return e.code
     } catch { return 1 }
-    switch makeClaim(run.dir.fd, "cancel") {
+    switch cancelAndRemove(run) {
     case .cancel:
-        removeRun(run)
         return writeAll(1, Array("cancelled=yes\n".utf8)) ? 0 : 1
     case .runner:
         return writeAll(1, Array("cancelled=no\nstarted=yes\n".utf8)) ? 0 : 1

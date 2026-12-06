@@ -45,43 +45,57 @@ struct SpawnSpec {
     var stderr: Int32? = nil
     /// Descriptors kept open in the child besides the three standard ones.
     var inherit: [Int32] = []
+    /// Descriptors given to the child under another number: (source, number in the child).
+    var moves: [(Int32, Int32)] = []
     var newProcessGroup = false
 }
 
 /// Starts a child with posix_spawn: default dispositions and an empty signal mask, every
 /// descriptor closed except the three standard ones and `inherit`.
 func spawn(_ s: SpawnSpec) throws -> pid_t {
+    // Every setup call is checked: a child started without one of them (its own process
+    // group, the lock descriptor) would run without what this tool promises.
+    func check(_ rc: Int32, _ what: String) throws {
+        if rc != 0 { throw ToolError(1, "could not prepare \(s.path) (\(what)): \(errnoText(rc))") }
+    }
     var attr: posix_spawnattr_t? = nil
-    posix_spawnattr_init(&attr)
+    try check(posix_spawnattr_init(&attr), "attributes")
     defer { posix_spawnattr_destroy(&attr) }
     var flags = Int32(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT)
     if s.newProcessGroup {
         flags |= Int32(POSIX_SPAWN_SETPGROUP)
-        posix_spawnattr_setpgroup(&attr, 0)
+        try check(posix_spawnattr_setpgroup(&attr, 0), "process group")
     }
-    posix_spawnattr_setflags(&attr, Int16(flags))
+    try check(posix_spawnattr_setflags(&attr, Int16(flags)), "flags")
     var empty = sigset_t()
     sigemptyset(&empty)
-    posix_spawnattr_setsigmask(&attr, &empty)
+    try check(posix_spawnattr_setsigmask(&attr, &empty), "signal mask")
     var defaults = sigset_t()
     sigemptyset(&defaults)
     for sig in [SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGQUIT] { sigaddset(&defaults, sig) }
-    posix_spawnattr_setsigdefault(&attr, &defaults)
+    try check(posix_spawnattr_setsigdefault(&attr, &defaults), "signal defaults")
 
     var actions: posix_spawn_file_actions_t? = nil
-    posix_spawn_file_actions_init(&actions)
+    try check(posix_spawn_file_actions_init(&actions), "file actions")
     defer { posix_spawn_file_actions_destroy(&actions) }
     for (target, src) in [(Int32(0), s.stdin), (1, s.stdout), (2, s.stderr)] {
         if let src, src == target {
-            posix_spawn_file_actions_addinherit_np(&actions, src)
+            try check(posix_spawn_file_actions_addinherit_np(&actions, src), "standard stream")
         } else if let src {
-            posix_spawn_file_actions_adddup2(&actions, src, target)
+            try check(posix_spawn_file_actions_adddup2(&actions, src, target), "standard stream")
         } else {
-            posix_spawn_file_actions_addopen(&actions, target, "/dev/null", target == 0 ? O_RDONLY : O_WRONLY, 0)
+            try check(posix_spawn_file_actions_addopen(&actions, target, "/dev/null", target == 0 ? O_RDONLY : O_WRONLY, 0), "standard stream")
         }
     }
-    for fd in s.inherit { posix_spawn_file_actions_addinherit_np(&actions, fd) }
-    if let cwd = s.cwd { posix_spawn_file_actions_addchdir_np(&actions, cwd) }
+    for fd in s.inherit { try check(posix_spawn_file_actions_addinherit_np(&actions, fd), "inherited descriptor") }
+    for (src, dst) in s.moves {
+        if src == dst {
+            try check(posix_spawn_file_actions_addinherit_np(&actions, src), "inherited descriptor")
+        } else {
+            try check(posix_spawn_file_actions_adddup2(&actions, src, dst), "inherited descriptor")
+        }
+    }
+    if let cwd = s.cwd { try check(posix_spawn_file_actions_addchdir_np(&actions, cwd), "working folder") }
 
     var envList: [String]
     if let env = s.env {
