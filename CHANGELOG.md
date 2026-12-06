@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.10.0 — 2026-12-06
+
+Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做，bash 只負責串接（#36）。0.9.0 沒有單獨發佈，與這一版一起合併。
+
+### dropbox-run（新）
+
+- repo 根目錄的 Swift package（`Package.swift`、`Sources/DropboxRunCore`、`Sources/dropbox-run`），只用 Darwin。子命令 `launch`、`run`、`result`、`cancel`、`pace`，由 `dropbox-fix.sh` 呼叫。
+- 資料夾檢查：家目錄解析成實體路徑一次，從 `/` 起逐層以描述元開啟（`O_NOFOLLOW`），用描述元檢查擁有者、權限與 ACL 之後才開或建立下一層。ACL 以 `acl_get_fd_np` 逐項讀種類：路上只接受 deny 項目，`runs` 與執行目錄不能有任何項目；讀不到就不通過。
+- 鎖改成一般檔 `runs/lock` 上的 `flock`：runner 啟動的 `download` 與每個讀取繼承同一個描述元，最後一個結束時由系統釋放；讀取還活著時不放，runner 被強制結束也不會留下鎖。0.9.0 的手動清鎖步驟拿掉。
+- runner：先佔住 `claim` 再寫 `pid`；交接檔嚴格檢查（`path` 剛好一個非空路徑、`pause` 剛好一行）；拒絕原因寫得進 `output` 才公布結束碼；`download` 在自己的 process group 裡跑，標準輸入、輸出、錯誤都不接視窗，視窗的 Ctrl-C、關窗訊號由 runner 轉給它。
+- 計時紀錄 `runs/last-read` 改成一行 `mac-dropbox-pace 1 <開機 uuid> <單調時鐘奈秒> <pending|done>`，以暫存檔加 `renameat` 寫入；每個讀取前記 `pending`、讀完記 `done`，停不下來的讀取留 `pending`；另一次開機、`pending`、格式不對都等滿停頓。不用系統時鐘。直接跑的 `download` 不碰這個紀錄、也不讀時鐘。
+- `result`：在 Swift 裡解析，不在執行目錄以外寫暫存檔。
+- `launch`：INT、TERM、HUP 從頭擋住，在固定的檢查點處理；寫入都檢查，不受 SIGPIPE 中斷。
+
+### Scripts
+
+- `download-via-terminal`、`terminal-result`、`terminal-cancel`：找得到核對過的 `dropbox-run` 才做，否則結束碼 10。來源只有 `DROPBOX_FIX_TOOL`，或 `plugin/data/dropbox-run.pin`（發版時寫入）加上 SHA-256 對得上的已安裝檔。
+- `install-tool`（新）：下載 pin 指定版本的 Release 檔，SHA-256 對上才安裝。
+- `preflight`（新，內部）：`dropbox-run launch` 在執行目錄裡用它做掃描與空間檢查。
+- 刪掉 bash 版的 runner、AppleScript、ACL 解析、權限檢查、鎖、執行目錄處理、結果解析與 `last-read` 處理。
+
+### Skill
+
+- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。
+
+### 實測範圍
+
+- 只在測試裡驗過：`tests/test_local.sh` 418 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 125 項、`swift test` 18 項。
+- bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版在真的 Terminal 與 Dropbox 上未驗證。
+- 預建二進位的簽章、公證與 Release 還沒做，`dropbox-run.pin` 還不存在。
+
 ## 0.9.0 — 2026-12-05
 
 `materialize_policy` 是 `off` 或 `default` 時，由 Claude 經 Terminal.app 下載，不再一律請使用者在 Finder 點（#33）。
@@ -7,11 +38,11 @@
 ### Scripts
 
 - `download-via-terminal PATH`：路徑與空間照 `download` 檢查（結束碼 1、4，沒有僅線上的檔就不開 Terminal），在 `~/.local/state/mac-dropbox/runs/` 建一個以 8 個英數字為名的執行目錄，用 `osascript` 叫 Terminal.app 開新視窗跑同一個 `download`，等 Terminal 接下指令（最多 `DROPBOX_FIX_OSA_WAIT` 秒，預設 60）就返回並印 `run_id=`。AppleScript 是固定文字，路徑只以參數傳入、用 `quoted form of` 引號化；Dropbox 路徑由 runner 從檔案讀，檔名不進 AppleScript、不進視窗裡的指令。`osascript` 失敗時先把這次執行標成取消，成功就結束碼 6、不印 `run_id=`；逾時或狀態不明時結束碼 6 並印 `run_id=`；等待途中被中斷時，還沒開始的執行會被取消，否則印出 `run_id=`。
-- 契約：交給 Terminal 的東西與執行寫出的所有檔案（下載清單、進度、結果、停止原因）都只放在它自己建立的執行目錄裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限剛好 700、沒有任何 ACL（讀不到也算有）；從 `/` 往下逐層檢查，上一層通過才看或建立下一層；擁有者以 UID 比對；ACL 每一行都要讀得懂，只收回權限的 deny 項目放行（維護者 2026-12-06 決定，`runs` 與執行目錄仍不能有任何 ACL）；從家目錄到 `runs` 的每一層都不可以是捷徑；用的是 `cd -P` 解析出的實體路徑，交給 Terminal 的也是它；從 `/` 到 `runs` 的每一層都必須屬於你或 root、group 與 others 不能寫（有 sticky bit 的除外）、沒有允許任何權限的 ACL 項目。只拒絕不允許：macOS 的家目錄本來就帶 `group:everyone deny delete`，這種只收回權限的項目不擋。否則結束碼 1，既有資料夾的權限不改。只防別的帳號，同帳號的程序視為可信。交給 runner 的 `path`、`pause`、標記檔，以及 `dropbox-fix.sh` 與 `iopolicy.js` 的複本是唯讀（400），`runner.sh` 是 500；`dropbox-fix.sh` 的複本通不過 `bash -n` 時不開 Terminal（結束碼 1）。
+- 契約：交給 Terminal 的東西與執行寫出的所有檔案（下載清單、進度、結果、停止原因）都只放在它自己建立的執行目錄裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限剛好 700、沒有任何 ACL（讀不到也算有）；從 `/` 往下逐層檢查，上一層通過才看或建立下一層；擁有者以 UID 比對；ACL 每一行都要讀得懂，只收回權限的 deny 項目放行（維護者 2026-12-06 決定，`runs` 與執行目錄仍不能有任何 ACL）；從家目錄到 `runs` 的每一層都不可以是捷徑；用的是 `cd -P` 解析出的實體路徑，交給 Terminal 的也是它；從 `/` 到 `runs` 的每一層都必須屬於你或 root、group 與 others 不能寫（有 sticky bit 的除外）、沒有允許任何權限的 ACL 項目。只拒絕不允許：macOS 的家目錄常帶 `group:everyone deny delete`（是否帶依設定而定），這種只收回權限的項目不擋。否則結束碼 1，既有資料夾的權限不改。只防別的帳號，同帳號的程序視為可信。交給 runner 的 `path`、`pause`、標記檔，以及 `dropbox-fix.sh` 與 `iopolicy.js` 的複本是唯讀（400），`runner.sh` 是 500；`dropbox-fix.sh` 的複本通不過 `bash -n` 時不開 Terminal（結束碼 1）。
 - 一次一個 Terminal 下載：runner 以資料夾 `runs/lock`（記著 pid 與 run id）取得鎖，結束後、公布結果之前移除；另一個在跑時 `download-via-terminal` 結束碼 9（建立執行目錄前與叫 Terminal 前各查一次）、runner 記成 `exit_code=9`。殘留的鎖（runner 已經不在）不自動清除：結束碼 9，stderr 寫出確認與刪除的步驟，由使用者自己清。
 - runner：先確認執行目錄符合契約，不符合就什麼都不寫；再建立指向 `runner` 的 `claim` 並讀回確認（`claim` 已存在、或不是符號連結就什麼都不做），取鎖，確認 `path` 剛好一個路徑、`pause` 剛好一個數字，不符合就記成 8。`download` 的工作清單放在執行目錄的 `work`，標準輸出寫進 `output`、進度訊息寫進 `messages`，結束碼寫成功才發布。`runs/last-read` 在開始讀前寫 `pending`、每次讀完寫時間；下一次執行只有在紀錄是不在未來的數字時才照它算，否則等滿停頓秒數；紀錄寫不進去就移除舊紀錄，移除不了就停下（結束碼 1）。
 - `terminal-result RUN_ID [SECONDS]`：run id 要是 8 個英數字（否則 64）；找 run 時不建立也不修改任何資料夾；`runs` 或執行目錄不符合契約、沒有標記檔時結束碼 1，不刪任何東西。最多等 SECONDS 秒（給了就要 1 到 5 位數字），等待途中目錄被刪就結束碼 1。還沒跑完印 `started=`、`finished=no`，runner 已經不在時另印 `interrupted=yes`。跑完時先讀完輸出與訊息（不是一般檔或讀不到就結束碼 1），再印 `started=yes`、`finished=yes`、`exit_code=`、`stopped=`（`output` 有這一行時；不是已知原因或空值印 `unknown`）、`--- download output ---` 與輸出、`--- download messages ---` 與進度訊息，寫出成功才刪掉它自己寫的檔再 `rmdir`。
-- `terminal-cancel RUN_ID`（新）：建立指向 `cancel` 的 `claim` 並讀回確認，刪掉其他檔、再刪標記檔、最後才刪 `claim`，印 `cancelled=yes`；有東西刪不掉時保留標記檔與 `claim`。runner 已佔住時印 `cancelled=no`、`started=yes`；`claim` 不是符號連結時不動它，結束碼 1。
+- `terminal-cancel RUN_ID`（新）：建立指向 `cancel` 的 `claim` 並讀回確認，刪掉其他檔、再刪 `claim`、再刪標記檔，印 `cancelled=yes`；有東西刪不掉時保留標記檔與 `claim`。runner 已佔住時印 `cancelled=no`、`started=yes`；`claim` 不是符號連結時不動它，結束碼 1。
 - `download`：一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（預設 0；經 Terminal 時預設 180；前導零照十進位）。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對，變了就停，印 `stopped=fileproviderd_restarted`；讀取停不下來也停，印 `stopped=read_not_stopped`；兩者都是結束碼 2，優先於 `stopped=timeouts`、`stopped=fast_failures`。讀取程序的輸出導到 `/dev/null`，停不掉的讀取不佔用呼叫端的管線。工作清單或結果寫不進去、讀不完整時不印摘要、結束碼 1。`DROPBOX_FIX_PAUSE` 不是 1 到 5 位數字時是用法錯誤。
 - `local-status`、`download`、`download-via-terminal`：路徑解析不再經過命令替換，名稱結尾的換行不會被吃掉；相對路徑單獨一個 `-` 當成資料夾，不當成上一個目錄。掃描時列檔失敗（`find` 非零或印出任何訊息，整段算一個錯誤）、排序失敗、清單寫不進去或讀不完整、或檔案的 flags 讀不到（每個檔算一個），`local-status` 多印 `scan_errors=`，`download` 與 `download-via-terminal` 不讀、不開 Terminal，結束碼 7。
 

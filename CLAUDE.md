@@ -75,9 +75,11 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 | `plugin/scripts/dropbox-fix.sh restart-fileproviderd` | 對目前使用者的 `fileproviderd` 送結束訊號，等新的出現 | 會：所有雲端資料夾短暫重連 |
 | `plugin/scripts/dropbox-fix.sh local-status PATH` | Dropbox 資料夾裡的檔數、僅線上的檔數與大小、剩餘空間、`materialize_policy` | 不會 |
 | `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載；`materialize_policy` 是 `off` 或 `default` 時不讀，結束碼 5；檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒，`fileproviderd` 的 pid 變了（`stopped=fileproviderd_restarted`）或讀取停不下來（`stopped=read_not_stopped`）就停，結束碼 2，這兩個優先於其他停止原因 | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
-| `plugin/scripts/dropbox-fix.sh download-via-terminal PATH` | 契約：只在自己建的 `~/.local/state/mac-dropbox/runs/<run id>` 裡讀寫，`runs` 與執行目錄都要是使用者自己的、700、沒有任何 ACL；家目錄以下每層不可是捷徑，從 `/` 到 `runs` 的實體路徑每層屬於使用者或 root、group／others 不可寫（sticky 除外）、沒有允許權限的 ACL；否則結束碼 1；只防別的帳號。交接檔與 `dropbox-fix.sh`、`iopolicy.js` 的複本唯讀，複本要通過 `bash -n`；用 `osascript` 叫 Terminal.app 開新視窗跑 `download`（檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒，預設 180；兩次執行之間也是），等 Terminal 接下指令（最多 60 秒）就返回並印 `run_id=`；`runs/lock` 讓一次只有一個 Terminal 下載，另一個在跑或鎖殘留時結束碼 9（殘留的鎖不自動清，由使用者照 stderr 的步驟刪）；讀不到每個檔時 7；`osascript` 失敗且取消成功時結束碼 6、不印 `run_id=`，逾時或狀態不明時結束碼 6、印 `run_id=`。runner 先確認執行目錄與 `runs` 符合契約，再以 `claim` 符號連結佔住執行、取鎖，交接檔內容不對記成 8，跑完先解鎖再公布結果；跑的是複本，改 plugin 不影響進行中的下載 | 會：在使用者桌面開一個 Terminal 視窗，該視窗下載檔案 |
+| `plugin/scripts/dropbox-fix.sh download-via-terminal PATH` | 檢查 PATH 之後交給 `dropbox-run launch`（#36；沒有核對過的工具時結束碼 10）。契約：只在自己建的 `~/.local/state/mac-dropbox/runs/<run id>` 裡讀寫，`runs` 與執行目錄都要是使用者自己的、700、沒有任何 ACL；從 `/` 到 `runs` 以描述元逐層開啟與檢查（不跟隨捷徑；屬於使用者或 root、group／others 不可寫，sticky 除外；ACL 只接受 deny 項目，以 `acl_get_fd_np` 讀）；否則結束碼 1；只防別的帳號。執行目錄裡有腳本、`iopolicy.js`、`dropbox-run` 的唯讀複本，掃描由複本的 `preflight` 在執行目錄裡做；用 `osascript` 叫 Terminal.app 開新視窗跑 `dropbox-run run <執行目錄>`，等 Terminal 接下指令（最多 60 秒）就返回並印 `run_id=`；`runs/lock` 的 `flock` 由 runner、`download` 與每個讀取共同持有，另一個在跑時結束碼 9，鎖由系統釋放、不會殘留；讀不到每個檔時 7；`osascript` 失敗且取消成功時結束碼 6、不印 `run_id=`，逾時或狀態不明時結束碼 6、印 `run_id=`。runner 先佔住 `claim` 再寫 `pid`、取鎖，交接檔內容不對記成 8（原因寫得進去才公布），結束碼以 rename 公布；跑的是複本，改 plugin 不影響進行中的下載 | 會：在使用者桌面開一個 Terminal 視窗，該視窗下載檔案 |
 | `plugin/scripts/dropbox-fix.sh terminal-result RUN_ID [SECONDS]` | 讀那次執行（只接受 8 個英數字的 run id，目錄不是捷徑、屬於目前使用者、700、沒有任何 ACL、有標記檔；找 run 時不建立也不修改資料夾）：`started=`、`finished=`、`interrupted=`、`exit_code=`、`stopped=`、`--- download output ---` 與輸出、`--- download messages ---` 與進度訊息；跑完就刪掉它寫的檔再 `rmdir` | 會：刪掉它讀完的執行目錄 |
-| `plugin/scripts/dropbox-fix.sh terminal-cancel RUN_ID` | 以指向 `cancel` 的 `claim` 取消還沒開始的執行：讀回確認後刪其他檔、最後刪 `claim`，印 `cancelled=yes`（有檔刪不掉時保留 `claim`）；runner 已佔住時印 `cancelled=no`、`started=yes` | 會：刪掉被取消的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh terminal-cancel RUN_ID` | 以指向 `cancel` 的 `claim` 取消還沒開始的執行：讀回確認後刪其他檔、再刪 `claim`、再刪標記檔，最後刪目錄，印 `cancelled=yes`（有檔刪不掉時保留 `claim` 與標記檔）；runner 已佔住時印 `cancelled=no`、`started=yes` | 會：刪掉被取消的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh install-tool` | 從 GitHub Release 下載 `plugin/data/dropbox-run.pin` 指定的 `dropbox-run`，SHA-256 對上才放進 `~/.local/share/mac-dropbox/bin`；沒有 pin 時結束碼 10 | 會：下載並安裝一個執行檔 |
+| `Package.swift`、`Sources/`（`dropbox-run`） | Terminal 路線的描述元檢查、ACL、鎖、執行目錄、結果與計時紀錄（#36）；只用 Darwin，沒有其他套件 | 由上面的子命令呼叫 |
 | `plugin/scripts/kb.js` | 由 `dropbox-fix.sh` 呼叫，用 `osascript -l JavaScript` 讀 JSON | 不會 |
 | `plugin/scripts/iopolicy.js` | 由 `dropbox-fix.sh` 呼叫，印出這個程序的 dataless materialization policy（`default`／`off`／`on`／`unknown`）；只讀，不呼叫 `setiopolicy_np` | 不會 |
 | `plugin/scripts/skill-hint.sh prompt`／`bash` | hook 的入口：從 stdin 讀 hook 的輸入，印出零個或一個 JSON 物件，結束碼一律是 0 | 會：在 plugin 的資料目錄寫空的記號檔；`bash` 模式每個 session 會讓一個指令被擋一次 |
@@ -88,7 +90,8 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 ```bash
 bash tests/test_probe.sh
 bash tests/test_kb.sh
-bash tests/test_local.sh       # local-status、download、download-via-terminal、terminal-result、terminal-cancel
+swift test                     # dropbox-run 的 ACL、權限、鎖、claim、計時紀錄與解析（tests/DropboxRunCoreTests）
+bash tests/test_local.sh       # local-status、download、download-via-terminal、terminal-result、terminal-cancel、install-tool（會先 swift build，或用 DROPBOX_FIX_TOOL）
 bash tests/test_skill_use.sh   # dropbox-use 的四張表與複製標籤
 bash tests/test_hooks.sh       # hook 腳本、hooks.json、文件裡對 hook 的說明
 bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允許值、檔名，與不在工作樹時 exit 2

@@ -96,14 +96,17 @@ assert_lacks "lists: download-via-terminal not done directly" "download-via-term
 assert_lacks "lists: download not done directly"     "dropbox-fix.sh download PATH" "$(section "$DIRECT")"
 assert_has   "lists: download asked first"           "dropbox-fix.sh download PATH" "$(section "$ASK")"
 assert_lacks "lists: local-status not asked first"   "dropbox-fix.sh local-status" "$(section "$ASK")"
+assert_has   "lists: install-tool asked first"       "dropbox-fix.sh install-tool" "$(section "$ASK")"
+assert_lacks "lists: install-tool not done directly" "install-tool" "$(section "$DIRECT")"
 assert_has   "lists: Make Available Offline by the user" "設為離線存取"            "$(section "$USER_ONLY")"
 assert_lacks "lists: no subcommand in the user list" "dropbox-fix.sh"              "$(section "$USER_ONLY")"
 # spec-example: dropbox-use-skill / Claude does not run open
 assert_has   "lists: the open row says Claude does not run it" 'Claude 不替使用者跑 `open`' "$(rows "$(section "$USER_ONLY")" | grep '`open`')"
 assert_has   "lists: opening with open by the user" '`open`'                     "$(rows "$(section "$USER_ONLY")")"
-# spec-example: dropbox-use-skill / the user clears a lock left behind
-assert_has   "lists: clearing a lock by the user" "殘留的 Terminal 下載鎖"   "$(rows "$(section "$USER_ONLY")")"
-assert_has   "lists: Claude does not remove the lock" "Claude 不替使用者刪這個鎖" "$(rows "$(section "$USER_ONLY")")"
+# spec-example: dropbox-use-skill / no lock to clear by hand
+assert_eq    "lists: the user list has two rows" 2 "$(rows "$(section "$USER_ONLY")" | grep -c .)"
+assert_lacks "lists: no lock to clear" "殘留的 Terminal 下載鎖" "$(cat "$SKILL")"
+assert_lacks "lists: no rm -r advice" "rm -r" "$(cat "$SKILL")"
 assert_has   "lists: nucleus.sqlite3 never touched"  "nucleus.sqlite3"             "$(section "$NEVER")"
 assert_lacks "lists: no subcommand in the never list" "dropbox-fix.sh"             "$(section "$NEVER")"
 
@@ -163,13 +166,13 @@ assert_eq    "off: the download exit-code table has a row for 5" 1 \
   "$(rows "$(section "### 在 Claude 的程序裡下載")" | grep -c '^| 5 |')"
 assert_lacks "off: no unconditional claim that a plain read downloads" \
   "一般的讀取本來就會讓那個檔案下載" "$whole"
-# spec-example: dropbox-use-skill / the four fall-back cases
+# spec-example: dropbox-use-skill / the five fall-back cases
 FALLBACK="### 交給使用者在 Finder 下載"
 fb="$(section "$FALLBACK")"
-assert_has "fall-back: the heading says it is closed" "只有這四種" "$(grep -m1 "^$FALLBACK" "$SKILL")"
+assert_has "fall-back: the heading says it is closed" "只有這五種" "$(grep -m1 "^$FALLBACK" "$SKILL")"
 assert_has "fall-back: not extended by analogy" "不得依性質相似類推" "$fb"
 fbrows="$(rows "$fb")"
-assert_eq  "fall-back: exactly four rows" 4 "$(printf '%s\n' "$fbrows" | grep -c .)"
+assert_eq  "fall-back: exactly five rows" 5 "$(printf '%s\n' "$fbrows" | grep -c .)"
 assert_has "fall-back: row 1 is exit 6"         "結束碼 6"    "$(printf '%s\n' "$fbrows" | sed -n 1p)"
 assert_has "fall-back: row 1 is without run_id" "run_id"     "$(printf '%s\n' "$fbrows" | sed -n 1p)"
 assert_has "fall-back: row 2 cancels first" "terminal-cancel" "$(printf '%s\n' "$fbrows" | sed -n 2p)"
@@ -180,15 +183,19 @@ assert_has   "fall-back: row 4 is after the second run" "第二次" "$row4"
 assert_has   "fall-back: row 4 needs a complete local-status" "local-status" "$row4"
 assert_has   "fall-back: row 4 needs no scan_errors" "scan_errors=" "$row4"
 assert_lacks "fall-back: row 4 is not an exit code alone" "exit_code=2" "$row4"
-# spec-example: dropbox-use-skill / a second Terminal download and the contract
+row5="$(printf '%s\n' "$fbrows" | sed -n 5p)"
+assert_has   "fall-back: row 5 is exit 10" "10" "$row5"
+assert_has   "fall-back: row 5 names install-tool" "install-tool" "$row5"
+# spec-example: dropbox-use-skill / the lock and the contract
 termsec0="$(section "### 在 Terminal.app 的視窗裡下載")"
 assert_has "contract: names the runs folder" "~/.local/state/mac-dropbox/runs" "$termsec0"
 assert_has "contract: any ACL" "沒有任何 ACL" "$termsec0"
 assert_has "contract: other accounts only" "只防別的帳號" "$termsec0"
 assert_has "lock: exit 9 row" "| 9 |" "$termsec0"
-assert_has "lock: stale lock explained" "殘留的鎖" "$termsec0"
-assert_has "lock: not removed automatically" "不會被自動清掉" "$termsec0"
-assert_has "lock: exit 9 row covers a lock left behind" "殘留" "$(printf '%s\n' "$termsec0" | grep '^| 9 |')"
+assert_has   "contract: names dropbox-run" "dropbox-run" "$termsec0"
+assert_has   "lock: exit 9 row says the system releases it" "系統" "$(printf '%s\n' "$termsec0" | grep '^| 9 |')"
+assert_lacks "lock: exit 9 row has no lock left behind" "殘留" "$(printf '%s\n' "$termsec0" | grep '^| 9 |')"
+assert_has   "launcher: an exit 1 row names run_id=" "run_id=" "$(printf '%s\n' "$termsec0" | grep '^| 1')"
 assert_has "pause: no trustworthy record waits the full pause" "沒有可信的紀錄" "$termsec0"
 assert_has "step 0: a launcher that opened nothing" "不需要下載" "$step0"
 # spec-example: dropbox-use-skill / the order after a Terminal run
@@ -217,7 +224,7 @@ assert_has "scan errors: Step 2 says not to go on to Step 4" "Step 4" "$(printf 
 assert_eq "verification: exactly one row holds the Terminal measurement" 1 \
   "$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep -c '282.3.8974')"
 trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep '282.3.8974')"
-for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
+for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / measured wording only
 README="$REPO_ROOT/README.md"
