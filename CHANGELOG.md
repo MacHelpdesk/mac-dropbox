@@ -17,7 +17,8 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 ### Scripts
 
 - `download-via-terminal`、`terminal-result`、`terminal-cancel`：找得到核對過的 `dropbox-run` 才做，否則結束碼 10。來源只有 `DROPBOX_FIX_TOOL`，或 `plugin/data/dropbox-run.pin`（發版時寫入）加上 SHA-256 對得上的已安裝檔。
-- `install-tool`（新）：下載 pin 指定版本的 Release 檔，SHA-256 對上才安裝。
+- `install-tool`（新）：下載 pin 指定版本的 Release 檔，SHA-256 對上才安裝；目的地是資料夾等非一般檔時不裝。
+- 已安裝的 `dropbox-run` 不在原地執行：讀一次複製到 `mktemp -d` 的私有資料夾，對複本算 SHA-256、對上才執行複本，結束時刪掉（自動安全審查的 MEDIUM：原本算完雜湊後照路徑執行，路上的資料夾若別的帳號寫得進去，可以在中間換檔）。包裝改以子程序執行工具並轉送 INT、TERM、HUP；`DROPBOX_FIX_TOOL` 必須是絕對路徑。
 - `preflight`（新，內部）：`dropbox-run launch` 在執行目錄裡用它做掃描與空間檢查。
 - 刪掉 bash 版的 runner、AppleScript、ACL 解析、權限檢查、鎖、執行目錄處理、結果解析與 `last-read` 處理。
 
@@ -27,7 +28,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_local.sh` 424 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 125 項、`swift test` 18 項。
+- 只在測試裡驗過：`tests/test_local.sh` 436 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 125 項、`swift test` 18 項。
 - bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版在真的 Terminal 與 Dropbox 上未驗證。
 - 預建二進位的簽章、公證與 Release 還沒做，`dropbox-run.pin` 還不存在。
 

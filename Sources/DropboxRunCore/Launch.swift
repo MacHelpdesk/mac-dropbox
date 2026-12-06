@@ -50,7 +50,9 @@ func printRunID(_ id: String) -> Int32? {
 
 /// `launch`: everything `download-via-terminal` does after its PATH was checked.
 public func launch(_ o: LaunchOptions) -> Int32 {
-    blockHandledSignals()
+    // dropbox-fix.sh starts launch in the background so that it can pass signals on, and a
+    // shell starts background commands with SIGINT ignored: set it back so it can be handled.
+    blockHandledSignals(resetIgnored: true)
     let runs: OpenFolder
     do {
         runs = try openRunsFolder(create: true)

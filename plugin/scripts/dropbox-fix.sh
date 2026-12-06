@@ -113,6 +113,7 @@ OSA_WAIT="${DROPBOX_FIX_OSA_WAIT-60}"
 SELF="$HERE/${0##*/}"
 PIN_FILE="$HERE/../data/dropbox-run.pin"
 TOOL=""
+TOOL_COPY_DIR=""
 PIN_VERSION=""
 PIN_SHA=""
 SAFE_CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -128,6 +129,7 @@ cleanup() {
   if [ -n "$DUMP_PID" ]; then kill "$DUMP_PID" 2>/dev/null; fi
   if [ -n "$READ_PID" ]; then kill -9 "$READ_PID" 2>/dev/null; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
+  if [ -n "$TOOL_COPY_DIR" ]; then rm -rf "$TOOL_COPY_DIR"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -793,12 +795,21 @@ sha256_of() { # file: prints the lowercase hex digest
 }
 
 # Sets TOOL to the dropbox-run to use, or says why there is none and returns 1. Only two
-# sources: DROPBOX_FIX_TOOL, set by the same user, who is trusted (development, tests, and
-# the runner for pacing), or the binary installed for the pinned version whose SHA-256
-# matches.
+# sources: DROPBOX_FIX_TOOL, an absolute path set by the same user, who is trusted
+# (development, tests, and the runner for pacing), or the binary installed for the pinned
+# version. The installed binary is never run where it lies: it is read once into a new
+# private folder (mktemp -d, mode 700, removed on exit), the SHA-256 is taken of that copy,
+# and the copy is what runs. So the folders on the way to the installed file need no check:
+# whatever another account might put there between two looks, only bytes that match the pin
+# are ever run (#36, the trust of the install path).
 find_tool() {
-  local bin actual
-  if [ -n "${DROPBOX_FIX_TOOL:-}" ]; then
+  local bin actual copy
+  if [ -n "${DROPBOX_FIX_TOOL+set}" ]; then
+    case "$DROPBOX_FIX_TOOL" in
+      /*) ;;
+      *) echo "DROPBOX_FIX_TOOL must be the absolute path of an executable file; the Terminal route is not available here, use the Finder route" >&2
+         return 1 ;;
+    esac
     if [ -f "$DROPBOX_FIX_TOOL" ] && [ -x "$DROPBOX_FIX_TOOL" ]; then
       TOOL="$DROPBOX_FIX_TOOL"
       return 0
@@ -815,13 +826,42 @@ find_tool() {
     echo "dropbox-run $PIN_VERSION is not installed; run install-tool, or use the Finder route" >&2
     return 1
   fi
-  actual="$(sha256_of "$bin")" || actual=""
+  TOOL_COPY_DIR="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/mac-dropbox-tool.XXXXXX")" || {
+    TOOL_COPY_DIR=""; echo "could not create a private folder for the dropbox-run copy" >&2; return 1; }
+  if [ ! -O "$TOOL_COPY_DIR" ] || [ -L "$TOOL_COPY_DIR" ]; then
+    echo "the private folder for the dropbox-run copy is not this user's" >&2; return 1
+  fi
+  copy="$TOOL_COPY_DIR/dropbox-run"
+  if ! ( umask 077; /bin/cat -- "$bin" > "$copy" ) 2>/dev/null; then
+    echo "could not read the installed dropbox-run" >&2; return 1
+  fi
+  actual="$(sha256_of "$copy")" || actual=""
   if [ "$actual" != "$PIN_SHA" ]; then
     echo "the installed dropbox-run does not match this plugin's pin; run install-tool, or use the Finder route" >&2
     return 1
   fi
-  TOOL="$bin"
+  /bin/chmod 500 "$copy" || { echo "could not prepare the dropbox-run copy" >&2; return 1; }
+  TOOL="$copy"
   return 0
+}
+
+# Runs the tool and exits with its status. Not exec: the private copy of an installed tool
+# is removed on exit (cleanup). INT, TERM and HUP that reach this shell are passed on to the
+# tool, which handles them itself, and the shell waits until the tool has ended.
+TOOL_PID=""
+run_tool() {
+  local rc
+  "$TOOL" "$@" &
+  TOOL_PID=$!
+  trap 'kill -INT "$TOOL_PID" 2>/dev/null' INT
+  trap 'kill -TERM "$TOOL_PID" 2>/dev/null' TERM
+  trap 'kill -HUP "$TOOL_PID" 2>/dev/null' HUP
+  while :; do
+    wait "$TOOL_PID"
+    rc=$?
+    kill -0 "$TOOL_PID" 2>/dev/null || break
+  done
+  exit "$rc"
 }
 
 install_tool() {
@@ -843,6 +883,13 @@ install_tool() {
   if [ "$actual" != "$PIN_SHA" ]; then
     rm -f "$tmp"
     echo "the downloaded dropbox-run does not match this plugin's pin; nothing was installed" >&2
+    exit 1
+  fi
+  # mv onto a folder would move the file into it and still succeed: refuse anything at the
+  # destination that is not a regular file.
+  if [ -L "$dir/dropbox-run-$PIN_VERSION" ] || { [ -e "$dir/dropbox-run-$PIN_VERSION" ] && [ ! -f "$dir/dropbox-run-$PIN_VERSION" ]; }; then
+    rm -f "$tmp"
+    echo "$dir/dropbox-run-$PIN_VERSION is not a regular file; nothing was installed" >&2
     exit 1
   fi
   if ! { /bin/chmod 755 "$tmp" && mv -f "$tmp" "$dir/dropbox-run-$PIN_VERSION"; }; then
@@ -869,7 +916,7 @@ download_via_terminal() { # path
   is_seconds "$pause" || { echo "DROPBOX_FIX_PAUSE must be a whole number of seconds (1 to 5 digits)" >&2; usage; }
   dropbox_path "$1" || exit 1
   find_tool || exit 10
-  exec "$TOOL" launch --script "$SELF" --iopolicy "$IOPOLICY_JS" --pause "$((10#$pause))" \
+  run_tool launch --script "$SELF" --iopolicy "$IOPOLICY_JS" --pause "$((10#$pause))" \
     --osa-wait "$((10#$OSA_WAIT))" -- "$DBX_PHYS"
 }
 
@@ -922,16 +969,16 @@ terminal_result() { # run id [seconds]
   fi
   find_tool || exit 10
   if [ "$#" -ge 2 ]; then
-    exec "$TOOL" result "$1" "$((10#$2))"
+    run_tool result "$1" "$((10#$2))"
   fi
-  exec "$TOOL" result "$1"
+  run_tool result "$1"
 }
 
 terminal_cancel() { # run id
   [ -n "${1:-}" ] || usage
   check_run_id "$1"
   find_tool || exit 10
-  exec "$TOOL" cancel "$1"
+  run_tool cancel "$1"
 }
 
 match() { # [signals file]

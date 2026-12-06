@@ -1713,5 +1713,56 @@ assert_eq "refusal without output: exit status" 8 "$rc"
 assert_eq "refusal without output: no read" 0 "$(reads)"
 teardown
 
+# spec-example: dropbox-local-files / the installed tool runs only as a checked copy
+setup
+plugin_copy
+mkfile a.pdf 1000 ""
+printf 'version=1.0.0\nsha256=%s\n' "$(digest "$TOOL_BIN")" > "$T/plugin/data/dropbox-run.pin"
+mkdir -p "$HOME/.local/share/mac-dropbox/bin"
+cp "$TOOL_BIN" "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+chmod 600 "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+chmod 777 "$HOME/.local/share/mac-dropbox"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "checked copy: a non-executable installed file still runs, as a copy" 0 "$rc"
+assert_eq "checked copy: output" "online_only=0" "$OUT"
+assert_eq "checked copy: the private copy is removed" "" "$(ls -A "$TMPDIR" | grep '^mac-dropbox-tool' )"
+# The same file with one byte changed is refused, wherever it was changed from.
+printf 'x' >> "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "checked copy: changed bytes are refused" 10 "$rc"
+assert_has "checked copy: says it does not match" "does not match" "$(cat "$T/stderr")"
+assert_eq  "checked copy: no copy left after a refusal" "" "$(ls -A "$TMPDIR" | grep '^mac-dropbox-tool' )"
+teardown
+
+# DROPBOX_FIX_TOOL set but empty, or not an absolute path, is no tool (exit 10).
+setup
+mkfile a.pdf 1000 dataless
+OUT="$(DROPBOX_FIX_TOOL= /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "tool seam: empty is exit 10" 10 "$rc"
+OUT="$( cd "$(dirname "$TOOL_BIN")" && DROPBOX_FIX_TOOL=dropbox-run /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "tool seam: a relative name is exit 10" 10 "$rc"
+assert_eq "tool seam: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# install-tool does not move the download into a folder that sits at the destination.
+setup
+plugin_copy
+printf 'good' > "$T/good"
+printf 'version=1.0.0\nsha256=%s\n' "$(digest "$T/good")" > "$T/plugin/data/dropbox-run.pin"
+cat > "$T/bin/curl" <<'EOF'
+#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done
+printf 'good' > "$out"
+EOF
+chmod +x "$T/bin/curl"
+BIN="$HOME/.local/share/mac-dropbox/bin"
+mkdir -p "$BIN/dropbox-run-1.0.0"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" install-tool 2>/dev/null)"; rc=$?
+assert_eq "install onto a folder: exit status" 1 "$rc"
+assert_eq "install onto a folder: the folder stays empty" "" "$(ls -A "$BIN/dropbox-run-1.0.0")"
+assert_eq "install onto a folder: no temporary file left" "dropbox-run-1.0.0" "$(ls -A "$BIN")"
+teardown
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
