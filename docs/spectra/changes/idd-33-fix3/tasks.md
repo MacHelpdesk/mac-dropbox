@@ -1,0 +1,15 @@
+## 1. Scripts
+
+- [x] 1.1 For "local-status reports online-only files by the dataless flag", "both subcommands accept only paths inside a Dropbox folder under CloudStorage" and "a scan that cannot read every file stops download", change `scan` (listing counted once, every list write and read checked), add `count_entries` and `list_failed` for the download loop, and prefix relative paths with ./ in `physical_dir`; tests tagged `find fails without a message`, `the listing counts as one error` and `a lone dash is a folder` pass.
+- [x] 1.2 For "download paces its reads and stops when fileproviderd restarts", rank stop reasons with `set_stopped`, stop on a read that cannot be stopped (`read_not_stopped`), and wait after the last read of an earlier run (`last-read`); tests tagged `a restart outranks fast failures` and `a second run waits after the first run's last read` pass. A read that cannot be killed has no test: the stub cannot make one.
+- [x] 1.3 For "download-via-terminal runs download from a private run folder", split `run_root` into create and lookup (levels created inside checked parents, existing folders keep their mode, symbolic links refused), make the ACL check fail closed and cover deleting, keep scan lists in the runs folder, cancel through `claim_cancel` on an osascript error, and cancel or report the run when interrupted; tests tagged `an open runs folder is refused and left as it is`, `a linked state folder is refused`, `an ACL that allows deleting is refused` and the one-call and NUL checks pass.
+- [x] 1.4 For "the Terminal runner claims the run and checks what it runs", "terminal-result reports a run by its id" and "terminal-cancel cancels a run that has not started", read the claim back, skip writing in a folder of another account, check the handoff files' type, ACL and content, write `messages` and `pid`, read output and messages before printing, print `stopped=` and `interrupted=yes`, report a run removed while waiting, and keep the cancel claim until the rest is removed; the tagged tests pass and all of tests/test_local.sh passes (318). [after: 1.1, 1.2, 1.3]
+
+## 2. Hook and skill
+
+- [x] 2.1 For "a session already using a skill is left alone", change the terminal-result example in tests/test_hooks.sh to a run id; all of it passes (147).
+- [x] 2.2 For "the skill downloads through Terminal.app when the materialization policy is off or default", rewrite the Terminal section of plugin/skills/dropbox-use/SKILL.md around one ordered table, change Finder case 4, the download exit-code rows 0, 1, 2 and 5, Step 0 and the references to Step 2, and update tests/test_skill_use.sh (row 4 of the Finder list, the order table, Step 0); all of it passes (105). [after: 1.4]
+
+## 3. Docs
+
+- [x] 3.1 README.md, CHANGELOG.md (0.9.0 entry) and CLAUDE.md state the trust boundary, the runs folder rules, the ranked stop reasons, the pause across runs, `messages`, `interrupted=yes`, the dash path and both Terminal tries consistently; every test suite and scripts/check-privacy.sh pass. [after: 2.2]
