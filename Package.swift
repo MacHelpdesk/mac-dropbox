@@ -12,6 +12,7 @@ let package = Package(
     targets: [
         .target(name: "DropboxRunCore"),
         .executableTarget(name: "dropbox-run", dependencies: ["DropboxRunCore"]),
-        .testTarget(name: "DropboxRunCoreTests", dependencies: ["DropboxRunCore"]),
+        // The repo's tests/ folder holds the bash suites; the Swift tests sit beside them.
+        .testTarget(name: "DropboxRunCoreTests", dependencies: ["DropboxRunCore"], path: "tests/DropboxRunCoreTests"),
     ]
 )
