@@ -71,13 +71,16 @@
 # osascript to run the runner. The AppleScript is fixed text: the runner's path is its only
 # argument, quoted with `quoted form of`. osascript failing or not ending within
 # DROPBOX_FIX_OSA_WAIT seconds (default 60) is exit 6. One Terminal download runs at a time:
-# the runner takes the lock folder runs/lock (holding its pid and run id), and another
-# download-via-terminal or runner meanwhile is refused (exit 9). A lock whose pid is no
-# longer running, or that has no pid after 60 seconds, is stale and is removed. The runner
+# the runner takes the lock folder runs/lock (holding its pid and run id) and releases it
+# before it publishes its exit code; another download-via-terminal (checked before the run is
+# made and again just before Terminal is asked) or runner meanwhile is refused (exit 9). A lock
+# whose runner is no longer running was left behind; it is never removed automatically, and
+# the refusal says how to check and remove it. The runner
 # and terminal-cancel both try to create the symbolic link `claim`; whichever does first
 # decides whether the run starts, and a cancel claim is removed only after everything else.
 # The runner keeps its work lists in the run folder, and the time of its last read in
-# runs/last-read, so that the next run waits the pause after it. terminal-result reads a run
+# runs/last-read, so that the next run waits the pause after it; with no trustworthy record
+# the next run waits the full pause. terminal-result reads a run
 # by its ID and removes it once it has finished.
 #
 # The knowledge base is ../data/problems.json. A person's own additions go in
@@ -377,11 +380,13 @@ scan() { # path
   if [ "$frc" -ne 0 ] || [ ! -f "$TMPD/find.err" ] || [ -s "$TMPD/find.err" ]; then
     SCAN_ERRORS=1
   fi
-  LC_ALL=C sort -z <"$TMPD/files.raw" >"$TMPD/files"
+  LC_ALL=C sort -z -T "$TMPD" <"$TMPD/files.raw" >"$TMPD/files"
   src=$?
   if [ "$src" -ne 0 ]; then SCAN_ERRORS=$((SCAN_ERRORS + 1)); return 0; fi
   listed="$(count_entries "$TMPD/files")" || { SCAN_ERRORS=$((SCAN_ERRORS + 1)); return 0; }
-  while IFS= read -r -d '' f; do
+  exec 3< "$TMPD/files" || { SCAN_ERRORS=$((SCAN_ERRORS + 1)); return 0; }
+  f=""
+  while IFS= read -r -d '' f <&3; do
     FILES=$((FILES + 1))
     line="$(stat -f '%z %Sf' "$f" 2>/dev/null)" || { SCAN_ERRORS=$((SCAN_ERRORS + 1)); continue; }
     dataless_in "$line" || continue
@@ -390,8 +395,11 @@ scan() { # path
     ONLINE=$((ONLINE + 1))
     ONLINE_BYTES=$((ONLINE_BYTES + size))
     printf '%s\0' "$f" >> "$TMPD/online" || SCAN_ERRORS=$((SCAN_ERRORS + 1))
-  done < "$TMPD/files"
-  # A read that stopped early looks like the end of the list: compare with the count.
+  done
+  exec 3<&-
+  # A read that stopped early looks like the end of the list: compare with the count, and
+  # a last entry without its NUL is left in f.
+  [ -z "$f" ] || SCAN_ERRORS=$((SCAN_ERRORS + 1))
   [ "$FILES" -eq "$listed" ] || SCAN_ERRORS=$((SCAN_ERRORS + 1))
   [ "$(count_entries "$TMPD/online" 2>/dev/null)" = "$ONLINE" ] || SCAN_ERRORS=$((SCAN_ERRORS + 1))
   return 0
@@ -585,35 +593,49 @@ fpd_check() {
 }
 
 # Only a download run by the Terminal runner keeps the time of its reads: the runner sets
-# DROPBOX_FIX_RUN_DIR to its run folder, and the time goes to last-read in the runs folder
-# that holds it, so a second run waits the pause after the first run's last read. With
-# no record there was no earlier run and nothing is waited; a record that exists but cannot
-# be read waits the full pause before the first read instead of not waiting. Nothing else is
-# kept between runs.
+# DROPBOX_FIX_RUN_DIR to its run folder, and the record goes to last-read in the runs folder
+# that holds it, so a second run waits the pause after the first run's last read. Before its
+# first read a run writes "pending" there and after every read the time; a run that ends in
+# the middle therefore leaves "pending". Only a record that is a number not in the future is
+# trusted: no record, "pending", anything else, or a clock that went back means the full
+# pause. One second is added for the rounding of date +%s. A record that cannot be written
+# is removed; when it cannot be removed either, the run stops (exit 1) before reading more.
 LAST_READ=""
-note_read() {
+mark_last_read() { # value
   [ -n "$LAST_READ" ] || return 0
-  if ! { date +%s > "$LAST_READ.tmp" && mv -f "$LAST_READ.tmp" "$LAST_READ"; }; then
-    echo "could not record the time of this read; the next run will wait the full pause" >&2
+  if printf '%s\n' "$1" > "$LAST_READ.tmp" 2>/dev/null && mv -f "$LAST_READ.tmp" "$LAST_READ" 2>/dev/null; then
+    return 0
   fi
+  rm -f "$LAST_READ.tmp" "$LAST_READ" 2>/dev/null
+  if [ -e "$LAST_READ" ] || [ -L "$LAST_READ" ]; then
+    echo "could not record the time of the reads nor remove the old record ($LAST_READ); stopping, the result is unknown" >&2
+    exit 1
+  fi
+  echo "could not record the time of the reads; the next run will wait the full pause" >&2
 }
 # Returns 0 when it waited, 1 when it did not.
 wait_since_last_read() {
-  local last now left
+  local last="" now left
   [ -n "$LAST_READ" ] && [ "$PAUSE" -gt 0 ] || return 1
-  last=""
-  [ -e "$LAST_READ" ] || [ -L "$LAST_READ" ] || return 1
-  [ -f "$LAST_READ" ] && IFS= read -r last < "$LAST_READ" 2>/dev/null
+  left="$PAUSE"
+  if [ -f "$LAST_READ" ] && [ ! -L "$LAST_READ" ]; then
+    IFS= read -r last < "$LAST_READ" 2>/dev/null || last=""
+  fi
   case "$last" in
-    ''|*[!0123456789]*) left="$PAUSE" ;;
-    *)
-      now="$(date +%s)"
-      left=$((10#$last + PAUSE - now))
-      [ "$left" -gt "$PAUSE" ] && left="$PAUSE" ;;
+    [0-9]*)
+      case "$last" in *[!0123456789]*) ;; *)
+        now="$(date +%s)"
+        case "$now" in ''|*[!0123456789]*) ;; *)
+          if [ "$now" -ge "$((10#$last))" ]; then
+            left=$((10#$last + PAUSE + 1 - now))
+            [ "$left" -gt "$PAUSE" ] && left="$PAUSE"
+          fi ;;
+        esac ;;
+      esac ;;
   esac
   [ "$left" -gt 0 ] || return 1
   echo "  pausing ${left}s since the last read of an earlier run" >&2
-  sleep "$left"
+  sleep "$left" || { echo "the pause was cut short; nothing more was read" >&2; exit 1; }
   return 0
 }
 
@@ -681,6 +703,7 @@ download() { # path
   fi
   FPD0="$(fpd_pid)"
   if wait_since_last_read; then fpd_check; fi
+  [ -n "$stopped" ] || mark_last_read pending
   first=1
   pass=0
   timeouts=0
@@ -692,7 +715,9 @@ download() { # path
     i=0
     seen=0
     : > "$TMPD/next" || list_failed
-    while IFS= read -r -d '' f; do
+    exec 3< "$TMPD/todo" || list_failed
+    f=""
+    while IFS= read -r -d '' f <&3; do
       seen=$((seen + 1))
       if [ -n "$stopped" ]; then
         printf '%s\0' "$f" >> "$TMPD/next" || list_failed
@@ -701,7 +726,7 @@ download() { # path
       i=$((i + 1))
       if [ "$first" -eq 0 ] && [ "$PAUSE" -gt 0 ]; then
         echo "  pausing ${PAUSE}s" >&2
-        sleep "$PAUSE"
+        sleep "$PAUSE" || { echo "the pause was cut short; nothing more was read" >&2; exit 1; }
         fpd_check
         if [ -n "$stopped" ]; then
           printf '%s\0' "$f" >> "$TMPD/next" || list_failed
@@ -714,7 +739,7 @@ download() { # path
       read_one "$f"
       rc=$?
       took=$((SECONDS - t0))
-      note_read
+      mark_last_read "$(date +%s)"
       case "$rc" in
         0) echo "  done in ${took}s" >&2 ;;
         2) echo "  stopped after ${READ_WAIT}s" >&2 ;;
@@ -744,9 +769,12 @@ download() { # path
         echo "three reads in a row failed at once: the reads are being refused (they did not time out; the cause was not determined); check materialize_policy, then Dropbox itself, before trying again" >&2
       fi
       fpd_check
-    done < "$TMPD/todo"
-    # A read of the list that stopped early looks like its end: compare with the count.
-    [ "$seen" -eq "$n" ] || list_failed
+      f=""
+    done
+    exec 3<&-
+    # A read of the list that stopped early looks like its end: compare with the count, and
+    # a last entry without its NUL is left in f.
+    [ -z "$f" ] && [ "$seen" -eq "$n" ] || list_failed
     mv "$TMPD/next" "$TMPD/todo" || list_failed
     [ -z "$stopped" ] || break
     [ -s "$TMPD/todo" ] || break
@@ -755,11 +783,15 @@ download() { # path
   # The whole result is built and checked before any of it is printed.
   remaining="$(count_entries "$TMPD/todo")" || list_failed
   seen=0
-  while IFS= read -r -d '' f; do
+  exec 3< "$TMPD/todo" || list_failed
+  f=""
+  while IFS= read -r -d '' f <&3; do
     seen=$((seen + 1))
-    lines="${lines}online_only_file=$(relative "$f" "$phys")"$'\n'
-  done < "$TMPD/todo"
-  [ "$seen" -eq "$remaining" ] || list_failed
+    lines="${lines}online_only_file=$(relative "$f" "$phys")"$'\n' || list_failed
+    f=""
+  done
+  exec 3<&-
+  [ -z "$f" ] && [ "$seen" -eq "$remaining" ] || list_failed
   [ -n "$stopped" ] && say "stopped=$stopped"
   say "downloaded=$((ONLINE - remaining))"
   say "still_online_only=$remaining"
@@ -784,67 +816,62 @@ APPLESCRIPT='on run argv
 	end tell
 end run'
 
-# The contract of the Terminal route (#33): the runner reads and writes only in the run
-# folder that download-via-terminal created for it inside the runs folder, both mode 700,
-# owned by this user and with no ACL entry at all. Only other accounts are guarded against:
-# a process of the same user could change these files at any time and is trusted.
+# The contract of the Terminal route (#33). The runner reads and writes only in the run folder
+# that download-via-terminal created for it and in the runs folder that holds it (the lock and
+# last-read). Both are this user's, exactly mode 700, with no ACL entry at all. No level from
+# the home folder down to the runs folder is a symbolic link, and every folder from / down to
+# it is owned by this user or root, not writable by group or others unless sticky, and has no
+# ACL entry that allows anything. Only other accounts are guarded against: a process of the
+# same user could change these files at any time and is trusted.
 #
-# runner.sh, the same text for every run. It checks its folder before writing anything,
-# claims the run (terminal-cancel may have claimed it first), takes the lock that keeps two
-# Terminal downloads apart, checks the handoff files' content and runs the copies.
+# runner.sh, the same text for every run. It checks its folder and the runs folder before
+# writing anything, claims the run (terminal-cancel may have claimed it first), takes the lock
+# that keeps two Terminal downloads apart, checks the handoff files' content and runs the
+# copies. It releases the lock before it publishes the exit code. When it is ended before
+# that, the lock stays; it is never taken over automatically (see lock_state).
 RUNNER='#!/bin/bash
 # Written by dropbox-fix.sh download-via-terminal. Runs download in this Terminal window and
 # records the result for dropbox-fix.sh terminal-result; file names go to the output files.
 case "$0" in */*) dir="${0%/*}" ;; *) dir=. ;; esac
 CDPATH= cd -P -- "$dir" 2>/dev/null || exit 1
-no_acl() { local o; o="$(/bin/ls -lde "$1" 2>/dev/null)" || return 1; case "$o" in *"
+mode_700() { local p; p="$(/usr/bin/stat -f %p "$1" 2>/dev/null)" || return 1; case "$p" in ""|*[!01234567]*) return 1 ;; esac; [ $(( 8#$p & 8#7777 )) -eq $(( 8#700 )) ]; }
+no_acl() { local o; o="$(cd -P -- "$1" 2>/dev/null && /bin/ls -lde . 2>/dev/null)" || return 1; case "$o" in *"
 "*) return 1 ;; esac; return 0; }
-# The contract: this folder and the runs folder above it belong to this user, are mode 700
-# and have no ACL. Otherwise nothing is written here at all.
-[ -O . ] && [ "$(/usr/bin/stat -f %Lp .)" = 700 ] && no_acl . || exit 8
-[ -O .. ] && [ "$(/usr/bin/stat -f %Lp ..)" = 700 ] && no_acl .. || exit 8
-[ -e claim ] && [ ! -L claim ] && exit 0
-ln -s runner claim 2>/dev/null || exit 0
-[ "$(readlink claim)" = runner ] || exit 0
+# The contract: this folder and the runs folder above it are this user'"'"'s, mode 700, without
+# any ACL. Otherwise nothing is written here at all.
+for d in . ..; do
+  [ -O "$d" ] && mode_700 "$d" && no_acl "$d" || exit 8
+done
+{ [ -e claim ] || [ -L claim ]; } && exit 0
 echo "$$" > pid || exit 8
+ln -s runner claim 2>/dev/null || exit 0
+t="$(readlink claim 2>/dev/null; printf x)"
+[ "$t" = "runner
+x" ] || exit 0
+publish() { echo "$1" > exit_code.tmp && mv exit_code.tmp exit_code; }
 refuse() { # code reason
-  printf "%s\n" "the runner did not start the download: $2" > output.tmp && mv output.tmp output
-  : > messages
-  echo "$1" > exit_code.tmp && mv exit_code.tmp exit_code
+  { printf "%s\n" "the runner did not start the download: $2" > output.tmp && mv output.tmp output && : > messages; } 2>/dev/null
+  publish "$1"
   exit "$1"
 }
-# The lock: a folder in the runs folder holding the pid and run id of the runner that has it.
-# It is stale when that pid is no longer running, or when it has no pid after 60 seconds;
-# a stale lock is removed and taken once more.
 lock=../lock
-stale() {
-  local p m
-  if [ -f "$lock/pid" ]; then
-    IFS= read -r p < "$lock/pid"
-    case "$p" in ""|*[!0123456789]*) return 0 ;; esac
-    kill -0 "$p" 2>/dev/null && return 1
-    return 0
+if ! /bin/mkdir "$lock" 2>/dev/null; then
+  if [ -e "$lock" ] || [ -L "$lock" ]; then
+    refuse 9 "another Terminal download is running, or its lock was left behind; dropbox-fix.sh download-via-terminal says which and how to clear it"
   fi
-  m="$(/usr/bin/stat -f %m "$lock" 2>/dev/null)" || return 1
-  [ $(( $(date +%s) - m )) -gt 60 ]
-}
-take_lock() {
-  /bin/mkdir "$lock" 2>/dev/null && return 0
-  stale || return 1
-  rm -f "$lock/pid" "$lock/run"; rmdir "$lock" 2>/dev/null
-  /bin/mkdir "$lock" 2>/dev/null
-}
-take_lock || refuse 9 "another Terminal download is running"
-echo "$$" > "$lock/pid"; printf "%s\n" "${PWD##*/}" > "$lock/run"
-trap '"'"'rm -f "$lock/pid" "$lock/run"; rmdir "$lock" 2>/dev/null'"'"' EXIT
-IFS= read -r -d "" target < path || refuse 8 "the path file is incomplete"
+  refuse 8 "could not create the lock folder"
+fi
+release() { rm -f "$lock/pid" "$lock/run"; rmdir "$lock" 2>/dev/null; }
+{ echo "$$" > "$lock/pid" && printf "%s\n" "${PWD##*/}" > "$lock/run"; } 2>/dev/null || { release; refuse 8 "could not record the holder of the lock"; }
+if ! IFS= read -r -d "" target < path; then release; refuse 8 "the path file is incomplete"; fi
 size="$(/usr/bin/stat -f %z path)"
-[ "$size" = "$(( $(printf "%s" "$target" | LC_ALL=C wc -c) + 1 ))" ] || refuse 8 "the path file does not hold exactly one path"
-IFS= read -r pause < pause || refuse 8 "the pause file is incomplete"
-case "$pause" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;; *) refuse 8 "the pause is not a number" ;; esac
+if [ "$size" != "$(( $(printf "%s" "$target" | LC_ALL=C wc -c) + 1 ))" ]; then release; refuse 8 "the path file does not hold exactly one path"; fi
+if ! IFS= read -r pause < pause; then release; refuse 8 "the pause file is incomplete"; fi
+case "$pause" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;; *) release; refuse 8 "the pause is not a number" ;; esac
 DROPBOX_FIX_RUN_DIR="$PWD" DROPBOX_FIX_PAUSE="$pause" /bin/bash ./dropbox-fix.sh download "$target" > output 2> messages
 status=$?
-echo "$status" > exit_code.tmp && mv exit_code.tmp exit_code'
+release
+publish "$status"'
 
 # Ends the osascript in OSA_PID: TERM, a short wait, KILL, a short wait. It never waits
 # without a limit. Sets OSA_STOPPED to yes when the process is gone.
@@ -866,111 +893,153 @@ stop_osa() {
   OSA_PID=""
 }
 
-# 0 when ls shows no ACL entry for a path. An ACL that cannot be read counts as one, and so
-# does any entry, whatever it allows or denies.
-no_acl() { # path
+# ls -lde of a folder, read from inside it so that its name, whatever characters it holds,
+# is printed as ".". Fails when the folder cannot be entered or listed.
+acl_listing() { # folder
+  ( CDPATH= cd -P -- "$1" 2>/dev/null && /bin/ls -lde . 2>/dev/null )
+}
+
+# 0 when a folder shows no ACL entry at all. An ACL that cannot be read counts as one.
+no_acl() { # folder
   local o
-  o="$(/bin/ls -lde "$1" 2>/dev/null)" || return 1
+  o="$(acl_listing "$1")" || return 1
   case "$o" in *$'\n'*) return 1 ;; esac
   return 0
 }
 
-# 0 when a folder meets the contract: a real folder (not a symbolic link) of this user,
-# mode 700, with no ACL entry.
-contract_dir() { # folder
-  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] \
-    && [ "$(/usr/bin/stat -f '%Lp' "$1" 2>/dev/null)" = 700 ] && no_acl "$1"
-}
-
-# 0 when a folder on the way to the runs folder cannot be changed by another account: owned
-# by this user or root, not writable by group or others unless the sticky bit is set, and no
-# ACL entry that allows anything. Entries that only deny are accepted: macOS gives every home
-# folder "group:everyone deny delete". An ACL that cannot be read counts as one that allows.
-ancestor_ok() { # folder
-  local owner mode perm o
-  owner="$(/usr/bin/stat -f '%Su' "$1" 2>/dev/null)"
-  mode="$(/usr/bin/stat -f '%Lp' "$1" 2>/dev/null)"
-  perm="$(/usr/bin/stat -f '%p' "$1" 2>/dev/null)"
-  case "$owner" in "$(id -un)"|root) ;; *) return 1 ;; esac
-  case "$mode" in ''|*[!01234567]*) return 1 ;; esac
-  case "$perm" in ''|*[!01234567]*) return 1 ;; esac
-  if [ $(( 8#$mode & 8#022 )) -ne 0 ] && [ $(( 8#$perm & 8#1000 )) -eq 0 ]; then return 1; fi
-  o="$(/bin/ls -lde "$1" 2>/dev/null)" || return 1
-  case "$o" in *$'\n'*allow*) return 1 ;; esac
+# 0 when every ACL entry of a folder only denies. Each entry line is "N: principal [inherited]
+# deny|allow rights"; a line that does not parse this way counts as one that allows, and so
+# does an ACL that cannot be read.
+acl_deny_only() { # folder
+  local o line idx principal kind more first=1
+  o="$(acl_listing "$1")" || return 1
+  while IFS= read -r line; do
+    if [ "$first" -eq 1 ]; then first=0; continue; fi
+    read -r idx principal kind more <<< "$line"
+    case "$idx" in [0-9]*:) ;; *) return 1 ;; esac
+    case "${idx%:}" in *[!0123456789]*) return 1 ;; esac
+    [ "$kind" = inherited ] && read -r kind more <<< "$more"
+    [ "$kind" = deny ] || return 1
+  done <<< "$o"
   return 0
 }
 
-# The runs folder, ~/.local/state/mac-dropbox/runs. With "create" it is made (mode 700)
-# when missing; with "lookup" nothing is created or changed. The contract: no level from the
-# home folder down to it is a symbolic link; its physical path (cd -P) is what is used and
-# handed to Terminal; every folder from / down to that path passes ancestor_ok; and the runs
-# folder itself is this user's, mode 700, with no ACL entry at all. An existing folder's mode
-# is never changed. Sets RUN_ROOT.
+# 0 when a folder's whole mode (sticky and set-id bits included) is exactly 0700.
+mode_700() { # folder
+  local p
+  p="$(/usr/bin/stat -f '%p' "$1" 2>/dev/null)" || return 1
+  case "$p" in ''|*[!01234567]*) return 1 ;; esac
+  [ $(( 8#$p & 8#7777 )) -eq $(( 8#700 )) ]
+}
+
+# 0 when a folder meets the contract for the runs folder and a run folder: a real folder (not
+# a symbolic link) of this user, mode exactly 0700, with no ACL entry.
+contract_dir() { # folder
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && mode_700 "$1" && no_acl "$1"
+}
+
+# 0 when a folder on the way to the runs folder cannot be changed by another account: a real
+# folder owned (by user id) by this user or root, not writable by group or others unless the
+# sticky bit is set, and with no ACL entry that allows anything. Entries that only deny are
+# accepted: macOS commonly gives home folders "group:everyone deny delete".
+ancestor_ok() { # folder
+  local uid perm
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  uid="$(/usr/bin/stat -f '%u' "$1" 2>/dev/null)"
+  [ "$uid" = "$ME" ] || [ "$uid" = 0 ] || return 1
+  perm="$(/usr/bin/stat -f '%p' "$1" 2>/dev/null)"
+  case "$perm" in ''|*[!01234567]*) return 1 ;; esac
+  if [ $(( 8#$perm & 8#022 )) -ne 0 ] && [ $(( 8#$perm & 8#1000 )) -eq 0 ]; then return 1; fi
+  acl_deny_only "$1"
+}
+
+# The runs folder, ~/.local/state/mac-dropbox/runs, checked from / down: each folder is
+# checked before the next one is looked at or created, so nothing is created under a folder
+# that fails. With "create" a missing level is made (mode 700); with "lookup" nothing is
+# created or changed, and a missing level means there is no run. The home folder's physical
+# path is walked from /; below it no level may be a symbolic link; the runs folder must meet
+# the contract; and its physical path (cd -P) must be the path that was walked, which is the
+# one used and handed to Terminal. An existing folder's mode is never changed. Sets RUN_ROOT.
 run_root() { # create|lookup
-  local cur level rest part
+  local cur="" rest part level next
   physical_dir "$HOME" || { echo "cannot enter the home folder" >&2; return 1; }
-  cur="${PHYS_DIR%/}"
-  rest="$RUNS_REL"
-  while [ -n "$rest" ]; do
-    level="${rest%%/*}"
-    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
-    cur="$cur/$level"
-    if [ -L "$cur" ]; then
-      echo "$cur is a symbolic link; the runs folder must be a real folder under the home folder. Terminal was not asked" >&2
-      return 1
-    fi
-    if [ ! -e "$cur" ]; then
-      [ "$1" = create ] || { echo "there is no $cur" >&2; return 1; }
-      ( umask 077; /bin/mkdir -- "$cur" ) 2>/dev/null || { echo "could not create $cur" >&2; return 1; }
-    fi
-  done
-  physical_dir "$cur" || { echo "cannot enter $cur" >&2; return 1; }
-  RUN_ROOT="${PHYS_DIR%/}"
-  cur=""
-  rest="${RUN_ROOT#/}"
-  ancestor_ok / || { echo "/ can be changed by another account; Terminal was not asked" >&2; return 1; }
+  rest="${PHYS_DIR#/}"
+  rest="${rest%/}"
+  if ! ancestor_ok /; then
+    echo "/ can be changed by another account; Terminal was not asked" >&2; return 1
+  fi
   while [ -n "$rest" ]; do
     part="${rest%%/*}"
     case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
     cur="$cur/$part"
-    [ "$cur" = "$RUN_ROOT" ] && break
     if ! ancestor_ok "$cur"; then
       echo "$cur can be changed by another account (owner, group or others write without the sticky bit, or an ACL entry that allows); Terminal was not asked" >&2
       return 1
     fi
   done
-  if ! contract_dir "$RUN_ROOT"; then
-    echo "$RUN_ROOT is not a folder of this user with mode 700 and no ACL (it is not changed); Terminal was not asked" >&2
+  for level in .local state mac-dropbox runs; do
+    next="$cur/$level"
+    if [ -L "$next" ]; then
+      echo "$next is a symbolic link; the runs folder must be a real folder under the home folder. Terminal was not asked" >&2
+      return 1
+    fi
+    if [ ! -e "$next" ]; then
+      [ "$1" = create ] || { echo "there is no $next" >&2; return 1; }
+      # Another launcher may create it at the same moment: then it exists, and is checked.
+      ( umask 077; /bin/mkdir -- "$next" ) 2>/dev/null || [ -d "$next" ] \
+        || { echo "could not create $next" >&2; return 1; }
+    fi
+    if [ "$level" = runs ]; then
+      if ! contract_dir "$next"; then
+        echo "$next is not a folder of this user with mode exactly 700 and no ACL (it is not changed); Terminal was not asked" >&2
+        return 1
+      fi
+    elif ! ancestor_ok "$next"; then
+      echo "$next can be changed by another account (owner, group or others write without the sticky bit, or an ACL entry that allows); Terminal was not asked" >&2
+      return 1
+    fi
+    cur="$next"
+  done
+  physical_dir "$cur" || { echo "cannot enter $cur" >&2; return 1; }
+  if [ "${PHYS_DIR%/}" != "$cur" ]; then
+    echo "$cur resolves to another folder; Terminal was not asked" >&2
     return 1
   fi
+  RUN_ROOT="$cur"
   return 0
 }
 
-# Whether the Terminal download lock is held by a runner that is still running. Prints the
-# run id of the holder. A stale lock (its pid is gone, or it has no pid after 60 seconds) is
-# removed and reported on stderr.
-lock_held() {
-  local lock="$RUN_ROOT/lock" p="" m run=""
-  [ -d "$lock" ] || return 1
-  [ -f "$lock/run" ] && IFS= read -r run < "$lock/run"
-  if [ -f "$lock/pid" ]; then
-    IFS= read -r p < "$lock/pid"
-    case "$p" in
-      ''|*[!0123456789]*) ;;
-      *) if kill -0 "$p" 2>/dev/null; then printf '%s\n' "$run"; return 0; fi ;;
-    esac
+# The state of the Terminal download lock: prints "free", or "held RUN PID" when the runner
+# in it is still running, or "left RUN PID" when it is not (PID may be "-" when the lock has
+# no readable pid). A lock is never removed here: a left-behind lock is cleared by the user.
+lock_state() {
+  local lock="$RUN_ROOT/lock" p="" run=""
+  if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then echo free; return 0; fi
+  [ -f "$lock/run" ] && IFS= read -r run < "$lock/run" 2>/dev/null
+  [ -f "$lock/pid" ] && IFS= read -r p < "$lock/pid" 2>/dev/null
+  case "$run" in ????????) case "$run" in *[!"$SAFE_CHARS"]*) run="-" ;; esac ;; *) run="-" ;; esac
+  case "$p" in
+    ''|*[!0123456789]*) echo "left $run -" ;;
+    *) if kill -0 "$p" 2>/dev/null; then echo "held $run $p"; else echo "left $run $p"; fi ;;
+  esac
+}
+
+# Exits 9 with what to do when the lock is not free.
+refuse_if_locked() {
+  local state run p
+  state="$(lock_state)"
+  [ "$state" = free ] && return 0
+  read -r state run p <<< "$state"
+  if [ "$state" = held ]; then
+    echo "another Terminal download is running (run $run, pid $p); Terminal was not asked. Wait for it, or read it with terminal-result $run" >&2
   else
-    m="$(/usr/bin/stat -f %m "$lock" 2>/dev/null)" || { printf '%s\n' "$run"; return 0; }
-    if [ $(( $(date +%s) - m )) -le 60 ]; then printf '%s\n' "$run"; return 0; fi
+    echo "a Terminal download lock was left behind (run $run; its runner, pid $p, is not running); Terminal was not asked. It is not removed automatically. Check that nothing of that run still reads: ps -p $p; pgrep -f $RUN_ROOT/$run/. Then remove it: rm -r $RUN_ROOT/lock" >&2
   fi
-  echo "removed a stale Terminal download lock${run:+ of run $run}: its runner is no longer running" >&2
-  rm -f "$lock/pid" "$lock/run"
-  rmdir "$lock" 2>/dev/null
-  return 1
+  return 9
 }
 
 download_via_terminal() { # path
-  local phys free run id waited=0 status pause holder
+  local phys free run id waited=0 status pause
   [ -n "${1:-}" ] || usage
   case "$OSA_WAIT" in
     [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;;
@@ -984,31 +1053,30 @@ download_via_terminal() { # path
   dropbox_path "$1" || exit 1
   phys="$DBX_PHYS"
   run_root create || exit 1
-  if holder="$(lock_held)"; then
-    echo "another Terminal download is running${holder:+ (run $holder)}; Terminal was not asked" >&2
-    exit 9
-  fi
+  refuse_if_locked || exit 9
   run="$(umask 077; mktemp -d "$RUN_ROOT/XXXXXXXX")" || { echo "could not create a run folder under $RUN_ROOT" >&2; exit 1; }
   id="${run##*/}"
+  # From here an interruption cancels the run (cleanup).
+  LAUNCH_RUN="$run"
+  LAUNCH_ID="$id"
   if ! contract_dir "$run"; then
     echo "the new run folder $run is not mode 700 without an ACL; Terminal was not asked" >&2
-    rm -rf "$run"
-    exit 1
+    LAUNCH_RUN=""; rm -rf "$run"; exit 1
   fi
   # The scan's file lists hold Dropbox paths: they stay in the run folder, not in $TMPDIR.
   TMPD="$run/scan"
   if ! ( umask 077; /bin/mkdir -- "$TMPD" ); then
     echo "could not create $TMPD; Terminal was not asked" >&2
-    TMPD=""; rm -rf "$run"; exit 1
+    TMPD=""; LAUNCH_RUN=""; rm -rf "$run"; exit 1
   fi
   scan "$phys"
   if [ "$SCAN_ERRORS" -gt 0 ]; then
     echo "could not read every file under the path ($SCAN_ERRORS error(s): a subfolder that cannot be listed, a list that could not be written or read, or a file whose flags cannot be read); Terminal was not asked" >&2
-    rm -rf "$run"; TMPD=""
+    TMPD=""; LAUNCH_RUN=""; rm -rf "$run"
     exit 7
   fi
   if [ "$ONLINE" -eq 0 ]; then
-    rm -rf "$run"; TMPD=""
+    TMPD=""; LAUNCH_RUN=""; rm -rf "$run"
     echo "online_only=0"
     return 0
   fi
@@ -1017,11 +1085,11 @@ download_via_terminal() { # path
     echo "could not read the free space on this volume; downloading anyway" >&2
   elif [ "$free" -lt "$ONLINE_BYTES" ]; then
     echo "not enough free space: free_bytes=$free, online_only_bytes=$ONLINE_BYTES; Terminal was not asked" >&2
-    rm -rf "$run"; TMPD=""
+    TMPD=""; LAUNCH_RUN=""; rm -rf "$run"
     exit 4
   fi
   rm -rf "$TMPD"
-  TMPD="$(mktemp -d)" || { rm -rf "$run"; exit 1; }
+  TMPD=""
   # The run gets its own copy of this script and of iopolicy.js. A copy taken while the
   # source was being rewritten may be cut short, so it must parse before Terminal is asked.
   if ! { : > "$run/$RUN_MARKER" && printf '%s\0' "$phys" > "$run/path" \
@@ -1031,17 +1099,20 @@ download_via_terminal() { # path
          && /bin/chmod 400 "$run/$RUN_MARKER" "$run/path" "$run/pause" "$run/dropbox-fix.sh" "$run/iopolicy.js" \
          && /bin/chmod 500 "$run/runner.sh"; }; then
     echo "could not write the run folder $run; Terminal was not asked" >&2
-    rm -rf "$run"
+    LAUNCH_RUN=""; rm -rf "$run"
     exit 1
   fi
   if ! /bin/bash -n "$run/dropbox-fix.sh" 2>/dev/null; then
     echo "the copy of dropbox-fix.sh does not parse (was the plugin being updated?); Terminal was not asked" >&2
-    rm -rf "$run"
+    LAUNCH_RUN=""; rm -rf "$run"
     exit 1
   fi
-  LAUNCH_RUN="$run"
-  LAUNCH_ID="$id"
-  printf '%s\n' "$APPLESCRIPT" | osascript - "$run/runner.sh" > "$TMPD/osa.out" 2> "$TMPD/osa.err" &
+  # The lock may have been taken while this run was being prepared.
+  if ! refuse_if_locked; then
+    LAUNCH_RUN=""; rm -rf "$run"
+    exit 9
+  fi
+  printf '%s\n' "$APPLESCRIPT" | osascript - "$run/runner.sh" > /dev/null 2> "$run/osa.err" &
   OSA_PID=$!
   while kill -0 "$OSA_PID" 2>/dev/null; do
     if [ "$waited" -ge "$OSA_WAIT" ]; then
@@ -1051,8 +1122,7 @@ download_via_terminal() { # path
       else
         echo "osascript did not return within ${OSA_WAIT}s and could not be stopped. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel" >&2
       fi
-      echo "run_id=$id"
-      LAUNCH_RUN=""
+      print_run_id "$id"
       exit 6
     fi
     sleep 1
@@ -1066,31 +1136,42 @@ download_via_terminal() { # path
     case $? in
       0)
         LAUNCH_RUN=""
-        echo "osascript could not ask Terminal to run the download (exit $status): $(head -c 300 "$TMPD/osa.err" | tr '\n' ' '); the run was cancelled" >&2
+        echo "osascript could not ask Terminal to run the download (exit $status): $(head -c 300 "$run/osa.err" 2>/dev/null | tr '\n' ' '); the run was cancelled" >&2
         remove_run "$run" || true
         exit 6 ;;
       1)
         echo "osascript reported an error (exit $status), but the run has already started" >&2 ;;
       *)
         echo "osascript reported an error (exit $status) and the run's claim is neither runner nor cancel; check it with terminal-result" >&2
-        echo "run_id=$id"
-        LAUNCH_RUN=""
+        print_run_id "$id"
         exit 6 ;;
     esac
   fi
-  echo "run_id=$id"
-  LAUNCH_RUN=""
+  print_run_id "$id"
   return 0
 }
 
-# The entries a run folder may hold. terminal-result and terminal-cancel remove these, the
-# marker and then the claim last, and then the folder with rmdir, so a folder holding
-# anything else is left in place.
-RUN_FILES="path pause dropbox-fix.sh iopolicy.js runner.sh pid output output.tmp messages exit_code exit_code.tmp"
+# Prints run_id= and only then gives up the cleanup duty for the run. When the line cannot be
+# written, the id goes to stderr and the exit status is 1: the run may start, so it is not a
+# case for the Finder step.
+print_run_id() { # id
+  if echo "run_id=$1"; then
+    LAUNCH_RUN=""
+    return 0
+  fi
+  LAUNCH_RUN=""
+  echo "could not print the run id; the run may start: run_id=$1" >&2
+  exit 1
+}
+
+# The entries a run folder may hold. terminal-result and terminal-cancel remove these, then
+# the claim, then the marker, and then the folder with rmdir, so a folder holding anything
+# else is left in place.
+RUN_FILES="path pause dropbox-fix.sh iopolicy.js runner.sh pid osa.err output output.tmp messages exit_code exit_code.tmp"
 RUN_DIRS="scan work"
 
-# Sets RUN to the run folder of a run id, or exits 1 (64 for a malformed id). Nothing is
-# created or changed.
+# Sets RUN to the run folder of a run id, or exits 1 (64 for a malformed id). The runs folder
+# is checked as for download-via-terminal; nothing is created or changed.
 locate_run() { # run id
   local id="$1"
   case "$id" in
@@ -1107,19 +1188,26 @@ locate_run() { # run id
 }
 
 claim_of() { # run folder: prints runner, cancel, other or nothing
+  local t
   if [ -L "$1/claim" ]; then
-    case "$(readlink "$1/claim")" in runner) echo runner ;; cancel) echo cancel ;; *) echo other ;; esac
+    t="$(readlink "$1/claim" 2>/dev/null; printf x)"
+    case "$t" in
+      $'runner\nx') echo runner ;;
+      $'cancel\nx') echo cancel ;;
+      *) echo other ;;
+    esac
   elif [ -e "$1/claim" ]; then
     echo other
   fi
 }
 
 # Claims a run for cancelling. Returns 0 when the claim is cancel (now or before), 1 when the
-# runner has it, 2 when it is something else; a claim that is not a symbolic link is left
-# untouched.
+# runner has it, 2 when it is something else. An existing claim, whatever it is, is never
+# written through: ln is run only when there is no claim at all.
 claim_cancel() { # run folder
-  if [ -e "$1/claim" ] && [ ! -L "$1/claim" ]; then return 2; fi
-  ln -s cancel "$1/claim" 2>/dev/null
+  if [ ! -e "$1/claim" ] && [ ! -L "$1/claim" ]; then
+    ln -s cancel "$1/claim" 2>/dev/null
+  fi
   case "$(claim_of "$1")" in
     cancel) return 0 ;;
     runner) return 1 ;;
@@ -1127,10 +1215,10 @@ claim_cancel() { # run folder
   esac
 }
 
-# Removes a run's own entries, then the marker, then the claim, then the folder. When an
-# entry cannot be removed (or a file name is taken by something else), the marker and the
-# claim are kept, so a cancelled run stays cancelled and can still be found by its id.
-# Returns 1 when something is left.
+# Removes a run's own entries, then the claim, then the marker, then the folder. When an entry
+# cannot be removed (or a file name is taken by something else), the claim and the marker are
+# kept, so a cancelled run stays cancelled and can still be found by its id. When the claim
+# cannot be removed, the marker is kept. Returns 1 when something is left.
 remove_run() { # run folder
   local f left=0
   for f in $RUN_FILES; do
@@ -1148,11 +1236,11 @@ remove_run() { # run folder
     fi
   done
   if [ "$left" -ne 0 ]; then
-    echo "the run folder was not fully removed; its marker and claim are kept: $1" >&2
+    echo "the run folder was not fully removed; its claim and marker are kept: $1" >&2
     return 1
   fi
+  if [ -L "$1/claim" ]; then rm -f "$1/claim" || { echo "could not remove $1/claim; the marker is kept" >&2; return 1; }; fi
   if [ -f "$1/$RUN_MARKER" ]; then rm -f "$1/$RUN_MARKER" || return 1; fi
-  if [ -L "$1/claim" ]; then rm -f "$1/claim" || return 1; fi
   if ! rmdir "$1" 2>/dev/null; then
     echo "the run folder holds other entries and was left in place: $1" >&2
     return 1
@@ -1166,7 +1254,7 @@ read_whole() { # file
 }
 
 terminal_result() { # run id [seconds]
-  local wait=0 waited=0 code out msgs stop pid
+  local wait=0 waited=0 code out msgs stop found=0 line pid
   [ -n "${1:-}" ] || usage
   if [ "$#" -ge 2 ]; then
     case "$2" in
@@ -1192,7 +1280,10 @@ terminal_result() { # run id [seconds]
         [ -f "$RUN/pid" ] && [ ! -L "$RUN/pid" ] && IFS= read -r pid < "$RUN/pid"
         case "$pid" in
           ''|*[!0123456789]*) ;;
-          *) kill -0 "$pid" 2>/dev/null || echo "interrupted=yes" ;;
+          *) if ! kill -0 "$pid" 2>/dev/null; then
+               echo "interrupted=yes"
+               echo "the runner of run $1 is no longer running; its lock may be left behind (see download-via-terminal)" >&2
+             fi ;;
         esac ;;
       cancel) echo "started=no"; echo "cancelled=yes" ;;
       *)      echo "started=no" ;;
@@ -1225,24 +1316,23 @@ terminal_result() { # run id [seconds]
   # download prints stopped= on its own line before any file name, and file names in its
   # output have control characters replaced, so this line cannot come from a file name.
   stop=""
-  if printf '%s\n' "$out" | /usr/bin/grep -q '^stopped='; then
-    stop="$(printf '%s\n' "$out" | /usr/bin/sed -n 's/^stopped=//p' | head -1)"
+  while IFS= read -r line; do
+    case "$line" in stopped=*) if [ "$found" -eq 0 ]; then found=1; stop="${line#stopped=}"; fi ;; esac
+  done <<< "$out"
+  if [ "$found" -eq 1 ]; then
     case "$stop" in
       timeouts|fast_failures|fileproviderd_restarted|read_not_stopped) ;;
       *) stop=unknown ;;
     esac
   fi
-  {
-    echo "started=yes"
-    echo "finished=yes"
-    echo "exit_code=$code"
-    [ -z "$stop" ] || echo "stopped=$stop"
-    echo "--- download output ---"
-    printf '%s' "$out"
-    case "$out" in ''|*$'\n') ;; *) echo ;; esac
-    echo "--- download messages ---"
-    printf '%s' "$msgs"
-  } || { echo "could not write the result of run $1; the run folder is kept" >&2; exit 1; }
+  if ! { echo "started=yes" && echo "finished=yes" && echo "exit_code=$code" \
+         && { [ "$found" -eq 0 ] || echo "stopped=$stop"; } \
+         && echo "--- download output ---" && printf '%s' "$out" \
+         && { case "$out" in ''|*$'\n') true ;; *) echo ;; esac; } \
+         && echo "--- download messages ---" && printf '%s' "$msgs"; }; then
+    echo "could not write the result of run $1; the run folder is kept" >&2
+    exit 1
+  fi
   remove_run "$RUN" || true
   return 0
 }

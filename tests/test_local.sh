@@ -63,6 +63,7 @@ setup() {
   export TMPDIR="$T/tmp"
   export DROPBOX_FIX_READ_WAIT=5
   export DROPBOX_FIX_KILL_WAIT=2
+  export DROPBOX_FIX_PAUSE=0
   mkdir -p "$STUB_STATE" "$HOME" "$TMPDIR" "$T/bin"
   : > "$STUB_STATE/flags"
   : > "$STUB_STATE/calls"
@@ -539,7 +540,7 @@ ODD="it's \$(x) a"
 mkdir -p "$DBX/$ODD"
 head -c 100 /dev/zero > "$DBX/$ODD/b'c d.pdf"
 printf '%s\t%s\n' "b'c d.pdf" dataless >> "$STUB_STATE/flags"
-OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX/$ODD" 2>/dev/null)"; rc=$?
+OUT="$(env -u DROPBOX_FIX_PAUSE /bin/bash "$SCRIPT" download-via-terminal "$DBX/$ODD" 2>/dev/null)"; rc=$?
 ID="$(run_id_of)"
 RUN="$(cd "$(runs_dir)" 2>/dev/null && pwd -P)/$ID"
 assert_eq  "via terminal: exit status" 0 "$rc"
@@ -673,7 +674,7 @@ RUN="$(runs_dir)/$(run_id_of)"
 chmod 755 "$RUN"
 ( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1; rc=$?
 assert_eq "runner open folder: exit status" 8 "$rc"
-[ -e "$RUN/exit_code" ] || [ -e "$RUN/claim" ] || [ -e "$RUN/pid" ] \
+[ -e "$RUN/exit_code" ] || [ -e "$RUN/claim" ] || [ -L "$RUN/claim" ] || [ -e "$RUN/pid" ] \
   && bad "runner open folder: nothing written" "found exit_code, claim or pid" || ok "runner open folder: nothing written"
 assert_eq "runner open folder: no read" 0 "$(reads)"
 teardown
@@ -1030,7 +1031,7 @@ assert_eq  "lock held: no Terminal call" 0 "$(terminal_calls)"
 assert_eq  "lock held: no run folder" "lock" "$(ls -A "$(runs_dir)")"
 teardown
 
-# spec-example: dropbox-local-files / a stale lock is removed
+# spec-example: dropbox-local-files / a lock left behind is refused, not removed
 setup
 mkfile a.pdf 1000 dataless
 echo on > "$STUB_STATE/policy"
@@ -1038,13 +1039,45 @@ mkdir -p "$(runs_dir)/lock"
 chmod 700 "$HOME/.local/state/mac-dropbox/runs"
 sh -c 'exit 0' & dead=$!; wait "$dead"
 echo "$dead" > "$(runs_dir)/lock/pid"
+echo left0001 > "$(runs_dir)/lock/run"
 OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
-assert_eq  "stale lock: exit status" 0 "$rc"
-assert_has "stale lock: says so" "stale" "$(cat "$T/stderr")"
-RUN="$(runs_dir)/$(run_id_of)"
+assert_eq  "left lock: exit status" 9 "$rc"
+assert_has "left lock: says it was left behind" "left behind" "$(cat "$T/stderr")"
+assert_has "left lock: how to check" "ps -p $dead" "$(cat "$T/stderr")"
+assert_has "left lock: how to remove" "rm -r" "$(cat "$T/stderr")"
+assert_eq  "left lock: kept" "$dead" "$(cat "$(runs_dir)/lock/pid" 2>/dev/null)"
+assert_eq  "left lock: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / the runner releases the lock before its result
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+ID="$(run_id_of)"
+RUN="$(runs_dir)/$ID"
 ( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1
-assert_eq "stale lock: the run finished" 0 "$(cat "$RUN/exit_code" 2>/dev/null)"
-[ -e "$(runs_dir)/lock" ] && bad "stale lock: released after the run" "lock still there" || ok "stale lock: released after the run"
+assert_eq "lock release: exit_code" 0 "$(cat "$RUN/exit_code" 2>/dev/null)"
+[ -e "$(runs_dir)/lock" ] && bad "lock release: no lock once the result is out" "lock still there" || ok "lock release: no lock once the result is out"
+mkfile b.pdf 1000 dataless
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "lock release: the next launch is accepted" 0 "$rc"
+teardown
+
+# spec-example: dropbox-local-files / a lock taken during the scan is seen before Terminal
+setup
+mkfile a.pdf 1000 dataless
+cat > "$T/bin/find" <<'EOF'
+#!/bin/bash
+mkdir -p "$HOME/.local/state/mac-dropbox/runs/lock"
+echo $PPID > "$HOME/.local/state/mac-dropbox/runs/lock/pid"
+exec /usr/bin/find "$@"
+EOF
+chmod +x "$T/bin/find"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "lock during scan: exit status" 9 "$rc"
+assert_eq  "lock during scan: no Terminal call" 0 "$(terminal_calls)"
+assert_eq  "lock during scan: no run left" "lock" "$(ls -A "$(runs_dir)")"
 teardown
 
 # spec-example: dropbox-local-files / the runner refuses while another holds the lock
@@ -1090,10 +1123,15 @@ setup
 mkfile a.pdf 1000 dataless
 mkdir -p "$HOME/.local/state/mac-dropbox/runs"
 chmod 700 "$HOME/.local/state/mac-dropbox/runs"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+ID="$(run_id_of)"
 if chmod +a "everyone deny delete" "$HOME/.local/state/mac-dropbox/runs" 2>/dev/null; then
+  : > "$STUB_STATE/osa_calls"
   OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
-  OUT2="$(/bin/bash "$SCRIPT" terminal-result zzzz9999 2>/dev/null)"; rc2=$?
+  OUT2="$(/bin/bash "$SCRIPT" terminal-result "$ID" 2>/dev/null)"; rc2=$?
   chmod -N "$HOME/.local/state/mac-dropbox/runs"
+  OUT3="$(/bin/bash "$SCRIPT" terminal-result "$ID" 2>/dev/null)"; rc3=$?
+  assert_eq "any ACL: the run is found again without the ACL" 0 "$rc3"
   assert_eq "any ACL: exit status" 1 "$rc"
   assert_eq "any ACL: no Terminal call" 0 "$(terminal_calls)"
   assert_eq "any ACL: lookup exit status" 1 "$rc2"
@@ -1258,6 +1296,7 @@ chmod 755 "$HOME/.local"
 assert_eq  "group-writable level: exit status" 1 "$rc"
 assert_has "group-writable level: names it" "/.local can be changed by another account" "$(cat "$T/stderr")"
 assert_eq  "group-writable level: no Terminal call" 0 "$(terminal_calls)"
+assert_eq  "group-writable level: nothing created under it" "" "$(ls -A "$HOME/.local/state")"
 teardown
 
 # spec-example: dropbox-local-files / a linked level is refused
@@ -1285,6 +1324,9 @@ if chmod +a "group:everyone deny delete" "$HOME" 2>/dev/null; then
     OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
     chmod -N "$HOME"
     assert_eq "allowing ACL on the way: exit status" 1 "$rc"
+    assert_eq "allowing ACL on the way: no second Terminal call" 1 "$(terminal_calls)"
+  else
+    bad "allowing ACL on the way" "the allow entry could not be set although the deny entry could"
   fi
 else
   ok "deny-only ACL: skipped (this volume does not take ACLs)"
@@ -1296,7 +1338,85 @@ setup
 mkfile a.pdf 1000 dataless
 OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
 PHYS_RUNS="$(cd -P "$HOME/.local/state/mac-dropbox/runs" && pwd -P)"
+[ "$PHYS_RUNS" != "$HOME/.local/state/mac-dropbox/runs" ] && ok "physical path: the fixture's path differs from its physical path" || bad "physical path: the fixture's path differs from its physical path" "same path"
 assert_eq "physical path: runner path" "$PHYS_RUNS/$(run_id_of)/runner.sh" "$(sed -n 2p "$STUB_STATE/osa_args")"
+teardown
+
+# spec-example: dropbox-local-files / a runs folder with the sticky bit is refused
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$HOME/.local/state/mac-dropbox/runs"
+chmod 1700 "$HOME/.local/state/mac-dropbox/runs"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "runs 1700: exit status" 1 "$rc"
+assert_eq "runs 1700: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / no record waits the whole pause
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(DROPBOX_FIX_PAUSE=1 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1
+assert_has "no record: full pause" "pausing 1s since the last read of an earlier run" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_eq  "no record: exit_code" 0 "$(cat "$RUN/exit_code" 2>/dev/null)"
+teardown
+
+# spec-example: dropbox-local-files / a record in the future waits the whole pause
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(DROPBOX_FIX_PAUSE=1 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+echo $(( $(date +%s) + 3600 )) > "$(runs_dir)/last-read"
+( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1
+assert_has "future record: full pause" "pausing 1s since the last read of an earlier run" "$(cat "$RUN/messages" 2>/dev/null)"
+teardown
+
+# spec-example: dropbox-local-files / a record that cannot be written is removed
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+date +%s > "$(runs_dir)/last-read"
+mkdir "$(runs_dir)/last-read.tmp"
+( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1
+assert_has "record not written: says so" "could not record the time of the reads" "$(cat "$RUN/messages" 2>/dev/null)"
+[ -e "$(runs_dir)/last-read" ] && bad "record not written: the old record is removed" "still there" || ok "record not written: the old record is removed"
+teardown
+
+# spec-example: dropbox-local-files / a list entry without its NUL is a scan error
+setup
+mkfile a.pdf 1000 dataless
+cat > "$T/bin/sort" <<'EOF'
+#!/bin/bash
+cat
+printf 'partial'
+EOF
+chmod +x "$T/bin/sort"
+OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"
+case "$(sig scan_errors)" in ''|0) bad "partial entry: scan_errors" "[$(sig scan_errors)]" ;; *) ok "partial entry: scan_errors" ;; esac
+teardown
+
+# spec-example: dropbox-local-files / a result that cannot be written keeps the run
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 0 > "$RUN/exit_code"
+echo downloaded=1 > "$RUN/output"
+/bin/bash "$SCRIPT" terminal-result test0001 >&- 2>/dev/null; rc=$?
+assert_eq "result not written: exit status" 1 "$rc"
+[ -d "$RUN" ] && ok "result not written: run kept" || bad "result not written: run kept" "removed"
+teardown
+
+# spec-example: dropbox-local-files / a run id that cannot be printed
+setup
+mkfile a.pdf 1000 dataless
+/bin/bash "$SCRIPT" download-via-terminal "$DBX" >&- 2>"$T/stderr"; rc=$?
+assert_eq  "run id not printed: exit status" 1 "$rc"
+assert_has "run id not printed: id on stderr" "run_id=" "$(cat "$T/stderr")"
 teardown
 
 # spec-example: dropbox-local-files / one word, no setter
