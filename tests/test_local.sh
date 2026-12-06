@@ -1248,6 +1248,57 @@ OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
 assert_eq "sort fails: download exit status" 7 "$rc"
 teardown
 
+# spec-example: dropbox-local-files / a group-writable folder on the way is refused
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$HOME/.local/state"
+chmod 775 "$HOME/.local"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+chmod 755 "$HOME/.local"
+assert_eq  "group-writable level: exit status" 1 "$rc"
+assert_has "group-writable level: names it" "/.local can be changed by another account" "$(cat "$T/stderr")"
+assert_eq  "group-writable level: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / a linked level is refused
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$HOME/.local/state" "$T/elsewhere"
+chmod 700 "$T/elsewhere"
+ln -s "$T/elsewhere" "$HOME/.local/state/mac-dropbox"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "linked level: exit status" 1 "$rc"
+assert_has "linked level: reason" "symbolic link" "$(cat "$T/stderr")"
+assert_eq  "linked level: nothing created there" "" "$(ls -A "$T/elsewhere")"
+assert_eq  "linked level: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / a deny-only ACL on the home folder is accepted
+setup
+mkfile a.pdf 1000 dataless
+if chmod +a "group:everyone deny delete" "$HOME" 2>/dev/null; then
+  OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+  chmod -N "$HOME"
+  assert_eq "deny-only ACL: exit status" 0 "$rc"
+  assert_eq "deny-only ACL: one Terminal call" 1 "$(terminal_calls)"
+  if chmod +a "everyone allow add_file" "$HOME" 2>/dev/null; then
+    OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+    chmod -N "$HOME"
+    assert_eq "allowing ACL on the way: exit status" 1 "$rc"
+  fi
+else
+  ok "deny-only ACL: skipped (this volume does not take ACLs)"
+fi
+teardown
+
+# spec-example: dropbox-local-files / the path handed to Terminal is physical
+setup
+mkfile a.pdf 1000 dataless
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+PHYS_RUNS="$(cd -P "$HOME/.local/state/mac-dropbox/runs" && pwd -P)"
+assert_eq "physical path: runner path" "$PHYS_RUNS/$(run_id_of)/runner.sh" "$(sed -n 2p "$STUB_STATE/osa_args")"
+teardown
+
 # spec-example: dropbox-local-files / one word, no setter
 # Runs the real script with the real osascript: the value depends on who started this
 # shell, so the test accepts any of the four words but nothing else.

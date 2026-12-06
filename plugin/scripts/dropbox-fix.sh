@@ -60,8 +60,12 @@
 # download (exit 1, 4, 7; nothing online-only prints online_only=0 and opens nothing). Its
 # contract: everything it hands over, and everything the run writes, stays in a run folder
 # ~/.local/state/mac-dropbox/runs/ID that it creates, inside the runs folder; both are folders
-# of this user with mode 700 and no ACL entry at all, or nothing is started (exit 1). Only
-# other accounts are guarded against; processes of this user are trusted. The run folder holds
+# of this user with mode 700 and no ACL entry at all. No level from the home folder down to
+# the runs folder may be a symbolic link, the physical path is what is used and handed to
+# Terminal, and every folder from / down to it must be owned by this user or root, not
+# writable by group or others (unless sticky) and without an ACL entry that allows anything.
+# Otherwise nothing is started (exit 1). Only other accounts are guarded against; processes
+# of this user are trusted. The run folder holds
 # a marker, the PATH, the pause (DROPBOX_FIX_PAUSE, default 180 here), copies of this script
 # and iopolicy.js and a runner of fixed content, all read-only, and Terminal is asked through
 # osascript to run the runner. The AppleScript is fixed text: the runner's path is its only
@@ -795,9 +799,10 @@ case "$0" in */*) dir="${0%/*}" ;; *) dir=. ;; esac
 CDPATH= cd -P -- "$dir" 2>/dev/null || exit 1
 no_acl() { local o; o="$(/bin/ls -lde "$1" 2>/dev/null)" || return 1; case "$o" in *"
 "*) return 1 ;; esac; return 0; }
-# The contract: this folder is the runs folder entry of this user, mode 700, without any
-# ACL. Otherwise nothing is written here at all.
+# The contract: this folder and the runs folder above it belong to this user, are mode 700
+# and have no ACL. Otherwise nothing is written here at all.
 [ -O . ] && [ "$(/usr/bin/stat -f %Lp .)" = 700 ] && no_acl . || exit 8
+[ -O .. ] && [ "$(/usr/bin/stat -f %Lp ..)" = 700 ] && no_acl .. || exit 8
 [ -e claim ] && [ ! -L claim ] && exit 0
 ln -s runner claim 2>/dev/null || exit 0
 [ "$(readlink claim)" = runner ] || exit 0
@@ -877,15 +882,63 @@ contract_dir() { # folder
     && [ "$(/usr/bin/stat -f '%Lp' "$1" 2>/dev/null)" = 700 ] && no_acl "$1"
 }
 
+# 0 when a folder on the way to the runs folder cannot be changed by another account: owned
+# by this user or root, not writable by group or others unless the sticky bit is set, and no
+# ACL entry that allows anything. Entries that only deny are accepted: macOS gives every home
+# folder "group:everyone deny delete". An ACL that cannot be read counts as one that allows.
+ancestor_ok() { # folder
+  local owner mode perm o
+  owner="$(/usr/bin/stat -f '%Su' "$1" 2>/dev/null)"
+  mode="$(/usr/bin/stat -f '%Lp' "$1" 2>/dev/null)"
+  perm="$(/usr/bin/stat -f '%p' "$1" 2>/dev/null)"
+  case "$owner" in "$(id -un)"|root) ;; *) return 1 ;; esac
+  case "$mode" in ''|*[!01234567]*) return 1 ;; esac
+  case "$perm" in ''|*[!01234567]*) return 1 ;; esac
+  if [ $(( 8#$mode & 8#022 )) -ne 0 ] && [ $(( 8#$perm & 8#1000 )) -eq 0 ]; then return 1; fi
+  o="$(/bin/ls -lde "$1" 2>/dev/null)" || return 1
+  case "$o" in *$'\n'*allow*) return 1 ;; esac
+  return 0
+}
+
 # The runs folder, ~/.local/state/mac-dropbox/runs. With "create" it is made (mode 700)
-# when missing; with "lookup" nothing is created or changed. Either way it must meet the
-# contract, and an existing folder's mode is never changed. Sets RUN_ROOT.
+# when missing; with "lookup" nothing is created or changed. The contract: no level from the
+# home folder down to it is a symbolic link; its physical path (cd -P) is what is used and
+# handed to Terminal; every folder from / down to that path passes ancestor_ok; and the runs
+# folder itself is this user's, mode 700, with no ACL entry at all. An existing folder's mode
+# is never changed. Sets RUN_ROOT.
 run_root() { # create|lookup
+  local cur level rest part
   physical_dir "$HOME" || { echo "cannot enter the home folder" >&2; return 1; }
-  RUN_ROOT="${PHYS_DIR%/}/$RUNS_REL"
-  if [ "$1" = create ] && [ ! -e "$RUN_ROOT" ] && [ ! -L "$RUN_ROOT" ]; then
-    ( umask 077; /bin/mkdir -p -- "$RUN_ROOT" ) 2>/dev/null || { echo "could not create $RUN_ROOT" >&2; return 1; }
-  fi
+  cur="${PHYS_DIR%/}"
+  rest="$RUNS_REL"
+  while [ -n "$rest" ]; do
+    level="${rest%%/*}"
+    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
+    cur="$cur/$level"
+    if [ -L "$cur" ]; then
+      echo "$cur is a symbolic link; the runs folder must be a real folder under the home folder. Terminal was not asked" >&2
+      return 1
+    fi
+    if [ ! -e "$cur" ]; then
+      [ "$1" = create ] || { echo "there is no $cur" >&2; return 1; }
+      ( umask 077; /bin/mkdir -- "$cur" ) 2>/dev/null || { echo "could not create $cur" >&2; return 1; }
+    fi
+  done
+  physical_dir "$cur" || { echo "cannot enter $cur" >&2; return 1; }
+  RUN_ROOT="${PHYS_DIR%/}"
+  cur=""
+  rest="${RUN_ROOT#/}"
+  ancestor_ok / || { echo "/ can be changed by another account; Terminal was not asked" >&2; return 1; }
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
+    cur="$cur/$part"
+    [ "$cur" = "$RUN_ROOT" ] && break
+    if ! ancestor_ok "$cur"; then
+      echo "$cur can be changed by another account (owner, group or others write without the sticky bit, or an ACL entry that allows); Terminal was not asked" >&2
+      return 1
+    fi
+  done
   if ! contract_dir "$RUN_ROOT"; then
     echo "$RUN_ROOT is not a folder of this user with mode 700 and no ACL (it is not changed); Terminal was not asked" >&2
     return 1
