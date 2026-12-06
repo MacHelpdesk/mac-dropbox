@@ -101,6 +101,9 @@ assert_lacks "lists: no subcommand in the user list" "dropbox-fix.sh"           
 # spec-example: dropbox-use-skill / Claude does not run open
 assert_has   "lists: the open row says Claude does not run it" 'Claude 不替使用者跑 `open`' "$(rows "$(section "$USER_ONLY")" | grep '`open`')"
 assert_has   "lists: opening with open by the user" '`open`'                     "$(rows "$(section "$USER_ONLY")")"
+# spec-example: dropbox-use-skill / the user clears a lock left behind
+assert_has   "lists: clearing a lock by the user" "殘留的 Terminal 下載鎖"   "$(rows "$(section "$USER_ONLY")")"
+assert_has   "lists: Claude does not remove the lock" "Claude 不替使用者刪這個鎖" "$(rows "$(section "$USER_ONLY")")"
 assert_has   "lists: nucleus.sqlite3 never touched"  "nucleus.sqlite3"             "$(section "$NEVER")"
 assert_lacks "lists: no subcommand in the never list" "dropbox-fix.sh"             "$(section "$NEVER")"
 
@@ -184,6 +187,9 @@ assert_has "contract: any ACL" "沒有任何 ACL" "$termsec0"
 assert_has "contract: other accounts only" "只防別的帳號" "$termsec0"
 assert_has "lock: exit 9 row" "| 9 |" "$termsec0"
 assert_has "lock: stale lock explained" "殘留的鎖" "$termsec0"
+assert_has "lock: not removed automatically" "不會被自動清掉" "$termsec0"
+assert_has "lock: exit 9 row covers a lock left behind" "殘留" "$(printf '%s\n' "$termsec0" | grep '^| 9 |')"
+assert_has "pause: no trustworthy record waits the full pause" "沒有可信的紀錄" "$termsec0"
 assert_has "step 0: a launcher that opened nothing" "不需要下載" "$step0"
 # spec-example: dropbox-use-skill / the order after a Terminal run
 termsec="$(section "### 在 Terminal.app 的視窗裡下載")"

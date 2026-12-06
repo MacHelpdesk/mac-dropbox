@@ -46,14 +46,15 @@ Dropbox 以 File Provider 運作時，資料夾裡的檔案可能只是佔位檔
 | # | 動作 | 問之前要說的 |
 |---|---|---|
 | 1 | `dropbox-fix.sh download PATH`（`materialize_policy` 是 `on` 或 `unknown` 時） | `local-status` 量到的 `online_only`（幾個僅線上檔案）、`online_only_bytes`（總共多大）、`free_bytes`（剩餘空間）；以及下載完之後，系統之後仍可能把檔案回收成僅線上（要避免，見下一張表） |
-| 2 | `dropbox-fix.sh download-via-terminal PATH`（`materialize_policy` 是 `off` 或 `default` 時） | 同上一列：`online_only`、`online_only_bytes`、`free_bytes`，以及下載完仍可能被系統回收成僅線上；另外說明：使用者的桌面會開一個 Terminal 視窗跑下載，視窗裡只顯示啟動那次執行的指令，檔名寫在家目錄底下只有使用者能讀的輸出檔裡、不顯示在視窗上；一次只下載一個檔，檔與檔之間停 180 秒，所以 N 個檔至少要 (N−1) × 3 分鐘；Dropbox 的 `fileproviderd` 中途重啟就整批停下；跑完視窗依 Terminal 的設定關閉或留著；第一次用時 macOS 可能先問是否允許控制 Terminal |
+| 2 | `dropbox-fix.sh download-via-terminal PATH`（`materialize_policy` 是 `off` 或 `default` 時） | 同上一列：`online_only`、`online_only_bytes`、`free_bytes`，以及下載完仍可能被系統回收成僅線上；另外說明：使用者的桌面會開一個 Terminal 視窗跑下載，視窗裡只顯示啟動那次執行的指令，檔名寫在家目錄底下只有使用者能讀的輸出檔裡、不顯示在視窗上；一次只下載一個檔，檔與檔之間停 180 秒，第一個檔前也可能先等 180 秒，所以 N 個檔至少要 (N−1) × 3 分鐘、最多再加 3 分鐘；Dropbox 的 `fileproviderd` 中途重啟就整批停下；跑完視窗依 Terminal 的設定關閉或留著；第一次用時 macOS 可能先問是否允許控制 Terminal |
 
-### 只說明步驟，由使用者自己做：只有這兩件
+### 只說明步驟，由使用者自己做：只有這三件
 
 | # | 動作 | 怎麼做 |
 |---|---|---|
 | 1 | 把資料夾或檔案設為離線存取：避免下載完又被系統回收成僅線上；落到〈交給使用者在 Finder 下載〉的情況時，也靠它下載 | 在 Finder 對資料夾或檔案按右鍵，選 Dropbox 選單的「設為離線存取」（繁體中文介面的文字；同一個選單裡的「設為僅供線上存取」是反方向，會移除本機的下載） |
 | 2 | 用 App 打開檔案，可能讓檔案下載（未驗證：只在 `off` 時試過一次，下載是不是 App 觸發的沒有確定） | 在使用者自己的終端機跑 `open 檔案路徑`，或在 Finder 直接打開。會在桌面開 App，私密文件用完要關。Claude 不替使用者跑 `open`。實測一次（2026-12-01）：第一個檔約 2 分鐘內可讀，第二個是不是 App 觸發的沒有確定 |
+| 3 | 清除殘留的 Terminal 下載鎖（`download-via-terminal` 結束碼 9 而且 stderr 說鎖是殘留的） | 照 stderr 說的做：先用 `ps -p <pid>` 確認鎖裡記的 runner 已經不在、用 `pgrep -f <執行目錄>` 確認那次執行沒有程序還在讀，再 `rm -r <runs 資料夾>/lock`。Claude 不替使用者刪這個鎖 |
 
 ### 不做：只有這四件
 
@@ -107,7 +108,7 @@ dropbox-fix.sh local-status PATH
 DROPBOX_FIX_PAUSE=180 dropbox-fix.sh download PATH
 ```
 
-一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（不設時不停；連續讀檔時看過 Dropbox 的 `fileproviderd` 自己結束，見 #34，所以一律帶 180），距離上一次執行最後一個讀取不滿這個秒數也會先等。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對；pid 變了就不再讀，印出 `stopped=fileproviderd_restarted`，結束碼 2（開始時讀不到 pid 就不比對）。某個讀取停不下來也不再讀，印出 `stopped=read_not_stopped`。
+一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（不設時不停；連續讀檔時看過 Dropbox 的 `fileproviderd` 自己結束，見 #34，所以一律帶 180）。兩次執行之間的等待只有 Terminal 那條路有，這裡沒有。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對；pid 變了就不再讀，印出 `stopped=fileproviderd_restarted`，結束碼 2（開始時讀不到 pid 就不比對）。某個讀取停不下來也不再讀，印出 `stopped=read_not_stopped`。
 
 | 結束碼 | 意思 | 接下來 |
 |---|---|---|
@@ -134,9 +135,9 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 dropbox-fix.sh download-via-terminal PATH
 ```
 
-它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，等 Terminal 接下指令就返回（最多等 60 秒），印出 `run_id=<8 個英數字>`。路徑不會寫進 AppleScript 或視窗裡的指令；它的契約是：交給視窗的東西與這次執行寫出的所有檔案（下載清單、進度、結果、停止原因），都只放在它自己建立的執行目錄 `~/.local/state/mac-dropbox/runs/<run id>` 裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限 700、沒有任何 ACL；從家目錄到 `runs` 的每一層不可以是捷徑，從 `/` 到 `runs` 的每一層都不能讓別的帳號修改（屬於使用者或 root、group 與 others 不能寫、沒有允許權限的 ACL），交給 Terminal 的是檢查過的實體路徑；否則不開 Terminal。只防別的帳號：同一個帳號的程序本來就能改這些檔案，視為可信。視窗跑的是建立執行目錄當下複製的腳本，之後更新 plugin 不影響它。一次只能有一個 Terminal 下載：視窗裡的程式在 `runs/lock` 取得鎖，另一個在跑時新的會被拒絕（結束碼 9）。鎖裡記著持有者的 pid 與 run id，那個 pid 已經不在、或建立 60 秒後仍沒有 pid 的鎖，就是殘留的鎖，下一次會自動清掉並在 stderr 說明。
+它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，等 Terminal 接下指令就返回（最多等 60 秒），印出 `run_id=<8 個英數字>`。路徑不會寫進 AppleScript 或視窗裡的指令；它的契約是：交給視窗的東西與這次執行寫出的所有檔案（下載清單、進度、結果、停止原因），都只放在它自己建立的執行目錄 `~/.local/state/mac-dropbox/runs/<run id>` 裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限剛好 700、沒有任何 ACL；從家目錄到 `runs` 的每一層不可以是捷徑，從 `/` 到 `runs` 的每一層都不能讓別的帳號修改（屬於使用者或 root、group 與 others 不能寫（有 sticky bit 的除外）、沒有允許權限的 ACL 項目；只收回權限的 deny 項目不擋），由上往下逐層檢查，交給 Terminal 的是檢查過的實體路徑；否則不開 Terminal。只防別的帳號：同一個帳號的程序本來就能改這些檔案，視為可信。視窗跑的是建立執行目錄當下複製的腳本，之後更新 plugin 不影響它。一次只能有一個 Terminal 下載：視窗裡的程式在 `runs/lock` 取得鎖，跑完、在公布結果之前釋放；另一個在跑時，新的會被拒絕（結束碼 9；建立執行目錄前與叫 Terminal 前各查一次）。視窗在跑完之前被關掉時，鎖會留下來；鎖裡記著的 runner pid 已經不在，就是殘留的鎖。殘留的鎖不會被自動清掉，由使用者確認後自己刪（〈只說明步驟，由使用者自己做〉第 3 列）。
 
-視窗那邊一次只下載一個檔，檔與檔之間停 180 秒；第二次執行也會先等到距離上一次執行最後一個讀取滿 180 秒（時間記在 `runs/last-read`；紀錄讀不到時等滿 180 秒）。`fileproviderd` 的 pid 中途變了就整批停下，輸出 `stopped=fileproviderd_restarted`（2026-12-05 連續讀檔時 `fileproviderd` 自己結束過一次，見 #34）；開始時讀不到 pid 就不做這個比對。某個讀取停不下來也整批停下，輸出 `stopped=read_not_stopped`。這兩個停止原因優先於 `stopped=timeouts`、`stopped=fast_failures`。每個檔的讀取上限是預設的 300 秒。結束碼：
+視窗那邊一次只下載一個檔，檔與檔之間停 180 秒；每次執行的第一個讀取前，都先等到距離上一次執行最後一個讀取滿 180 秒（時間記在 `runs/last-read`）；沒有可信的紀錄（第一次用、紀錄寫不進去或讀不到、上次執行沒跑完、時鐘倒退）就等滿 180 秒。`fileproviderd` 的 pid 中途變了就整批停下，輸出 `stopped=fileproviderd_restarted`（2026-12-05 連續讀檔時 `fileproviderd` 自己結束過一次，見 #34）；開始時讀不到 pid 就不做這個比對。某個讀取停不下來也整批停下，輸出 `stopped=read_not_stopped`。這兩個停止原因優先於 `stopped=timeouts`、`stopped=fast_failures`。每個檔的讀取上限是預設的 300 秒。結束碼：
 
 | 結束碼 | 意思 | 接下來 |
 |---|---|---|
@@ -146,7 +147,7 @@ dropbox-fix.sh download-via-terminal PATH
 | 6，沒有印 `run_id=` | 叫不動 Terminal（`osascript` 失敗，常見原因是沒有允許控制 Terminal），這次執行已取消（清理不完時執行目錄會留著，但不會再開始） | 〈交給使用者在 Finder 下載〉第 1 種 |
 | 6，有印 `run_id=` | `osascript` 60 秒內沒回應（可能是 macOS 在問是否允許控制 Terminal；stderr 會說它停掉了沒有），或狀態不明；Terminal 仍可能開始跑 | 不要再叫一次，也還不要交給 Finder：先用 `terminal-result` 讀這個 run id |
 | 7 | 讀不到路徑底下的每一個檔，沒開 Terminal | 同上一節結束碼 7 |
-| 9 | 另一個 Terminal 下載正在跑（stderr 有它的 run id），沒開 Terminal | 不要再開一個；告訴使用者，等那一個跑完（是這次對話開的就用 `terminal-result` 讀它）再決定 |
+| 9 | 另一個 Terminal 下載正在跑，或它的鎖殘留下來（stderr 說是哪一種，以及 run id），沒開 Terminal | 正在跑：不要再開一個，告訴使用者，等那一個跑完（是這次對話開的就用 `terminal-result` 讀它）再決定。殘留：把 stderr 的確認與刪除步驟告訴使用者，由他自己清（〈只說明步驟，由使用者自己做〉第 3 列），清完再問一次 |
 | 1 | 路徑錯誤，或 `runs` 資料夾不符合契約（不是使用者自己的、不是 700、有 ACL），沒開 Terminal；既有資料夾的權限不會被改 | 把 stderr 的原因告訴使用者 |
 | 64 | 用法錯誤 | 檢查指令 |
 
@@ -162,7 +163,7 @@ dropbox-fix.sh terminal-result RUN_ID 120
 
 - `started=no`：最多等 2 分鐘（呼叫一次 `terminal-result RUN_ID 120`）。仍是 `started=no`，就跑 `terminal-cancel RUN_ID`：印 `cancelled=yes` 才是〈交給使用者在 Finder 下載〉第 2 種；印 `cancelled=no`、`started=yes` 表示剛好開始了，回到下一點繼續等；結束碼 1 時停下，把原因告訴使用者。
 - `started=yes`、`finished=no`：最多等「僅線上檔數 × (300 + 180) 秒，再加 5 分鐘」。超過就停止等待，告訴使用者 Terminal 那個視窗還沒跑完、run id 是什麼，請他之後再叫 Claude 讀結果；這時不建議同時在 Finder 下載同一批檔，Claude 也不自己開始 Finder 那一步。
-- `interrupted=yes`：視窗裡的程式在跑完之前就不在了（例如視窗被關掉）；它啟動的讀取可能還在收尾，狀態不明。不自己重跑、不建議另開下載；跑 `local-status` 把結果給使用者看，由他決定。
+- `interrupted=yes`：視窗裡的程式在跑完之前就不在了（例如視窗被關掉）；它啟動的讀取可能還在收尾，狀態不明，它的鎖也會留下來。不自己重跑、不建議另開下載；跑 `local-status` 把結果給使用者看，由他決定；之後要再用 Terminal 下載，要先由使用者清掉殘留的鎖。
 
 跑完之後照下表處理。由上往下找第一個符合的列，這張表是封閉列舉，不得依性質相似類推：
 
