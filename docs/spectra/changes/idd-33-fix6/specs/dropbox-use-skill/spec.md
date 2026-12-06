@@ -1,0 +1,94 @@
+## MODIFIED Requirements
+
+### Requirement: the skill's action lists are closed and place each subcommand
+
+`plugin/skills/dropbox-use/SKILL.md` SHALL contain four lists of actions in this order: done directly, asked first, done only by the user, never done. Each list SHALL state that it is closed. `dropbox-fix.sh local-status`, `dropbox-fix.sh terminal-result` and `dropbox-fix.sh terminal-cancel` SHALL appear only in the done-directly list, and `dropbox-fix.sh download` and `dropbox-fix.sh download-via-terminal` SHALL appear only in the asked-first list. The done-only-by-the-user list SHALL hold the Finder "Make Available Offline" step, the step of opening a file with `open` in the user's own Terminal, and clearing a Terminal download lock left behind; Claude SHALL NOT run `open` on a Dropbox file and SHALL NOT remove the lock.
+
+#### Scenario: subcommands sit in their lists
+
+- **WHEN** the skill file is read
+- **THEN** `local-status`, `terminal-result` and `terminal-cancel` are listed under done directly, `download` and `download-via-terminal` under asked first, and none of them appears in another list
+
+##### Example: list membership
+
+| Item | Expected list |
+| --- | --- |
+| `dropbox-fix.sh local-status` | done directly |
+| `dropbox-fix.sh terminal-result` | done directly |
+| `dropbox-fix.sh terminal-cancel` | done directly |
+| `dropbox-fix.sh download` | asked first |
+| `dropbox-fix.sh download-via-terminal` | asked first |
+| Finder "Make Available Offline" | done only by the user |
+| opening a file with `open` | done only by the user |
+| clearing a Terminal download lock left behind | done only by the user |
+| touching `nucleus.sqlite3` | never done |
+
+##### Example: Claude does not run open
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the `open` row of the done-only-by-the-user list
+- **THEN** the row contains the words Claude 不替使用者跑 followed by `open`
+
+##### Example: the user clears a lock left behind
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the done-only-by-the-user list
+- **THEN** it has a row naming `殘留的 Terminal 下載鎖` that says `Claude 不替使用者刪這個鎖`
+
+---
+### Requirement: the skill downloads through Terminal.app when the materialization policy is off or default
+
+`plugin/skills/dropbox-use/SKILL.md` SHALL say that a plain read downloads an online-only file only when `local-status` reports a `materialize_policy` other than `off`, and SHALL NOT say without that condition that a plain read downloads the file. Every time Step 1, Step 3 or the Finder step measures with `local-status`, the skill SHALL tell Claude to check `scan_errors=` first and, when it is present, not to take `online_only=0` as nothing to download and not to go on to Step 4. When `local-status` reports `materialize_policy=off` or `materialize_policy=default`, the skill SHALL tell Claude not to run `download`, to ask first, then to run `download-via-terminal`, read the result with `terminal-result` by its run id, and run `local-status` again. It SHALL say that `download-via-terminal` downloads one file at a time with a 180-second pause and stops the whole batch when `fileproviderd` restarts (`stopped=fileproviderd_restarted`), and SHALL tell Claude, in that case, to stop without a second run and without the Finder step and to tell the user. After a Terminal run finishes the skill SHALL give one ordered, closed table, applied top-down with the first matching row deciding: (1) `stopped=fileproviderd_restarted`, `stopped=read_not_stopped` or `stopped=unknown` stops the flow with no second run and no Finder step; (2) `exit_code` 1, 4, 7, 8 or 9 stops the flow; (3) `exit_code=5` is Finder case (c); (4) `exit_code` 0 or 2 leads to `local-status`, where `scan_errors=` stops the flow, `online_only=0` goes to Step 4, and remaining online-only files lead to a second `download-via-terminal` with the same consent after the first run and to Finder case (d) after the second; (5) any other exit code stops the flow. `stopped=` is read only from the line `terminal-result` prints before the output. `download-via-terminal` printing `online_only=0` SHALL NOT count as a run; when `local-status` then finds online-only files Claude SHALL go back to Step 2 and ask again. A direct `download` that exits 0 SHALL be followed by a complete `local-status` before Step 4, and one that exits 5 SHALL lead to asking for the Terminal route with its own disclosures before running it. The skill SHALL hand the download to the user's Finder step in exactly these four cases, stated as a closed list: (a) `download-via-terminal` exits 6 without printing `run_id=`; (b) `terminal-result` still reports `started=no` after waiting and `terminal-cancel` then reports `cancelled=yes`; (c) the Terminal download reports `exit_code=5`; (d) after the second `download-via-terminal` run, handled by row 4 of the table, a `local-status` without `scan_errors=` still reports online-only files. When a run has started but not finished within the waiting budget the skill states, Claude SHALL stop waiting, tell the user the run id, not start the Finder step on its own and not suggest downloading the same files in Finder meanwhile; the skill SHALL say that the budget is a limit on waiting in the conversation, not on the download, and that `terminal-result` can be called again with the same run id. The Terminal section SHALL NOT tell Claude to change `DROPBOX_FIX_READ_WAIT`. The exit-code table for `download` SHALL keep a row for exit code 5 and have a row for exit code 7. The third task of Step 0 (download and measure again) SHALL be completed only after a complete `local-status` reports `online_only=0`, with the note `經 Terminal.app 下載` when a Terminal run finished, `不需要下載` when `download-via-terminal` started nothing, or `由使用者下載`; going back to Step 2 to ask again SHALL NOT reset the count of Terminal runs. The Terminal section SHALL state the contract (the runs folder, mode 700, no ACL at all, other accounts only), that `download-via-terminal` exits 9 while another Terminal download runs, how a lock left behind is recognised and that it is never removed automatically, that exit code 9 means either a running download or a lock left behind and the latter is cleared by the user, and that with no trustworthy `last-read` record the first read waits the full 180 seconds.
+
+#### Scenario: policy off in the skill text
+
+- **WHEN** the skill file is read
+- **THEN** it routes `materialize_policy=off` and `default` to `download-via-terminal` and `terminal-result`, states the pacing and the restart stop, lists the four fall-back cases as a closed list, and keeps exit codes 5 and 7 in the download table
+
+##### Example: off routes to Terminal
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads Step 2
+- **THEN** the line that handles `materialize_policy=off` also names `materialize_policy=default`, `download-via-terminal` and `terminal-result`; the download exit-code table has a row whose first cell is `5`; and the file does not contain the sentence `一般的讀取本來就會讓那個檔案下載`
+
+##### Example: the four fall-back cases
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the fall-back list
+- **THEN** it states that the list is closed, has exactly four rows, row 1 names exit 6 and `run_id`, row 2 names `started=no` and `terminal-cancel`, row 3 names `exit_code=5`, row 4 names `第二次`, `local-status` and `scan_errors=` and does not name `exit_code=2`, and the section names the Finder offline wording
+
+##### Example: Step 0 completes after the download
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the Step 0 section
+- **THEN** it names `materialize_policy`, `default`, `online_only=0`, `scan_errors=`, and the notes `經 Terminal.app 下載` and `由使用者下載`
+
+##### Example: attempts are counted
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the Terminal section of Step 3
+- **THEN** it names `第一次` and `第二次`, does not contain `DROPBOX_FIX_READ_WAIT` or `常常`, and does not contain `不要再跑 \`download-via-terminal\``; and the download exit-code table has a row whose first cell is `7`
+
+##### Example: pacing and a restart of fileproviderd
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the Terminal section of Step 3
+- **THEN** it names `180`, `fileproviderd` and `stopped=fileproviderd_restarted`, and the line that names `stopped=fileproviderd_restarted` also names `#34`
+
+##### Example: scan errors are checked before online_only
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads Step 2
+- **THEN** it has a line naming `scan_errors=` that also names `Step 4`
+
+##### Example: the order after a Terminal run
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the table after "跑完之後照下表處理" in the Terminal section of Step 3
+- **THEN** it has five rows; row 1 names `stopped=fileproviderd_restarted` and `stopped=read_not_stopped` and says 不交給 Finder; row 2 names exit code 8; row 4 names `local-status`; and the section says the table is closed
+
+##### Example: a second Terminal download and the contract
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the Terminal section of Step 3 and Step 0
+- **THEN** the Terminal section names `~/.local/state/mac-dropbox/runs`, `沒有任何 ACL`, `只防別的帳號`, a row starting `| 9 |` that names `殘留`, `殘留的鎖`, `不會被自動清掉` and `沒有可信的紀錄`, and Step 0 names `不需要下載`
