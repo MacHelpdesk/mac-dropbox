@@ -37,6 +37,13 @@ assert_has() { # name needle haystack
   esac
 }
 
+assert_lacks() { # name needle haystack
+  case "$3" in
+    *"$2"*) bad "$1" "[$2] found in [$3]" ;;
+    *)      ok "$1" ;;
+  esac
+}
+
 sig() { # key, read from $OUT
   printf '%s\n' "$OUT" | sed -n "s/^$1=//p" | head -1
 }
@@ -137,6 +144,7 @@ for a in "$@"; do
 done
 if [ "${1:-}" = "-l" ] && [ "${2:-}" = "JavaScript" ]; then exec /usr/bin/osascript "$@"; fi
 printf '%s\n' "$@" > "$STUB_STATE/osa_args"
+echo call >> "$STUB_STATE/osa_calls"
 cat > "$STUB_STATE/osa_stdin"
 echo $$ > "$STUB_STATE/osa_pid"
 case "$(cat "$STUB_STATE/osa_mode" 2>/dev/null)" in
@@ -487,7 +495,7 @@ teardown
 # --- download-via-terminal, the runner, terminal-result and terminal-cancel (#33) ---
 
 run_id_of() { printf '%s\n' "$OUT" | sed -n 's/^run_id=//p' | head -1; }
-terminal_calls() { [ -f "$STUB_STATE/osa_args" ] && echo 1 || echo 0; }
+terminal_calls() { if [ -f "$STUB_STATE/osa_calls" ]; then wc -l < "$STUB_STATE/osa_calls" | tr -d ' '; else echo 0; fi; }
 runs_dir() { printf '%s' "$HOME/.local/state/mac-dropbox/runs"; }
 mode_of() { /usr/bin/stat -f '%Lp' "$1" 2>/dev/null; }
 
@@ -537,6 +545,7 @@ RUN="$(cd "$(runs_dir)" 2>/dev/null && pwd -P)/$ID"
 assert_eq  "via terminal: exit status" 0 "$rc"
 case "$ID" in ????????) ok "via terminal: run_id printed" ;; *) bad "via terminal: run_id printed" "[$OUT]" ;; esac
 assert_eq  "via terminal: osascript arguments" "$(printf -- '-\n%s' "$RUN/runner.sh")" "$(cat "$STUB_STATE/osa_args" 2>/dev/null)"
+assert_eq  "via terminal: exactly one Terminal call" 1 "$(terminal_calls)"
 STDIN="$(cat "$STUB_STATE/osa_stdin" 2>/dev/null)"
 assert_has "via terminal: AppleScript quotes its argument" "quoted form of" "$STDIN"
 assert_has "via terminal: AppleScript runs do script" "do script" "$STDIN"
@@ -654,8 +663,9 @@ mkfile b.pdf 100 dataless
 OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX/$NLNAME" 2>/dev/null)"; rc=$?
 RUN="$(runs_dir)/$(run_id_of)"
 assert_eq "trailing newline: exit status" 0 "$rc"
-got=""; [ -f "$RUN/path" ] && IFS= read -r -d '' got < "$RUN/path"
+got=""; rd=1; [ -f "$RUN/path" ] && { IFS= read -r -d '' got < "$RUN/path"; rd=$?; }
 want="$(cd "$DBX" && pwd -P)/$NLNAME"
+assert_eq "trailing newline: the path ends with a NUL" 0 "$rd"
 [ "$got" = "$want" ] && ok "trailing newline: path file keeps it" || bad "trailing newline: path file keeps it" "got [$got]"
 teardown
 
@@ -937,6 +947,225 @@ setup
 mkfile a.pdf 1000 dataless
 OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"
 assert_eq "scan errors: none, no line" "" "$(sig scan_errors)"
+teardown
+
+# --- verify round 3 of #33 ---
+
+# spec-example: dropbox-local-files / find fails without a message
+setup
+mkfile a.pdf 1000 dataless
+cat > "$T/bin/find" <<'EOF'
+#!/bin/bash
+/usr/bin/find "$@"
+exit 1
+EOF
+chmod +x "$T/bin/find"
+OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"
+assert_eq "find fails silently: scan_errors" 1 "$(sig scan_errors)"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "find fails silently: download exit status" 7 "$rc"
+assert_eq "find fails silently: no file read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / the listing counts as one error
+setup
+mkfile a.pdf 1000 dataless
+mkfile locked1/x.pdf 10 ""
+mkfile locked2/y.pdf 10 ""
+chmod 000 "$DBX/locked1" "$DBX/locked2"
+OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"
+chmod 755 "$DBX/locked1" "$DBX/locked2"
+assert_eq "two unreadable folders: one error" 1 "$(sig scan_errors)"
+teardown
+
+# spec-example: dropbox-local-files / a lone dash is a folder
+setup
+mkfile -/a.pdf 1000 dataless
+OUT="$(cd "$DBX" && /bin/bash "$SCRIPT" local-status - 2>/dev/null)"; rc=$?
+assert_eq "dash folder: exit status" 0 "$rc"
+assert_eq "dash folder: files" 1 "$(sig files)"
+assert_eq "dash folder: online_only" 1 "$(sig online_only)"
+teardown
+
+# spec-example: dropbox-local-files / a restart outranks fast failures
+setup
+for f in a b c d; do mkfile "$f.pdf" 1000 dataless; echo "$f.pdf" >> "$STUB_STATE/refuse"; done
+echo on > "$STUB_STATE/policy"
+printf '100\n100\n100\n100\n200\n' > "$STUB_STATE/fpd"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq  "restart and fast failures: exit status" 2 "$rc"
+assert_has "restart and fast failures: restart wins" "stopped=fileproviderd_restarted" "$OUT"
+assert_eq  "restart and fast failures: three reads" 3 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / a second run waits after the first run's last read
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+mkdir -p "$HOME/.local/state/mac-dropbox"
+date +%s > "$HOME/.local/state/mac-dropbox/last-read"
+t0=$SECONDS
+OUT="$(DROPBOX_FIX_PAUSE=2 /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "pause across runs: exit status" 0 "$rc"
+assert_has "pause across runs: says so" "since the last read of an earlier run" "$(cat "$T/stderr")"
+[ $((SECONDS - t0)) -ge 1 ] && ok "pause across runs: waited" || bad "pause across runs: waited" "took $((SECONDS - t0))"
+last="$(cat "$HOME/.local/state/mac-dropbox/last-read" 2>/dev/null)"
+case "$last" in ''|*[!0-9]*) bad "pause across runs: the read is recorded" "[$last]" ;; *) ok "pause across runs: the read is recorded" ;; esac
+teardown
+
+# spec-example: dropbox-local-files / a lookup creates nothing
+setup
+OUT="$(/bin/bash "$SCRIPT" terminal-result zzzz9999 2>/dev/null)"; rc=$?
+assert_eq "lookup without a runs folder: exit status" 1 "$rc"
+[ -e "$HOME/.local" ] && bad "lookup without a runs folder: nothing created" "$HOME/.local exists" || ok "lookup without a runs folder: nothing created"
+OUT="$(/bin/bash "$SCRIPT" terminal-cancel zzzz9999 2>/dev/null)"; rc=$?
+assert_eq "cancel without a runs folder: exit status" 1 "$rc"
+[ -e "$HOME/.local" ] && bad "cancel without a runs folder: nothing created" "$HOME/.local exists" || ok "cancel without a runs folder: nothing created"
+teardown
+
+# spec-example: dropbox-local-files / an open runs folder is refused and left as it is
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$HOME/.local/state/mac-dropbox/runs"
+chmod 755 "$HOME/.local/state/mac-dropbox/runs"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "runs folder 755: exit status" 1 "$rc"
+assert_eq  "runs folder 755: mode unchanged" 755 "$(mode_of "$HOME/.local/state/mac-dropbox/runs")"
+assert_eq  "runs folder 755: no Terminal call" 0 "$(terminal_calls)"
+OUT="$(/bin/bash "$SCRIPT" terminal-result zzzz9999 2>/dev/null)"
+assert_eq  "runs folder 755: lookup leaves the mode" 755 "$(mode_of "$HOME/.local/state/mac-dropbox/runs")"
+teardown
+
+# spec-example: dropbox-local-files / a linked state folder is refused
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$HOME/.local/state" "$T/elsewhere"
+ln -s "$T/elsewhere" "$HOME/.local/state/mac-dropbox"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "linked state folder: exit status" 1 "$rc"
+assert_has "linked state folder: reason" "symbolic link" "$(cat "$T/stderr")"
+assert_eq  "linked state folder: nothing created there" "" "$(ls -A "$T/elsewhere")"
+assert_eq  "linked state folder: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / an ACL that allows deleting is refused
+setup
+mkfile a.pdf 1000 dataless
+mkdir -p "$HOME/.local/state/mac-dropbox/runs"
+chmod 700 "$HOME/.local/state/mac-dropbox/runs"
+if chmod +a "everyone allow delete" "$HOME/.local/state/mac-dropbox/runs" 2>/dev/null; then
+  OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+  chmod -N "$HOME/.local/state/mac-dropbox/runs"
+  assert_eq "ACL delete: exit status" 1 "$rc"
+  assert_eq "ACL delete: no Terminal call" 0 "$(terminal_calls)"
+else
+  ok "ACL delete: skipped (this volume does not take ACLs)"
+fi
+teardown
+
+# spec-example: dropbox-local-files / a cancel whose cleanup fails stays cancelled
+setup
+mkrun
+: > "$RUN/path"
+chflags uchg "$RUN/path"
+OUT="$(/bin/bash "$SCRIPT" terminal-cancel test0001 2>"$T/stderr")"; rc=$?
+assert_eq  "cancel, cleanup fails: exit status" 0 "$rc"
+assert_eq  "cancel, cleanup fails: cancelled" yes "$(sig cancelled)"
+assert_eq  "cancel, cleanup fails: claim kept" cancel "$(readlink "$RUN/claim" 2>/dev/null)"
+chflags nouchg "$RUN/path"
+teardown
+
+# spec-example: dropbox-local-files / a claim that is a folder
+setup
+mkrun
+mkdir "$RUN/claim"
+OUT="$(/bin/bash "$SCRIPT" terminal-cancel test0001 2>/dev/null)"; rc=$?
+assert_eq "claim folder: cancel exit status" 1 "$rc"
+assert_eq "claim folder: not cancelled" "" "$(sig cancelled)"
+teardown
+
+# spec-example: dropbox-local-files / the runner does nothing when the claim is a folder
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+mkdir "$RUN/claim"
+( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1; rc=$?
+assert_eq "runner, claim folder: exit status" 0 "$rc"
+assert_eq "runner, claim folder: no read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / runner refuses a path file with more than one path
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+chmod 600 "$RUN/path"
+printf '%s\0' "$DBX" >> "$RUN/path"
+chmod 400 "$RUN/path"
+( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1
+assert_eq  "runner, two paths: exit_code" 8 "$(cat "$RUN/exit_code" 2>/dev/null)"
+assert_has "runner, two paths: reason" "exactly one path" "$(cat "$RUN/output" 2>/dev/null)"
+assert_eq  "runner, two paths: no read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / the runner keeps messages apart from the output
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+ID="$(run_id_of)"
+RUN="$(runs_dir)/$ID"
+( cd / && /bin/bash "$RUN/runner.sh" ) >/dev/null 2>&1
+assert_has  "runner messages: progress in messages" "pass 1, file 1/1" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_lacks "runner messages: no progress in output" "pass 1" "$(cat "$RUN/output" 2>/dev/null)"
+OUT="$(/bin/bash "$SCRIPT" terminal-result "$ID" 2>/dev/null)"
+assert_has "runner messages: separator" "--- download messages ---" "$OUT"
+teardown
+
+# spec-example: dropbox-local-files / the stop reason is reported before the output
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 2 > "$RUN/exit_code"
+printf 'stopped=fileproviderd_restarted\ndownloaded=1\nstill_online_only=1\nonline_only_file=b.pdf\n' > "$RUN/output"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"
+assert_eq "stop reason: key" fileproviderd_restarted "$(printf '%s\n' "$OUT" | sed -n '1,/^--- download output ---$/s/^stopped=//p')"
+teardown
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 2 > "$RUN/exit_code"
+printf 'stopped=something_else\n' > "$RUN/output"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"
+assert_eq "stop reason: unknown value" unknown "$(printf '%s\n' "$OUT" | sed -n '1,/^--- download output ---$/s/^stopped=//p')"
+teardown
+
+# spec-example: dropbox-local-files / an interrupted run
+setup
+mkrun
+ln -s runner "$RUN/claim"
+sh -c 'exit 0' & dead=$!; wait "$dead"
+echo "$dead" > "$RUN/pid"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq "interrupted: exit status" 0 "$rc"
+assert_eq "interrupted: started" yes "$(sig started)"
+assert_eq "interrupted: interrupted" yes "$(sig interrupted)"
+assert_eq "interrupted: finished" no "$(sig finished)"
+teardown
+
+# spec-example: dropbox-local-files / a run removed while waiting
+setup
+mkrun
+ln -s runner "$RUN/claim"
+# The folder goes three seconds in, so that terminal-result has found it before it goes.
+( sleep 3; rm -rf "$RUN" ) &
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 8 2>"$T/stderr")"; rc=$?
+wait
+assert_eq  "removed while waiting: exit status" 1 "$rc"
+assert_has "removed while waiting: reason" "removed while waiting" "$(cat "$T/stderr")"
 teardown
 
 # spec-example: dropbox-local-files / one word, no setter
