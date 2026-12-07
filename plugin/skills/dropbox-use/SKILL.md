@@ -152,5 +152,5 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 | 程序自己把 policy 改成 `on` 再讀 | 試過一次（2026-12-01）：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出。當天由 App 開檔也花了約 2 分鐘到 10 分鐘以上，可能只是 Dropbox 慢；這一版不用 |
 | 從 launchd 另起一個程序讀（`launchctl submit`） | 試過一次（2026-12-01）：回 `Operation not permitted`；所以不用 |
 | 交給 `open`（LaunchServices）由 App 開檔 | 試過一次（2026-12-01）：第一個僅線上檔約 2 分鐘內可讀；第二個在 10 分鐘以上之後那次量測時已下載，中間沒量，是不是 App 開檔觸發的沒有確定。會在使用者的桌面開 App；這一版 skill 不用，要不要提供由維護者決定（#18） |
-| plugin 的 hook：每則訊息、每個 Bash 指令與每次 Read 都會啟動一支很短的腳本；Bash 指令或 Read 碰到 Dropbox 資料夾、或工作目錄在裡面時，附一則提醒說明這個 skill（不擋任何指令；0.8.1 以前是每個 session 第一次先擋下） | 提醒送到模型、指令照常執行已實測（Claude Code 2.1.337、macOS 27.3、`claude -p --plugin-dir`、模型 claude-haiku-5-5，2026-12-07，三次），三次裡模型都沒有因為提醒載入這個 skill。0.8.1 以前的擋下 3 次中 3 次先載入（Claude Code 2.1.327、Sonnet）。判斷規則只在 `tests/test_hooks.sh` 驗過；提醒不保證模型載入 |
+| plugin 的 hook：每則訊息、每個 Bash 指令與每次 Read 都會啟動一支很短的腳本；Bash 指令或 Read 碰到 Dropbox 資料夾、或工作目錄在裡面時，附一則提醒說明這個 skill（不擋任何指令；0.8.1 以前是每個 session 第一次先擋下） | 提醒送到模型、指令照常執行已實測（Claude Code 2.1.337、macOS 27.3、`claude -p --plugin-dir`、模型 claude-haiku-5-5，2026-12-07，三次），三次讀小檔的任務裡模型都沒有因為提醒載入這個 skill；兩次整批備份的任務，第一個動作都是載入它（由隨訊息的說明觸發）。0.8.1 以前的擋下 3 次中 3 次先載入（Claude Code 2.1.327、Sonnet）。判斷規則只在 `tests/test_hooks.sh` 驗過；提醒不保證模型載入 |
 | 其他 macOS 版本、其他 Dropbox 版本 | 未驗證 |

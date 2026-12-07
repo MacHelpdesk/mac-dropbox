@@ -14,7 +14,7 @@
 
 ### 實測範圍
 
-- 已實測（Claude Code 2.1.337、macOS 27.3、`claude -p --plugin-dir`、模型 claude-haiku-5-5，2026-12-07）：三種情境各一次，提醒送到模型，指令與 Read 照常執行。三次裡模型都沒有因為提醒載入 `dropbox-use`。
+- 已實測（Claude Code 2.1.337、macOS 27.3、`claude -p --plugin-dir`、模型 claude-haiku-5-5，2026-12-07）：三種情境各一次，提醒送到模型，指令與 Read 照常執行。三次讀小檔的任務裡模型都沒有因為提醒載入 `dropbox-use`。另外兩次要它把整個假資料夾備份出去（工作目錄在裡面、外面各一次），第一個動作都是載入 `dropbox-use`；那時只出現過隨訊息的說明，工具呼叫的提醒還沒觸發。
 - 其餘只在測試裡驗過：`tests/test_hooks.sh` 194 項。
 
 ## 0.8.1 — 2026-12-02

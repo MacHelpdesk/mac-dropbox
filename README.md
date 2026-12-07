@@ -222,7 +222,7 @@ plugin/scripts/dropbox-fix.sh validate
 | 程序自己把 policy 改成 `on` 再讀；從 launchd 另起一個程序讀；交給 `open` 由 App 開檔 | 都試過一次（2026-12-01），這一版都不用。第一種：讀取卡住約 4 分鐘沒下載完，當天 Dropbox 本身也慢，原因沒查出。第二種：回 `Operation not permitted`。第三種（交給 LaunchServices 由 App 開檔）：第一個僅線上檔約 2 分鐘內可讀，第二個在 10 分鐘以上之後那次量測時已下載、中間沒量，是不是 App 開檔觸發的沒有確定；會在使用者的桌面開 App |
 | hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 194 項） |
 | 0.8.2 的提醒在真的 Claude Code 裡：工作目錄的說明、Bash 與 Read 的提醒送到模型，指令與 Read 照常執行 | 已實測（Claude Code 2.1.337、macOS 27.3、`claude -p --plugin-dir`、模型 claude-haiku-5-5，2026-12-07）：三次各一種情境，提醒都出現在對話紀錄裡，工具結果是指令的輸出，沒有任何拒絕。讀取失敗的那一次提醒有沒有送到、從 marketplace 安裝後的行為，未驗證 |
-| 模型收到 0.8.2 的提醒之後載入 `dropbox-use` | 上面三次都**沒有**載入（任務只是讀一個小檔）。其他任務與模型未驗證。0.8.1 以前的擋下在 Sonnet 上 3 次中 3 次先載入；改成提醒之後會不會變少，沒有同條件比較過 |
+| 模型收到 0.8.2 的提醒之後載入 `dropbox-use` | 上面三次讀一個小檔的任務都**沒有**載入。另外兩次要它把整個假資料夾備份出去（工作目錄在裡面、外面各一次），第一個動作都是載入 `dropbox-use`；那時只出現過隨訊息的說明，工具呼叫的提醒還沒觸發。只靠工具呼叫的提醒會不會讓模型載入、其他模型，未驗證。0.8.1 以前的擋下在 Sonnet 上 3 次中 3 次先載入；改成提醒之後會不會變少，沒有同條件比較過 |
 | 0.3.0 到 0.8.1 的行為：`UserPromptSubmit` 的說明送到模型；`PreToolUse` 在指令執行前擋下（0.8.2 起不再擋） | 當時已實測（Claude Code 2.1.327、macOS 27.3，`claude -p --plugin-dir plugin`，2026-11-18 與 11-19）：說明送到 2 次；擋下 5 次，每次重送都照常執行 |
 | 模型收到 hook 的說明之後載入對應的 skill | 已實測，次數很少（同上的版本，模型是 Sonnet）：訊息情境 2 次中 2 次載入 `dropbox-fix`，但訊息本身就提到 Dropbox 不同步，分不出是不是說明的作用；用現在的說明文字，3 次中 3 次先載入 `dropbox-use` 再跑 `local-status`（備份整個資料夾 1 次、複製單一路徑 2 次）。hook 不保證模型一定載入 |
 | 從 marketplace 安裝後的 hook、subagent 裡的 hook、工作目錄在 Dropbox 資料夾裡的實際 session | 未驗證 |

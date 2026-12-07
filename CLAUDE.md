@@ -117,7 +117,7 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允�
 - **hook 解開捷徑時只查家目錄底下、指令裡沒寫 `..` 的路徑，逐段讀捷徑（readlink），不查捷徑指向的目標**：指令還沒被核准，查 `/net`、`/Volumes` 這類路徑可能掛載網路磁碟或叫醒外接硬碟，查卡住的 File Provider 會跟著卡住（#17）。捷徑目標裡的 `..` 在逐段走的時候往上一層，不要先對整串字做正規化（`..` 前面那一段可能是捷徑）。上限：16 個捷徑、8192 個字元的指令、32 個路徑。`Library/CloudStorage/` 底下一律不 readlink：進了 Dropbox 資料夾之後只做字串上的處理，其他服務的資料夾直接停下、不算（#21）。
 - **0.7.0 起 plugin 叫 `mac-dropbox`（之前是 `mac-dropbox-fix`）**：hook 的 slash 前綴新舊兩種都認，`dropbox-fix.sh` 在新資料夾沒有 `problems.local.json` 時讀舊的 `~/.config/mac-dropbox-fix/`；這兩個過渡不要拿掉，除非決定不再支援舊名稱（#27）。
 - **hook 只比對解碼後的 `prompt`、`tool_input.command`、`tool_input.file_path`、`cwd`**。原始輸入裡的 `transcript_path` 與 `description` 也可能含 Dropbox；`skill-hint.sh` 對原始輸入做的只是「要不要啟動 `osascript`」的粗篩；原始輸入裡有 `\u00` 加兩個十六進位數字時一律交給 `hint.js`，因為這種跳脫可以把粗篩要找的字藏起來；粗篩之前只用 bash 內建指令（不用 `cat`、`dirname`）。測試用的家目錄是固定的假字串，不可以改回暫存目錄底下的路徑（路徑裡剛好有動詞字樣時，計數的測試會失敗）。
-- **改 `hint.js` 開頭的兩個列舉（詞表、子命令）或 `skill-hint.sh` 的 `VERB_RE`（只決定指令裡的捷徑要不要查）時**，同時改四處：規格 `skill-trigger-hooks`、`tests/test_hooks.sh`、README〈plugin 會自己做的事〉、CHANGELOG。提醒的文字會影響模型載不載入 skill，改了要用 `claude -p --plugin-dir plugin` 重跑（2026-12-07 的三次沒有一次載入）。
+- **改 `hint.js` 開頭的兩個列舉（詞表、子命令）或 `skill-hint.sh` 的 `VERB_RE`（只決定指令裡的捷徑要不要查）時**，同時改四處：規格 `skill-trigger-hooks`、`tests/test_hooks.sh`、README〈plugin 會自己做的事〉、CHANGELOG。提醒的文字會影響模型載不載入 skill，改了要用 `claude -p --plugin-dir plugin` 重跑（2026-12-07 的實跑：讀小檔三次沒有載入，整批備份兩次先載入）。
 - **`kb.js`、`iopolicy.js` 與 `hint.js` 跑在 JXA**：沒有 `console.log` 以外的標準輸出函式，輸出一律走檔案開頭的 `out`／`err`。語法維持 ES5，JXA 對較新的語法支援不一致。
 
 ## Git 流程
