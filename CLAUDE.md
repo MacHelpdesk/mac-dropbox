@@ -33,7 +33,7 @@ Changes can be parked（暫存）— temporarily moved out of `docs/spectra/chan
 
 ## Purpose
 
-Dropbox 在 Mac 上不同步時的量測與修復，以及在 Dropbox 資料夾裡動檔案之前確認檔案在不在本機。五個部分：兩個 skill（`dropbox-fix`、`dropbox-use`）、一份已知問題的知識庫（JSON）、一支量測、比對、檢查與下載的腳本、在用得上時告訴 Claude 有這些 skill 的 hook（每則訊息、每個 Bash 指令與每次 Read都會啟動 hook 的腳本）。
+Dropbox 在 Mac 上不同步時的量測與修復，以及在 Dropbox 資料夾裡動檔案之前確認檔案在不在本機。五個部分：兩個 skill（`dropbox-fix`、`dropbox-use`）、一份已知問題的知識庫（JSON）、一支量測、比對、檢查與下載的腳本、在用得上時告訴 Claude 有這些 skill 的 hook（每則訊息、每個 Bash 指令與每次 Read 都會啟動 hook 的腳本）。
 
 與 [`mac-printer-setup`](https://github.com/MacHelpdesk/mac-printer-setup) 同一個系列：先量測，再判讀，最後才動手。
 
