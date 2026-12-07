@@ -9,12 +9,15 @@
 //            hint-prime  a prompt names Dropbox without a stuck term
 //            hint-use    a Bash command reads, copies, moves or archives in a Dropbox folder
 //                        (also through a symbolic link into one)
+//            hint-cwd    a prompt that does not name Dropbox is sent from a Dropbox folder
+//            hint-soft   a Bash command without a listed verb names or runs in a Dropbox
+//                        folder, or a Read names a file in one
 //            using-fix   the session is already using the dropbox-fix skill
 //            using-use   the session is already using the dropbox-use skill
 //   SESSION  the session id when it is safe as a file name, otherwise "-"
 //
-// Only decoded fields are matched: `prompt` in prompt mode; `tool_input.command` and
-// `cwd` in bash mode. The input also carries transcript_path and a command description,
+// Only decoded fields are matched: `prompt` and `cwd` in prompt mode; `tool_input.command`
+// and `cwd` in bash mode; `tool_input.file_path` in read mode. The input also carries transcript_path and a command description,
 // which can contain the word Dropbox and must not count.
 // Nothing here writes a file or sends an Apple event. Syntax stays ES5.
 
@@ -51,11 +54,11 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function promptVerdict(prompt) {
+function promptVerdict(prompt, cwd, home) {
   var slash = /^\s*\/(mac-dropbox:|mac-dropbox-fix:)?dropbox-(fix|use)(\s|$)/.exec(prompt);
   var i;
   if (slash) { return 'using-' + slash[2]; }
-  if (!/dropbox/i.test(prompt)) { return 'none'; }
+  if (!/dropbox/i.test(prompt)) { return pathInDropbox(cwd, home) ? 'hint-cwd' : 'none'; }
   for (i = 0; i < STUCK_TERMS.length; i++) {
     if (STUCK_TERMS[i].test(prompt)) { return 'hint-fix'; }
   }
@@ -95,6 +98,12 @@ function insideDropbox(cwd, home) {
   if (!home) { return false; }
   root = (home + '/Dropbox').toLowerCase();
   return low === root || low.indexOf(root + '/') === 0;
+}
+
+// Whether a path that is not part of a command (the cwd, or the file a Read names) is in a
+// Dropbox folder, as written or through a symbolic link.
+function pathInDropbox(path, home) {
+  return insideDropbox(path, home) || (!!path && reachesDropbox(path, home));
 }
 
 // Whether the command runs the plugin's own script, and for which skill. Running means the
@@ -212,10 +221,9 @@ function linkedIntoDropbox(command, cwd, home) {
 function bashVerdict(command, cwd, home) {
   var own = ownScript(command);
   if (own) { return own; }
-  if (!hasVerb(command)) { return 'none'; }
-  if (namesDropbox(command, home) || insideDropbox(cwd, home)) { return 'hint-use'; }
-  if (linkedIntoDropbox(command, cwd, home)) { return 'hint-use'; }
-  return 'none';
+  if (!namesDropbox(command, home) && !insideDropbox(cwd, home) &&
+      !linkedIntoDropbox(command, cwd, home)) { return 'none'; }
+  return hasVerb(command) ? 'hint-use' : 'hint-soft';
 }
 
 function run(argv) {
@@ -235,10 +243,17 @@ function run(argv) {
     session = input.session_id;
   }
   if (mode === 'prompt') {
-    if (typeof input.prompt === 'string') { verdict = promptVerdict(input.prompt); }
+    if (typeof input.prompt === 'string') {
+      verdict = promptVerdict(input.prompt, typeof input.cwd === 'string' ? input.cwd : '', home);
+    }
   } else if (mode === 'bash') {
     if (input.tool_input && typeof input.tool_input.command === 'string') {
       verdict = bashVerdict(input.tool_input.command, typeof input.cwd === 'string' ? input.cwd : '', home);
+    }
+  } else if (mode === 'read') {
+    if (input.tool_input && typeof input.tool_input.file_path === 'string' &&
+        pathInDropbox(input.tool_input.file_path, home)) {
+      verdict = 'hint-soft';
     }
   }
   out(verdict + ' ' + session);

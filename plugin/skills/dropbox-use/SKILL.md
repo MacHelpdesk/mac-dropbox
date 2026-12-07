@@ -152,5 +152,5 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 | 程序自己把 policy 改成 `on` 再讀 | 試過一次（2026-12-01）：改得成，但讀取卡住約 4 分鐘仍沒下載完，原因沒查出。當天由 App 開檔也花了約 2 分鐘到 10 分鐘以上，可能只是 Dropbox 慢；這一版不用 |
 | 從 launchd 另起一個程序讀（`launchctl submit`） | 試過一次（2026-12-01）：回 `Operation not permitted`；所以不用 |
 | 交給 `open`（LaunchServices）由 App 開檔 | 試過一次（2026-12-01）：第一個僅線上檔約 2 分鐘內可讀；第二個在 10 分鐘以上之後那次量測時已下載，中間沒量，是不是 App 開檔觸發的沒有確定。會在使用者的桌面開 App；這一版 skill 不用，要不要提供由維護者決定（#18） |
-| plugin 的 hook：每則訊息與每個 Bash 指令都會啟動一支很短的腳本；Bash 指令要在 Dropbox 資料夾裡複製、搬移或打包時，每個 session 第一次先擋下並說明這個 skill（0.4.0 起也包括讀取類指令與家目錄底下經由捷徑的路徑；這部分只在 `tests/test_hooks.sh` 驗過） | 已實測（Claude Code 2.1.327、macOS 27.3，2026-11-18 與 11-19）：擋下 5 次，都發生在指令執行之前，重送都照常執行；用現在的說明文字，3 次中 3 次先載入這個 skill。次數很少，hook 不保證模型一定載入。判斷規則只在 `tests/test_hooks.sh` 驗過 |
+| plugin 的 hook：每則訊息、每個 Bash 指令與每次 Read都會啟動一支很短的腳本；0.8.2 起，清單外的 Bash 指令、Read 與工作目錄在 Dropbox 資料夾裡的訊息另附不擋的提醒（只在 `tests/test_hooks.sh` 驗過，有沒有送到模型未驗證）；Bash 指令要在 Dropbox 資料夾裡複製、搬移或打包時，每個 session 第一次先擋下並說明這個 skill（0.4.0 起也包括讀取類指令與家目錄底下經由捷徑的路徑；這部分只在 `tests/test_hooks.sh` 驗過） | 已實測（Claude Code 2.1.327、macOS 27.3，2026-11-18 與 11-19）：擋下 5 次，都發生在指令執行之前，重送都照常執行；用現在的說明文字，3 次中 3 次先載入這個 skill。次數很少，hook 不保證模型一定載入。判斷規則只在 `tests/test_hooks.sh` 驗過 |
 | 其他 macOS 版本、其他 Dropbox 版本 | 未驗證 |

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.2 — 2026-12-07
+
+出現 Dropbox 時給一次不擋指令的提醒（#37）。原有的擋下不變。
+
+### Hook
+
+- 訊息沒提 Dropbox、但工作目錄在 Dropbox 資料夾裡時，隨訊息附上 `dropbox-use` 的說明（與「提到 Dropbox」那一則共用每個 session 一次）。
+- 不在動詞清單上、但寫到 Dropbox 資料夾或在裡面執行的 Bash 指令（例如 `python3`、`Rscript` 讀檔），以及讀 Dropbox 資料夾裡檔案的 Read，附一則提醒（`additionalContext`，不給權限決定），每個 session 一次。正在用 `dropbox-use`（它的腳本或 slash 指令）的 session 不提醒；被擋過不影響。
+- `hooks.json` 多一個 `PreToolUse`（`Read`）：每次 Read 都會啟動 `skill-hint.sh`。
+- 不改、寫明為邊界：清單外的指令經由指令裡寫的捷徑讀檔，指令與工作目錄都沒有 `dropbox` 字樣也沒有捷徑時認不出。
+
+### 實測範圍
+
+- 只在測試裡驗過：`tests/test_hooks.sh` 190 項。提醒在真的 Claude Code 裡有沒有送到模型、模型收到後做什麼，未驗證。
+
 ## 0.8.1 — 2026-12-02
 
 hook 認得的指令寫法（#11）。
