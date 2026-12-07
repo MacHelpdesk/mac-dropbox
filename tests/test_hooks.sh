@@ -584,7 +584,7 @@ run prompt "$(prompt_json s1 'Dropbox 裡的報告' "$DBX/work")";  k3="$(kind)"
 run prompt "$(prompt_json s1 'Dropbox 卡住了' "$DBX/work")";    k4="$(kind)"
 assert_eq "cwd, again, a Dropbox prompt, a stuck prompt" "cwd nothing nothing hint" "$k1 $k2 $k3 $k4"
 
-# --- spec-example: skill-trigger-hooks / commands that are reminded and not refused
+# --- spec-example: skill-trigger-hooks / commands without a file verb
 bash_case soft    "Rscript -e 'readxl::read_excel(\"a.xlsx\")'"          "$DBX/work"
 bash_case soft    'python3 read.py'                                      "$DBX/work"
 bash_case soft    'python3 ~/Library/CloudStorage/Dropbox/read.py'       "$THOME"
@@ -616,7 +616,7 @@ assert_has "soft reminder says online-only files can be downloaded" "僅線上" 
 assert_has "soft reminder says when this process cannot download" "materialize_policy" "$OUT"
 assert_eq "soft reminder names no unreleased route" "no" "$(says_unreleased)"
 
-# --- spec-example: skill-trigger-hooks / one soft reminder per session
+# --- spec-example: skill-trigger-hooks / one reminder per session
 fresh
 run read "$(read_json s1 "$DBX/a" "$THOME")";                   k1="$(kind)"
 run read "$(read_json s1 "$DBX/b" "$THOME")";                   k2="$(kind)"
@@ -639,12 +639,14 @@ run bash "$(bash_json s1 'cat a.txt' "$DBX/work")";           k2="$(kind)"
 run read "$(read_json s1 "$DBX/work/a.txt" "$DBX/work")";     k3="$(kind)"
 assert_eq "cwd reminder, then cat and Read there" "cwd nothing nothing" "$k1 $k2 $k3"
 assert_eq "the cwd reminder records prime and use" "prime use" "$(markers)"
+
+# --- spec-example: skill-trigger-hooks / a prompt that names Dropbox leaves the tool reminder available
 fresh
 run prompt "$(prompt_json s1 '把報告放到 Dropbox' "$THOME")";   k1="$(kind)"
 run bash "$(bash_json s1 'cat ~/Dropbox/a.txt' "$THOME")";    k2="$(kind)"
 assert_eq "a prompt that names Dropbox leaves the tool reminder available" "prime soft" "$k1 $k2"
 
-# --- spec-example: skill-trigger-hooks / a session using dropbox-use gets no soft reminder
+# --- spec-example: skill-trigger-hooks / a session using dropbox-use gets no tool reminder
 fresh
 run bash "$(bash_json s1 'bash /p/scripts/dropbox-fix.sh local-status ~/Dropbox/a' "$THOME")"; k1="$(kind)"
 run read "$(read_json s1 "$DBX/a" "$THOME")";                                                  k2="$(kind)"
