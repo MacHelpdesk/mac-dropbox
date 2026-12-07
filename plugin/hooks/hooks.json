@@ -1,5 +1,5 @@
 {
-  "description": "Tells the model about the dropbox-fix and dropbox-use skills at the moment they apply. Each reminder is given at most once per session; a failing hook never blocks a prompt, a command or a read.",
+  "description": "Tells the model about the dropbox-fix and dropbox-use skills at the moment they apply. The hooks only add context: they refuse nothing and approve nothing. Each reminder is given at most once per session, and a failing hook says nothing.",
   "hooks": {
     "UserPromptSubmit": [
       {

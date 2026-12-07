@@ -7,11 +7,9 @@
 //   VERDICT  none        nothing to say
 //            hint-fix    a prompt reports Dropbox stuck or not syncing
 //            hint-prime  a prompt names Dropbox without a stuck term
-//            hint-use    a Bash command reads, copies, moves or archives in a Dropbox folder
-//                        (also through a symbolic link into one)
+//            hint-use    a Bash command names or runs in a Dropbox folder (also through a
+//                        symbolic link into one), or a Read names a file in one
 //            hint-cwd    a prompt that does not name Dropbox is sent from a Dropbox folder
-//            hint-soft   a Bash command without a listed verb names or runs in a Dropbox
-//                        folder, or a Read names a file in one
 //            using-fix   the session is already using the dropbox-fix skill
 //            using-use   the session is already using the dropbox-use skill
 //   SESSION  the session id when it is safe as a file name, otherwise "-"
@@ -33,8 +31,6 @@ var STUCK_TERMS = [
   /not\s+sync/i, /n['’]t\s+sync/i, /stopped\s+syncing/i, /out\s+of\s+sync/i,
   /sync(ing)?\s+(issue|problem|error)/i, /stuck/i
 ];
-var VERBS = ['cp', 'mv', 'rsync', 'ditto', 'tar', 'zip',
-  'cat', 'head', 'tail', 'less', 'more', 'pdftotext', 'pdfinfo', 'textutil', 'unzip', 'shasum', 'md5'];
 var MAX_LINK_WORDS = 32;
 var MAX_LINK_COMMAND = 8192;
 var USE_SUBCOMMANDS = ['local-status', 'download'];
@@ -63,18 +59,6 @@ function promptVerdict(prompt, cwd, home) {
     if (STUCK_TERMS[i].test(prompt)) { return 'hint-fix'; }
   }
   return 'hint-prime';
-}
-
-// A verb counts at a command position: at the start, or after whitespace, a separator,
-// an opening parenthesis, a backquote or a quote. An absolute path and a backslash may stand
-// in front of it there, so /bin/cp and \cp count. A quoted absolute path to the program,
-// such as "/bin/cp", counts too; a quoted bare word such as "cat" does not, since it is
-// usually an argument. scp does not count, and neither does the last segment of ~/Dropbox/tar.
-function hasVerb(command) {
-  var verbs = '(' + VERBS.join('|') + ')';
-  var plain = new RegExp('(^|[\\s;&|(`"\'])\\\\?(/[^\\s;&|()`"\']*/)?' + verbs + '(\\s|$)');
-  var quoted = new RegExp('(^|[\\s;&|(`])(["\'])/([^\\s;&|()`"\']*/)?' + verbs + '\\2(\\s|$)');
-  return plain.test(command) || quoted.test(command);
 }
 
 // A Dropbox path form ends at a slash, whitespace, a quote, a shell separator, a wildcard,
@@ -221,9 +205,9 @@ function linkedIntoDropbox(command, cwd, home) {
 function bashVerdict(command, cwd, home) {
   var own = ownScript(command);
   if (own) { return own; }
-  if (!namesDropbox(command, home) && !insideDropbox(cwd, home) &&
-      !linkedIntoDropbox(command, cwd, home)) { return 'none'; }
-  return hasVerb(command) ? 'hint-use' : 'hint-soft';
+  if (namesDropbox(command, home) || insideDropbox(cwd, home)) { return 'hint-use'; }
+  if (linkedIntoDropbox(command, cwd, home)) { return 'hint-use'; }
+  return 'none';
 }
 
 function run(argv) {
@@ -253,7 +237,7 @@ function run(argv) {
   } else if (mode === 'read') {
     if (input.tool_input && typeof input.tool_input.file_path === 'string' &&
         pathInDropbox(input.tool_input.file_path, home)) {
-      verdict = 'hint-soft';
+      verdict = 'hint-use';
     }
   }
   out(verdict + ' ' + session);

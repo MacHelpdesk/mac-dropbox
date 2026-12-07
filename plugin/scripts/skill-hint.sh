@@ -9,19 +9,16 @@
 #                           a prompt that only names Dropbox gets context listing both skills;
 #                           any other prompt sent from a Dropbox folder gets context naming
 #                           mac-dropbox:dropbox-use
-#   skill-hint.sh bash      PreToolUse on Bash: the first command of a session that reads,
-#                           copies, moves or archives in a Dropbox folder (also through a
-#                           symbolic link into one) is refused once, with a reason naming
-#                           mac-dropbox:dropbox-use. A command without a listed verb that
-#                           names a Dropbox folder, or runs in one, gets added context and
-#                           no permission decision
-#   skill-hint.sh read      PreToolUse on Read: a file in a Dropbox folder gets that same
-#                           added context, with no permission decision
+#   skill-hint.sh bash      PreToolUse on Bash: the first command of a session that names a
+#                           Dropbox folder, runs in one, or reaches one through a symbolic
+#                           link gets added context naming mac-dropbox:dropbox-use
+#   skill-hint.sh read      PreToolUse on Read: the same added context for a file in a
+#                           Dropbox folder (bash and read share one reminder)
 #
-# Prints nothing or exactly one JSON object, and always exits 0: a prompt or a command is
-# never blocked because this script failed. Each reminder is given at most once per
-# session; a marker file is created before anything is printed, and nothing is printed
-# unless that creation succeeded.
+# It only ever adds context: no command or read is refused, and none is approved on the
+# user's behalf. Prints nothing or exactly one JSON object, and always exits 0. Each
+# reminder is given at most once per session; a marker file is created before anything is
+# printed, and nothing is printed unless that creation succeeded.
 #
 # Stage one is this file: it exits without starting another process when the raw input
 # neither mentions dropbox nor (bash mode) carries a listed verb as a whole word, and the
@@ -117,14 +114,7 @@ if [[ $INPUT =~ $SID_RE ]]; then
   case "$INPUT" in *'dropbox-fix.sh'*) EXEMPT=yes ;; esac
   if [ "$EXEMPT" = no ]; then
     case "$MODE" in
-      bash)
-        # Without a listed verb only the soft reminder is possible.
-        if [ -e "$MARK_DIR/$QUICK.soft" ]; then
-          [ "$VERB" = no ] && exit 0
-          [ -e "$MARK_DIR/$QUICK.use" ] && exit 0
-        fi
-        ;;
-      read) [ -e "$MARK_DIR/$QUICK.soft" ] && exit 0 ;;
+      bash|read) [ -e "$MARK_DIR/$QUICK.use" ] && exit 0 ;;
       prompt) [ -e "$MARK_DIR/$QUICK.fix" ] && [ -e "$MARK_DIR/$QUICK.prime" ] && exit 0 ;;
     esac
   fi
@@ -142,7 +132,7 @@ case "$SESSION" in
 esac
 
 # Creates the marker for one skill. Succeeds only when this call created it.
-mark() { # fix|use|prime|soft
+mark() { # fix|use|prime
   /bin/mkdir -p "$MARK_DIR" 2>/dev/null || return 1
   [ -d "$MARK_DIR" ] || return 1
   # noclobber refuses only an existing regular file; a symbolic link or a pipe at the
@@ -154,7 +144,7 @@ mark() { # fix|use|prime|soft
 
 case "$VERDICT" in
   using-fix) mark fix; [ "$MODE" = prompt ] && mark prime ;;
-  using-use) mark use; mark soft; [ "$MODE" = prompt ] && mark prime ;;
+  using-use) mark use; [ "$MODE" = prompt ] && mark prime ;;
   hint-fix)
     [ "$MODE" = prompt ] || exit 0
     mark fix || exit 0
@@ -170,24 +160,19 @@ JSON
 JSON
     ;;
   hint-cwd)
+    # Also records use: this reminder says what the tool reminder would say.
     [ "$MODE" = prompt ] || exit 0
     mark prime || exit 0
+    mark use || exit 0
     /bin/cat <<'JSON'
 {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"mac-dropbox：目前的工作目錄在 Dropbox 資料夾裡，裡面的檔案可能是僅線上的佔位檔（ls 顯示完整大小，內容還在雲端）。讀取、複製、搬移或打包這些檔案之前，用 Skill 工具載入 `mac-dropbox:dropbox-use`：它先量哪些檔案是僅線上，僅線上的檔可以觸發下載（先問使用者；量到 `materialize_policy` 是 `off` 或 `default` 時這個程序下載不了，照 skill 請使用者下載）。Dropbox 卡住或不同步用 `mac-dropbox:dropbox-fix`。這則說明每個 session 只出現一次。"}}
 JSON
     ;;
-  hint-soft)
-    [ "$MODE" = bash ] || [ "$MODE" = read ] || exit 0
-    mark soft || exit 0
-    /bin/cat <<'JSON'
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"mac-dropbox：這個工具呼叫碰到 Dropbox 資料夾（指令、工作目錄或要讀的檔案在裡面），沒有被擋下。裡面的檔案可能是僅線上的佔位檔：讀它可能要等下載，也可能失敗（Resource deadlock avoided）。要讀取或處理這些檔案時，用 Skill 工具載入 `mac-dropbox:dropbox-use`：它先量哪些檔案是僅線上，僅線上的檔可以觸發下載（先問使用者；量到 `materialize_policy` 是 `off` 或 `default` 時這個程序下載不了，照 skill 請使用者下載）。這則提醒每個 session 只出現一次。"}}
-JSON
-    ;;
   hint-use)
-    [ "$MODE" = bash ] || exit 0
+    [ "$MODE" = bash ] || [ "$MODE" = read ] || exit 0
     mark use || exit 0
     /bin/cat <<'JSON'
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"mac-dropbox：這個指令要讀取、複製、搬移或打包 Dropbox 資料夾裡的檔案（也包括經由捷徑進到 Dropbox 資料夾的路徑），這一次沒有執行。Dropbox 資料夾裡的檔案可能是僅線上的佔位檔：ls 顯示完整大小，內容還在雲端；讀它可能要等下載，也可能立刻失敗（Resource deadlock avoided）；拿一批佔位檔去複製或打包，中途斷線就只做了一半。這個 plugin 的 skill `mac-dropbox:dropbox-use`（用 Skill 工具載入）第一步是唯讀的 local-status，量出哪些檔案已經在這台 Mac 上；讀取或動這些檔案之前先載入它。這個擋下每個 session 只發生一次，之後的指令不會再被擋。"}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"mac-dropbox：這個工具呼叫碰到 Dropbox 資料夾（指令、工作目錄或要讀的檔案在裡面），沒有被擋下。Dropbox 資料夾裡的檔案可能是僅線上的佔位檔：ls 顯示完整大小，內容還在雲端；讀它可能要等下載，也可能立刻失敗（Resource deadlock avoided）；拿一批佔位檔去複製或打包，中途斷線就只做了一半，所以剛才那一步若是複製、搬移或打包，核對它有沒有做完整。接下來讀取或動這些檔案之前，用 Skill 工具載入 `mac-dropbox:dropbox-use`：第一步是唯讀的 local-status，量出哪些檔案已經在這台 Mac 上；僅線上的檔可以觸發下載（先問使用者；量到 `materialize_policy` 是 `off` 或 `default` 時這個程序下載不了，照 skill 請使用者下載）。這則提醒每個 session 只出現一次。"}}
 JSON
     ;;
 esac
