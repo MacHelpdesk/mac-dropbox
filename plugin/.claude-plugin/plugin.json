@@ -1,7 +1,7 @@
 {
   "name": "mac-dropbox",
-  "version": "0.8.1",
-  "description": "Dropbox 在 Mac 上卡住不同步時，量測 Dropbox 與 macOS File Provider 的狀態，對照一份已知問題的知識庫（problems.json）找出是哪一種，再依每個解法標明的界線處理：能直接做的、要先問的、只能由使用者自己做的。知識庫可以加自己遇過的問題。整理、複製、搬移 Dropbox 資料夾裡的檔案之前，也能先確認檔案是否已在這台 Mac 上，需要時先問再下載。plugin 帶兩個 hook，每則訊息與每個 Bash 指令都會啟動一支很短的腳本，各在每個 session 最多動作一次：訊息提到 Dropbox 時提醒 Claude 有這兩個 skill（提到卡住或不同步時只提 dropbox-fix）；Bash 指令要在 Dropbox 資料夾裡讀取、複製、搬移或打包時（包括經由家目錄底下的捷徑），第一次先擋下並說明 dropbox-use。",
+  "version": "0.8.2",
+  "description": "Dropbox 在 Mac 上卡住不同步時，量測 Dropbox 與 macOS File Provider 的狀態，對照一份已知問題的知識庫（problems.json）找出是哪一種，再依每個解法標明的界線處理：能直接做的、要先問的、只能由使用者自己做的。知識庫可以加自己遇過的問題。整理、複製、搬移 Dropbox 資料夾裡的檔案之前，也能先確認檔案是否已在這台 Mac 上，需要時先問再下載。plugin 帶 hook，每則訊息、每個 Bash 指令與每次 Read 都會啟動一支很短的腳本；hook 只附提醒，不擋也不核准任何指令，每一種提醒每個 session 最多一次：訊息提到 Dropbox 時提醒 Claude 有這兩個 skill（提到卡住或不同步時只提 dropbox-fix）；沒提 Dropbox、但工作目錄在 Dropbox 資料夾裡時提醒 dropbox-use；Bash 指令或 Read 碰到 Dropbox 資料夾（包括經由家目錄底下的捷徑）時提醒 dropbox-use。",
   "author": {
     "name": "Che Cheng"
   },

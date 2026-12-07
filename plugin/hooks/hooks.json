@@ -1,5 +1,5 @@
 {
-  "description": "Tells the model about the dropbox-fix and dropbox-use skills at the moment they apply. Each is announced at most once per session; a failing hook never blocks a prompt or a command.",
+  "description": "Tells the model about the dropbox-fix and dropbox-use skills at the moment they apply. The hooks only add context: they refuse nothing and approve nothing. Each reminder is given at most once per session, and a failing hook says nothing.",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -19,6 +19,16 @@
           {
             "type": "command",
             "command": "/bin/bash \"${CLAUDE_PLUGIN_ROOT}/scripts/skill-hint.sh\" bash",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash \"${CLAUDE_PLUGIN_ROOT}/scripts/skill-hint.sh\" read",
             "timeout": 10
           }
         ]

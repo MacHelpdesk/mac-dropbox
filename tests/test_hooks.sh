@@ -40,6 +40,9 @@ assert_has() { # name needle haystack
   esac
 }
 
+# The markers session s1 has, space separated.
+markers() { (cd "$MARK" && ls -1 | sed -n 's/^s1\.//p' | sort | tr '\n' ' ' | sed 's/ $//'); }
+
 # A new, empty marker directory.
 fresh() { n=$((n + 1)); MARK="$TMPD/mark.$n"; mkdir -p "$MARK"; }
 
@@ -70,13 +73,16 @@ run() { # mode json
   RC=$?
 }
 
-# What the output is: hint, deny, nothing, or other.
+# What the output is: hint, prime, cwd, soft, nothing, or other (deny: must never appear).
 kind() {
   if [ -z "$OUT" ]; then echo nothing; return; fi
   case "$OUT" in
+    *'"hookEventName":"UserPromptSubmit"'*'工作目錄'*'mac-dropbox:dropbox-use'*) echo cwd ;;
     *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox:dropbox-use'*) echo prime ;;
     *'"hookEventName":"UserPromptSubmit"'*'mac-dropbox:dropbox-fix'*) echo hint ;;
     *'"permissionDecision":"deny"'*'mac-dropbox:dropbox-use'*)        echo deny ;;
+    *permissionDecision*) echo other ;;
+    *'"hookEventName":"PreToolUse"'*'"additionalContext"'*'mac-dropbox:dropbox-use'*) echo soft ;;
     *) echo other ;;
   esac
 }
@@ -132,30 +138,30 @@ run prompt "$(prompt_json s1 'Dropbox 裡的報告' "$THOME")";                 
 assert_eq "prime: a slash command silences it" "nothing nothing" "$k1 $k2"
 
 # --- spec-example: skill-trigger-hooks / commands and decisions
-bash_case deny    'cp -R ~/Library/CloudStorage/Dropbox/a /tmp/b' "$THOME"
-bash_case deny    'mv ~/Dropbox/x ~/Dropbox/y'                    "$THOME"
-bash_case deny    'tar czf /tmp/a.tgz notes'                      "$DBX/work"
-bash_case deny    'tar czf /tmp/a.tgz notes'                      "/Volumes/x/Library/CloudStorage/Dropbox/w"
-bash_case deny    'rsync -a "$HOME/Dropbox/a/" /tmp/a/'           "$THOME"
-bash_case deny    "ditto $THOME/Dropbox/a /tmp/a"                 "$THOME"
-bash_case deny    'cd ~/Dropbox; tar czf /tmp/a.tgz notes'        "$THOME"
-bash_case deny    '(cd ~/Dropbox; zip -r /tmp/a.zip x)'           "$THOME"
-bash_case deny    'SRC=$HOME/Dropbox; cp -R $SRC /tmp/a'          "$THOME"
-bash_case deny    'bash -c "cp -R ~/Dropbox/a /tmp/a"'            "$THOME"
-bash_case deny    '/bin/cp -R ~/Dropbox/a /tmp/a'                 "$THOME"
-bash_case nothing 'ls ~/Dropbox/tar'                              "$THOME"
-bash_case nothing 'ls ~/Library/CloudStorage/Dropbox'             "$THOME"
+bash_case soft    'cp -R ~/Library/CloudStorage/Dropbox/a /tmp/b' "$THOME"
+bash_case soft    'mv ~/Dropbox/x ~/Dropbox/y'                    "$THOME"
+bash_case soft    'tar czf /tmp/a.tgz notes'                      "$DBX/work"
+bash_case soft    'tar czf /tmp/a.tgz notes'                      "/Volumes/x/Library/CloudStorage/Dropbox/w"
+bash_case soft    'rsync -a "$HOME/Dropbox/a/" /tmp/a/'           "$THOME"
+bash_case soft    "ditto $THOME/Dropbox/a /tmp/a"                 "$THOME"
+bash_case soft    'cd ~/Dropbox; tar czf /tmp/a.tgz notes'        "$THOME"
+bash_case soft    '(cd ~/Dropbox; zip -r /tmp/a.zip x)'           "$THOME"
+bash_case soft    'SRC=$HOME/Dropbox; cp -R $SRC /tmp/a'          "$THOME"
+bash_case soft    'bash -c "cp -R ~/Dropbox/a /tmp/a"'            "$THOME"
+bash_case soft    '/bin/cp -R ~/Dropbox/a /tmp/a'                 "$THOME"
+bash_case soft    'ls ~/Dropbox/tar'                              "$THOME"
+bash_case soft    'ls ~/Library/CloudStorage/Dropbox'             "$THOME"
 bash_case nothing 'cp a.txt b.txt'                                "$THOME"
-bash_case nothing 'scp ~/Dropbox/x host:'                         "$THOME"
+bash_case soft    'scp ~/Dropbox/x host:'                         "$THOME"
 
 # --- spec-example: skill-trigger-hooks / reading commands
-bash_case deny    'cat ~/Dropbox/a.txt'                              "$THOME"
-bash_case deny    'pdftotext ~/Library/CloudStorage/Dropbox/r.pdf -' "$THOME"
-bash_case deny    'head -5 notes.txt'                                "$DBX/work"
-bash_case deny    'shasum -a 256 ~/Dropbox/a.zip'                    "$THOME"
+bash_case soft    'cat ~/Dropbox/a.txt'                              "$THOME"
+bash_case soft    'pdftotext ~/Library/CloudStorage/Dropbox/r.pdf -' "$THOME"
+bash_case soft    'head -5 notes.txt'                                "$DBX/work"
+bash_case soft    'shasum -a 256 ~/Dropbox/a.zip'                    "$THOME"
 bash_case nothing 'cat a.txt'                                        "$THOME"
-bash_case nothing 'open ~/Dropbox/a.pdf'                             "$THOME"
-bash_case nothing 'grep x ~/Dropbox/a.txt'                           "$THOME"
+bash_case soft    'open ~/Dropbox/a.pdf'                             "$THOME"
+bash_case soft    'grep x ~/Dropbox/a.txt'                           "$THOME"
 
 # --- spec-example: skill-trigger-hooks / links into a Dropbox folder
 # A real tree under the temporary directory: the decision resolves symbolic links.
@@ -169,11 +175,11 @@ link_case() { # expected command cwd
   OUT="$(printf '%s' "$(bash_json s1 "$2" "$3")" | HOME="$LD" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
   assert_eq "link [$2] -> $1" "$1/0" "$(kind)/$RC"
 }
-link_case deny    "cat $LD/link/a.txt"                "$LD"
-link_case deny    "pdftotext $LD/link/missing.pdf -"  "$LD"
-link_case deny    'cat a.txt'                         "$LD/link"
-link_case deny    'cat link/a.txt'                    "$LD"
-link_case deny    'cat ~/link/a.txt'                  "$LD"
+link_case soft    "cat $LD/link/a.txt"                "$LD"
+link_case soft    "pdftotext $LD/link/missing.pdf -"  "$LD"
+link_case soft    'cat a.txt'                         "$LD/link"
+link_case soft    'cat link/a.txt'                    "$LD"
+link_case soft    'cat ~/link/a.txt'                  "$LD"
 link_case nothing "ls $LD/link"                       "$LD"
 link_case nothing "cat $LD/../links/link/a.txt"       "$LD"
 # Outside the home directory nothing is looked up, so the same link does not count there.
@@ -181,8 +187,8 @@ bash_case nothing "cat $LD/link/a.txt"                "$THOME"
 
 fresh
 run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"
-assert_eq "bash refusal is one JSON object" "yes" "$(is_json_object)"
-assert_has "bash refusal says it happens once per session" "session" "$OUT"
+assert_eq "bash reminder is one JSON object" "yes" "$(is_json_object)"
+assert_has "bash reminder says it happens once per session" "session" "$OUT"
 
 # --- spec-example: skill-trigger-hooks / same session twice, then another session
 fresh
@@ -190,7 +196,7 @@ seq_out=""
 run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"; seq_out="$(kind)"
 run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"; seq_out="$seq_out $(kind)"
 run bash "$(bash_json s2 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"; seq_out="$seq_out $(kind)"
-assert_eq "bash: s1, s1, s2" "deny nothing deny" "$seq_out"
+assert_eq "bash: s1, s1, s2" "soft nothing soft" "$seq_out"
 
 # --- spec-example: skill-trigger-hooks / prompt hint repeats in no session
 fresh
@@ -204,7 +210,7 @@ run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"; seq_out="$(kind)
 touch -t 202501010000 "$MARK/s1.use"
 run bash "$(bash_json s2 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"; seq_out="$seq_out $(kind)"
 run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"; seq_out="$seq_out $(kind)"
-assert_eq "old marker: s1, s2 after s1's marker is dated 2025, s1" "deny deny nothing" "$seq_out"
+assert_eq "old marker: s1, s2 after s1's marker is dated 2025, s1" "soft soft nothing" "$seq_out"
 assert_eq "old marker: s1's marker file still exists" "yes" "$([ -e "$MARK/s1.use" ] && echo yes || echo no)"
 
 # --- spec-example: skill-trigger-hooks / marker path is a symbolic link
@@ -217,7 +223,7 @@ assert_eq "marker path is a symbolic link to /dev/null" "nothing/0" "$(kind)/$RC
 SRC_MATCH="$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"
 DATA="$TMPD/data"; mkdir -p "$DATA"
 OUT="$(printf '%s' "$SRC_MATCH" | env -u DROPBOX_FIX_HINT_DIR HOME="$THOME" CLAUDE_PLUGIN_DATA="$DATA" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
-assert_eq "marker dir: CLAUDE_PLUGIN_DATA only" "deny/0" "$(kind)/$RC"
+assert_eq "marker dir: CLAUDE_PLUGIN_DATA only" "soft/0" "$(kind)/$RC"
 assert_eq "marker dir: marker is hints/s1.use under CLAUDE_PLUGIN_DATA" "yes" "$([ -e "$DATA/hints/s1.use" ] && echo yes || echo no)"
 EMPTY_TMP="$TMPD/emptytmp"; mkdir -p "$EMPTY_TMP"
 OUT="$(printf '%s' "$SRC_MATCH" | env -u DROPBOX_FIX_HINT_DIR -u CLAUDE_PLUGIN_DATA HOME="$THOME" TMPDIR="$EMPTY_TMP" /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
@@ -286,7 +292,7 @@ assert_eq "in use: /dropbox-use, then cp" "nothing nothing" "$seq_out"
 fresh
 run bash "$(bash_json s1 'tar -czf /tmp/b.tgz ~/Dropbox/dropbox-fix.sh ~/Dropbox/data' "$THOME")"; seq_out="$(kind)"
 run prompt "$(prompt_json s1 'Dropbox 卡住了' "$THOME")"; seq_out="$seq_out $(kind)"
-assert_eq "script as argument: tar of a file with that name, then a stuck prompt" "deny hint" "$seq_out"
+assert_eq "script as argument: tar of a file with that name, then a stuck prompt" "soft hint" "$seq_out"
 
 fresh
 run bash "$(bash_json s1 'S=/p/scripts/dropbox-fix.sh; bash "$S" probe' "$THOME")"; seq_out="$(kind)"
@@ -316,7 +322,7 @@ then_cp "nothing nothing" "variable, quoted run, local-status" 'S=/p/scripts/dro
 then_cp "nothing nothing" "quoted assignment, bash run, download" 'S="${CLAUDE_PLUGIN_ROOT}/scripts/dropbox-fix.sh"; bash "$S" download ~/Dropbox/a'
 then_cp "nothing nothing" "quoted path with a space" 'bash "/p/with space/scripts/dropbox-fix.sh" local-status ~/Dropbox/a'
 then_cp "nothing nothing" "comment line, line break, then the script" "# measure first${NL}bash /p/scripts/dropbox-fix.sh local-status ~/Dropbox/a"
-then_cp "nothing deny"    "variable run of probe belongs to the other skill" 'S=/p/scripts/dropbox-fix.sh; "$S" probe'
+then_cp "nothing soft"    "variable run of probe belongs to the other skill" 'S=/p/scripts/dropbox-fix.sh; "$S" probe'
 
 # --- spec-example: skill-trigger-hooks / fields that do not count
 fresh
@@ -329,7 +335,7 @@ assert_eq "fields: Dropbox only in transcript_path" "nothing/0" "$(kind)/$RC"
 
 fresh
 run prompt "$(prompt_json s1 'build 卡住了' "$DBX/work")"
-assert_eq "fields: prompt mode ignores a Dropbox cwd" "nothing/0" "$(kind)/$RC"
+assert_eq "fields: a Dropbox cwd gets the cwd reminder, not the stuck hint" "cwd/0" "$(kind)/$RC"
 
 fresh
 run prompt "{\"session_id\":\"s1\",\"cwd\":\"$THOME\",\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"Dropbox \\u6c92\\u540c\\u6b65\"}"
@@ -341,7 +347,7 @@ assert_eq "fields: prompt with the word Dropbox written as escapes" "hint/0" "$(
 
 fresh
 run bash "{\"session_id\":\"s1\",\"cwd\":\"$THOME\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"\\u0063\\u0070 -R ~/\\u0044\\u0072\\u006f\\u0070\\u0062\\u006f\\u0078/a /tmp/a\"}}"
-assert_eq "fields: command with cp and Dropbox written as escapes" "deny/0" "$(kind)/$RC"
+assert_eq "fields: command with cp and Dropbox written as escapes" "soft/0" "$(kind)/$RC"
 
 # --- spec-example: skill-trigger-hooks / osascript invocations counted by a stub
 STUB_COUNT="$TMPD/stub-count"; mkdir -p "$STUB_COUNT"
@@ -359,7 +365,7 @@ count_case() { # expected mode json name
 }
 
 count_case 0 bash   "$(bash_json s1 'git status' "$THOME")"            "git status at home"
-count_case 0 bash   "$(bash_json s1 'ls' "$DBX/work" 'list')"          "ls inside the Dropbox folder"
+count_case 1 bash   "$(bash_json s1 'ls' "$DBX/work" 'list')"          "ls inside the Dropbox folder"
 count_case 0 prompt "$(prompt_json s1 'hello' "$THOME")"               "prompt hello"
 count_case 0 prompt "$(prompt_json s1 'fix the \usepackage line' "$THOME")" "prompt with a literal backslash-u"
 count_case 1 prompt "$(prompt_json s1 'hello' "$DBX/work")"            "prompt hello inside the Dropbox folder"
@@ -393,10 +399,13 @@ hooks_lines="$(osascript -l JavaScript -e '
     return lines.join("\n");
   }' "$HOOKS" 2>/dev/null)"
 assert_eq "hooks.json: exactly two events" "events=PreToolUse,UserPromptSubmit" "$(printf '%s\n' "$hooks_lines" | sed -n '1p')"
-assert_eq "hooks.json: two hook entries" "2" "$(printf '%s\n' "$hooks_lines" | sed '1d' | grep -c .)"
-assert_eq "hooks.json: PreToolUse entry" \
+assert_eq "hooks.json: three hook entries" "3" "$(printf '%s\n' "$hooks_lines" | sed '1d' | grep -c .)"
+assert_eq "hooks.json: PreToolUse entry for Bash" \
   'PreToolUse|Bash|command|10|/bin/bash "${CLAUDE_PLUGIN_ROOT}/scripts/skill-hint.sh" bash' \
-  "$(printf '%s\n' "$hooks_lines" | grep '^PreToolUse|')"
+  "$(printf '%s\n' "$hooks_lines" | grep '^PreToolUse|Bash|')"
+assert_eq "hooks.json: PreToolUse entry for Read" \
+  'PreToolUse|Read|command|10|/bin/bash "${CLAUDE_PLUGIN_ROOT}/scripts/skill-hint.sh" read' \
+  "$(printf '%s\n' "$hooks_lines" | grep '^PreToolUse|Read|')"
 assert_eq "hooks.json: UserPromptSubmit entry" \
   'UserPromptSubmit|-|command|10|/bin/bash "${CLAUDE_PLUGIN_ROOT}/scripts/skill-hint.sh" prompt' \
   "$(printf '%s\n' "$hooks_lines" | grep '^UserPromptSubmit|')"
@@ -413,9 +422,9 @@ assert_has "disclosure: the same README section names PreToolUse" "PreToolUse" "
 assert_has "disclosure: the same README section states the once-per-session limit" "每個 session 最多" "$readme_section"
 manifest_desc="$(grep '"description"' "$REPO_ROOT/plugin/.claude-plugin/plugin.json")"
 assert_has "disclosure: manifest description mentions the hooks" "hook" "$manifest_desc"
-assert_has "disclosure: manifest description says a script starts on every prompt and Bash command" "每則訊息與每個 Bash 指令" "$manifest_desc"
+assert_has "disclosure: manifest description says a script starts on every prompt, Bash command and Read" "每則訊息、每個 Bash 指令與每次 Read" "$manifest_desc"
 for f in CLAUDE.md plugin/skills/dropbox-fix/SKILL.md plugin/skills/dropbox-use/SKILL.md; do
-  assert_has "disclosure: $f says a script starts on every prompt and Bash command" "每則訊息與每個 Bash 指令" "$(cat "$REPO_ROOT/$f")"
+  assert_has "disclosure: $f says a script starts on every prompt, Bash command and Read" "每則訊息、每個 Bash 指令與每次 Read" "$(cat "$REPO_ROOT/$f")"
 done
 for s in dropbox-fix dropbox-use; do
   table="$(awk '/^## 驗證到哪裡/ { on = 1; next } on && /^## / { exit } on' "$REPO_ROOT/plugin/skills/$s/SKILL.md" | grep '^|')"
@@ -424,9 +433,8 @@ done
 
 # --- spec-example: skill-trigger-hooks / verbs after a line break and markers recorded after a quick-exit state
 NL_TAB="$(printf '\t')"
-bash_case deny "echo hi${LINE_BREAK}cp ~/Dropbox/a /tmp/b" "$THOME"
-bash_case deny "x=1;${NL_TAB}cat ~/Dropbox/a.txt"         "$THOME"
-markers() { (cd "$MARK" && ls -1 | sed -n 's/^s1\.//p' | sort | tr '\n' ' ' | sed 's/ $//'); }
+bash_case soft "echo hi${LINE_BREAK}cp ~/Dropbox/a /tmp/b" "$THOME"
+bash_case soft "x=1;${NL_TAB}cat ~/Dropbox/a.txt"         "$THOME"
 fresh; : > "$MARK/s1.fix"; : > "$MARK/s1.prime"
 run prompt "$(prompt_json s1 '/mac-dropbox:dropbox-use ~/Dropbox/a' "$THOME")"
 assert_eq "quick exit: slash command after fix and prime records use" "nothing fix prime use" "$(kind) $(markers)"
@@ -462,8 +470,8 @@ h3_case() { # expected command
   label="${2//$H3/H}"; label="${label//$LONGWORD/<9000 letters>}"
   assert_eq "link: $label -> $1" "$1/0" "$(kind)/$RC"
 }
-h3_case deny    "cat $H3/Documents/rel/a.txt"
-h3_case deny    "cat $H3/homelink/Documents/rel/a.txt"
+h3_case soft    "cat $H3/Documents/rel/a.txt"
+h3_case soft    "cat $H3/homelink/Documents/rel/a.txt"
 h3_case nothing "cat $H3/Documents/esc/a.txt"
 h3_case nothing "cat $H3/la/a.txt"
 h3_case nothing "cat $LONGWORD $H3/Documents/rel/a.txt"
@@ -472,7 +480,7 @@ h3_case nothing "cat $H3/Documents/../Documents/rel/a.txt"
 # --- spec-example: skill-trigger-hooks / the cwd of a long command is still looked at
 fresh
 OUT="$(printf '%s' "$(bash_json s1 "cat $LONGWORD a.txt" "$H3/Documents/rel")" | HOME="$H3" DROPBOX_FIX_HINT_DIR="$MARK" perl -e 'alarm shift; exec @ARGV' 20 /bin/bash "$SCRIPT" bash 2>/dev/null)"; RC=$?
-assert_eq "link: long command, cwd a link into Dropbox -> deny" "deny/0" "$(kind)/$RC"
+assert_eq "link: long command, cwd a link into Dropbox -> reminder" "soft/0" "$(kind)/$RC"
 
 # --- spec-example: skill-trigger-hooks / quick-exit exemption and the form-feed boundary
 ex_case() { # name mode json markers-before expected-kind expected-markers expected-count
@@ -490,16 +498,16 @@ ex_case "a cwd under skills/dropbox-use takes the quick exit" bash "$(bash_json 
 ex_case "the new prefix /mac-dropbox: records use" prompt "$(prompt_json s1 '/mac-dropbox:dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
 ex_case "the old prefix /mac-dropbox-fix: still records use" prompt "$(prompt_json s1 '/mac-dropbox-fix:dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
 ex_case "a slash command after a leading space records use" prompt "$(prompt_json s1 ' /dropbox-use ~/Dropbox/a' "$THOME")" "fix prime" nothing "fix prime use" 1
-ex_case "a verb after a form feed is refused" bash "$(bash_json s1 "x=1;${FF}cat ~/Dropbox/a.txt" "$THOME")" "" deny "use" 1
+ex_case "a verb after a form feed is reminded" bash "$(bash_json s1 "x=1;${FF}cat ~/Dropbox/a.txt" "$THOME")" "" soft "use" 1
 
 # --- spec-example: skill-trigger-hooks / walking inside Library/CloudStorage and other link-walk cases
 ln -s "$H3/Library/CloudStorage/Dropbox/proj" "$H3/Documents/abs2"
 ln -s ../Library/CloudStorage/Dropbox/proj/../../../../.. "$H3/Documents/out2"
 ln -s ../Library/CloudStorage/OtherDrive/x "$H3/Documents/gd"
 ln -s ../Library/CloudStorage/OtherDrive/../Dropbox/proj "$H3/Documents/gd2"
-h3_case deny    "cat $H3/Documents/abs2/a.txt"
-h3_case deny    "cat $H3/./Documents/rel/a.txt"
-h3_case deny    "cat $H3//Documents/rel/a.txt"
+h3_case soft    "cat $H3/Documents/abs2/a.txt"
+h3_case soft    "cat $H3/./Documents/rel/a.txt"
+h3_case soft    "cat $H3//Documents/rel/a.txt"
 h3_case nothing "cat $H3/Documents/out2/a.txt"
 h3_case nothing "cat $H3/Documents/gd/a.txt"
 h3_case nothing "cat $H3/Documents/gd2/a.txt"
@@ -507,36 +515,182 @@ mkdir -p "$H3/Library/CloudStorage/Dropbox-Personal/p"
 ln -s ../Library/CloudStorage/Dropbox/proj/../../../../Documents "$H3/Documents/back"
 ln -s ../Library/CloudStorage/Dropbox-Personal/p "$H3/Documents/pers"
 h3_case nothing "cat $H3/Documents/back/a.txt"
-h3_case deny    "cat $H3/Documents/pers/a.txt"
+h3_case soft    "cat $H3/Documents/pers/a.txt"
 mkdir -p "$H3/Library/CloudStorage/OtherDrive"; ln -s ../Dropbox/proj "$H3/Library/CloudStorage/OtherDrive/L"
 h3_case nothing "cat $H3/library/cloudstorage/OtherDrive/L/a.txt"
 
 # --- spec-example: skill-trigger-hooks / quoted, escaped, wildcard and letter-case forms
-bash_case deny '"/bin/cp" ~/Dropbox/a /tmp/a' "$THOME"
-bash_case deny '\cp ~/Dropbox/a /tmp/a'       "$THOME"
-bash_case deny 'cat ~/Dropbox*'                "$THOME"
-bash_case deny 'cat ~/dropbox/a.txt'           "$THOME"
+bash_case soft '"/bin/cp" ~/Dropbox/a /tmp/a' "$THOME"
+bash_case soft '\cp ~/Dropbox/a /tmp/a'       "$THOME"
+bash_case soft 'cat ~/Dropbox*'                "$THOME"
+bash_case soft 'cat ~/dropbox/a.txt'           "$THOME"
 
 # --- spec-example: skill-trigger-hooks / the script run through a shell's -c
 ex_case "bash -c runs the script: use" bash "$(bash_json s1 'bash -c "dropbox-fix.sh local-status ~/Dropbox/a"' "$THOME")" "" nothing "use" 1
 ex_case "sh -c runs the script: fix" bash "$(bash_json s1 "sh -c 'dropbox-fix.sh probe'" "$THOME")" "" nothing "fix" 1
 
-bash_case deny "sh -c 'cp ~/Dropbox/a /tmp' dropbox-fix.sh" "$THOME"
-bash_case deny "bash -c 'cp ~/Dropbox/a dropbox-fix.sh'"    "$THOME"
+bash_case soft "sh -c 'cp ~/Dropbox/a /tmp' dropbox-fix.sh" "$THOME"
+bash_case soft "bash -c 'cp ~/Dropbox/a dropbox-fix.sh'"    "$THOME"
 bash_case nothing 'grep "cat" notes.txt'                   "$THOME"
-bash_case nothing "git commit -m 'fix cat' -- ~/Dropbox/a" "$THOME"
+bash_case soft    "git commit -m 'fix cat' -- ~/Dropbox/a" "$THOME"
 
 # --- spec-example: skill-trigger-hooks / PATH does not choose the program
 fresh
 rm -f "$STUB_COUNT/count"
 OUT="$(printf '%s' "$(bash_json s1 'cat ~/Dropbox/a' "$THOME")" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" PATH="$STUB_COUNT:$PATH" /bin/bash "$SCRIPT" bash 2>/dev/null)"
 c=0; [ -f "$STUB_COUNT/count" ] && c="$(wc -l < "$STUB_COUNT/count" | tr -d ' ')"
-assert_eq "path: an osascript early in PATH is not run" "0 deny" "$c $(kind)"
+assert_eq "path: an osascript early in PATH is not run" "0 soft" "$c $(kind)"
 
-# The verb list lives in two places: hint.js (the decision) and the prefilter in skill-hint.sh.
-js_verbs="$(tr '\n' ' ' < "$REPO_ROOT/plugin/scripts/hint.js" | sed -n "s/.*var VERBS = \[\([^]]*\)\].*/\1/p" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
-sh_verbs="$(sed -n "s/^VERB_RE='.*(\([a-z0-9|]*\)).*/\1/p" "$SCRIPT" | tr '|' '\n' | sort | tr '\n' ' ')"
-assert_eq "verbs: hint.js and the skill-hint.sh prefilter list the same verbs" "$js_verbs" "$sh_verbs"
+# --- reminders added for #37.
+read_json() { # session file_path cwd
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"}}' \
+    "$(jesc "$1")" "$(jesc "$TRANSCRIPT")" "$(jesc "$3")" "$(jesc "$2")"
+}
+run_in() { # home mode json
+  OUT="$(printf '%s' "$3" | HOME="$1" DROPBOX_FIX_HINT_DIR="$MARK" /bin/bash "$SCRIPT" "$2" 2>/dev/null)"; RC=$?
+}
+# A tree whose links lead into a Dropbox folder, with link names that do not contain the word.
+H4="$TMPD/home4"
+mkdir -p "$H4/Library/CloudStorage/Dropbox/proj" "$H4/plain"
+ln -s "$H4/Library/CloudStorage/Dropbox/proj" "$H4/shortcut"
+ln -s "$H4/Library/CloudStorage/Dropbox/proj" "$H4/研究 資料"
+
+says_unreleased() { case "$OUT" in *Terminal*|*download-via-terminal*) echo yes ;; *) echo no ;; esac; }
+says_decision() { case "$OUT" in *permissionDecision*) echo yes ;; *) echo no ;; esac; }
+
+# --- spec-example: skill-trigger-hooks / working directory reminders
+cwd_case() { # expected home cwd prompt
+  fresh
+  run_in "$2" prompt "$(prompt_json s1 "$4" "$3")"
+  assert_eq "cwd prompt [$4] in ${3#"$2"} -> $1" "$1/0" "$(kind)/$RC"
+}
+cwd_case cwd     "$THOME" "$DBX/work"        '幫我抓這些檔放到另一個資料夾'
+cwd_case cwd     "$THOME" "$THOME/Dropbox/a" 'hello'
+cwd_case cwd     "$H4"    "$H4/shortcut"     'hello'
+cwd_case cwd     "$H4"    "$H4/研究 資料"     'hello'
+cwd_case nothing "$H4"    "$H4/plain"        'hello'
+cwd_case nothing "$THOME" "$THOME"           'hello'
+cwd_case prime   "$THOME" "$DBX/work"        '把報告放到 Dropbox'
+
+# --- spec-example: skill-trigger-hooks / the two prompt reminders share one marker
+fresh
+run prompt "$(prompt_json s1 'hello' "$DBX/work")";           k1="$(kind)"
+assert_eq "cwd reminder is one JSON object" "yes" "$(is_json_object)"
+assert_has "cwd reminder says online-only files can be downloaded" "僅線上" "$OUT"
+assert_has "cwd reminder says when this process cannot download" "materialize_policy" "$OUT"
+assert_eq "cwd reminder names no unreleased route" "no" "$(says_unreleased)"
+run prompt "$(prompt_json s1 'hello' "$DBX/work")";           k2="$(kind)"
+run prompt "$(prompt_json s1 'Dropbox 裡的報告' "$DBX/work")";  k3="$(kind)"
+run prompt "$(prompt_json s1 'Dropbox 卡住了' "$DBX/work")";    k4="$(kind)"
+assert_eq "cwd, again, a Dropbox prompt, a stuck prompt" "cwd nothing nothing hint" "$k1 $k2 $k3 $k4"
+
+# --- spec-example: skill-trigger-hooks / commands without a file verb
+bash_case soft    "Rscript -e 'readxl::read_excel(\"a.xlsx\")'"          "$DBX/work"
+bash_case soft    'python3 read.py'                                      "$DBX/work"
+bash_case soft    'python3 ~/Library/CloudStorage/Dropbox/read.py'       "$THOME"
+bash_case nothing "Rscript -e 'readxl::read_excel(\"a.xlsx\")'"          "$THOME"
+bash_case nothing 'python3 read.py'                                      "$THOME"
+fresh
+run_in "$H4" bash "$(bash_json s1 'python3 read.py' "$H4/shortcut")"
+assert_eq "soft: a linked cwd without the word" "soft/0" "$(kind)/$RC"
+
+# --- spec-example: skill-trigger-hooks / Read calls
+read_case() { # expected home file cwd
+  fresh
+  run_in "$2" read "$(read_json s1 "$3" "$4")"
+  assert_eq "read ${3#"$2"} from ${4#"$2"} -> $1" "$1/0" "$(kind)/$RC"
+}
+read_case soft    "$THOME" "$DBX/work/a.xlsx"      "$THOME"
+read_case soft    "$THOME" "$THOME/Dropbox/a.pdf"  "$THOME"
+read_case soft    "$H4"    "$H4/shortcut/a.txt"    "$H4"
+read_case soft    "$H4"    "$H4/研究 資料/a.txt"    "$H4"
+read_case nothing "$H4"    "$H4/plain/a.txt"       "$H4"
+read_case nothing "$THOME" "$THOME/notes.txt"      "$DBX/work"
+read_case nothing "$THOME" "/tmp/a.txt"            "$THOME"
+
+fresh
+run read "$(read_json s1 "$DBX/work/a.xlsx" "$THOME")"
+assert_eq "soft reminder is one JSON object" "yes" "$(is_json_object)"
+assert_eq "soft reminder carries no permission decision" "no" "$(says_decision)"
+assert_has "soft reminder says online-only files can be downloaded" "僅線上" "$OUT"
+assert_has "soft reminder says when this process cannot download" "materialize_policy" "$OUT"
+assert_eq "soft reminder names no unreleased route" "no" "$(says_unreleased)"
+
+# --- spec-example: skill-trigger-hooks / one reminder per session
+fresh
+run read "$(read_json s1 "$DBX/a" "$THOME")";                   k1="$(kind)"
+run read "$(read_json s1 "$DBX/b" "$THOME")";                   k2="$(kind)"
+run bash "$(bash_json s1 'python3 read.py' "$DBX/work")";       k3="$(kind)"
+run read "$(read_json s2 "$DBX/a" "$THOME")";                   k4="$(kind)"
+assert_eq "soft: Read, Read, python, another session" "soft nothing nothing soft" "$k1 $k2 $k3 $k4"
+
+# --- spec-example: skill-trigger-hooks / one tool reminder for commands and Read
+fresh
+run bash "$(bash_json s1 'cp -R ~/Dropbox/a /tmp/a' "$THOME")"; k1="$(kind)"
+run bash "$(bash_json s1 'python3 read.py' "$DBX/work")";       k2="$(kind)"
+run read "$(read_json s1 "$DBX/a" "$THOME")";                   k3="$(kind)"
+assert_eq "cp, then python, then Read" "soft nothing nothing" "$k1 $k2 $k3"
+assert_eq "the tool reminder records the use marker only" "use" "$(markers)"
+
+# --- spec-example: skill-trigger-hooks / the working-directory reminder silences the tool reminder
+fresh
+run prompt "$(prompt_json s1 'hello' "$DBX/work")";           k1="$(kind)"
+run bash "$(bash_json s1 'cat a.txt' "$DBX/work")";           k2="$(kind)"
+run read "$(read_json s1 "$DBX/work/a.txt" "$DBX/work")";     k3="$(kind)"
+assert_eq "cwd reminder, then cat and Read there" "cwd nothing nothing" "$k1 $k2 $k3"
+assert_eq "the cwd reminder records prime and use" "prime use" "$(markers)"
+
+# --- spec-example: skill-trigger-hooks / a prompt that names Dropbox leaves the tool reminder available
+fresh
+run prompt "$(prompt_json s1 '把報告放到 Dropbox' "$THOME")";   k1="$(kind)"
+run bash "$(bash_json s1 'cat ~/Dropbox/a.txt' "$THOME")";    k2="$(kind)"
+assert_eq "a prompt that names Dropbox leaves the tool reminder available" "prime soft" "$k1 $k2"
+
+# --- spec-example: skill-trigger-hooks / a session using dropbox-use gets no tool reminder
+fresh
+run bash "$(bash_json s1 'bash /p/scripts/dropbox-fix.sh local-status ~/Dropbox/a' "$THOME")"; k1="$(kind)"
+run read "$(read_json s1 "$DBX/a" "$THOME")";                                                  k2="$(kind)"
+assert_eq "local-status, then Read" "nothing nothing" "$k1 $k2"
+fresh
+run prompt "$(prompt_json s1 '/dropbox-use ~/Dropbox/a' "$THOME")"; k1="$(kind)"
+run bash "$(bash_json s1 'python3 read.py' "$DBX/work")";           k2="$(kind)"
+assert_eq "/dropbox-use, then python" "nothing nothing" "$k1 $k2"
+fresh
+run bash "$(bash_json s1 'bash /p/scripts/dropbox-fix.sh local-status ~/Dropbox/a' "$THOME")"; k1="$(kind)"
+run prompt "$(prompt_json s1 'hello' "$DBX/work")";                                            k2="$(kind)"
+assert_eq "local-status, then a prompt from a Dropbox folder" "nothing nothing" "$k1 $k2"
+fresh
+run bash "$(bash_json s1 'bash /p/scripts/dropbox-fix.sh probe' "$THOME")"; k1="$(kind)"
+run read "$(read_json s1 "$DBX/a" "$THOME")";                               k2="$(kind)"
+assert_eq "probe belongs to the other skill, Read is still reminded" "nothing soft" "$k1 $k2"
+
+# --- spec-example: skill-trigger-hooks / failing Read inputs
+READ_MATCH="$(read_json s1 "$DBX/a" "$THOME")"
+fresh
+run read 'not json but dropbox'
+assert_eq "read failure: stdin is not JSON" "nothing/0" "$(kind)/$RC"
+fresh
+OUT="$(printf '%s' "$READ_MATCH" | HOME="$THOME" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_FAIL/osascript" /bin/bash "$SCRIPT" read 2>/dev/null)"; RC=$?
+assert_eq "read failure: osascript exits 1" "nothing/0" "$(kind)/$RC"
+fresh
+run read "{\"cwd\":\"$THOME\",\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"$DBX/a\"}}"
+assert_eq "read failure: no session_id" "nothing/0" "$(kind)/$RC"
+fresh
+rmdir "$MARK"; : > "$MARK"
+run read "$READ_MATCH"
+assert_eq "read failure: marker directory is a regular file" "nothing/0" "$(kind)/$RC"
+rm -f "$MARK"
+
+# --- spec-example: skill-trigger-hooks / osascript runs for Read and for unlisted commands
+ex_case "Read outside Dropbox starts nothing" read "$(read_json s1 /tmp/a.txt "$THOME")" "" nothing "" 0
+ex_case "Read in Dropbox" read "$(read_json s1 "$DBX/a" "$THOME")" "" soft "use" 1
+ex_case "Read after the use marker" read "$(read_json s1 "$DBX/a" "$THOME")" "use" nothing "use" 0
+ex_case "an unlisted command after the use marker" bash "$(bash_json s1 'python3 read.py' "$DBX/work")" "use" nothing "use" 0
+ex_case "an unlisted command at home" bash "$(bash_json s1 'python3 read.py' "$THOME")" "" nothing "" 0
+
+# Nothing the script prints carries a permission decision: no command or read is refused,
+# and none is approved on the user's behalf.
+assert_eq "the script prints no permission decision" "0" "$(grep -c 'permissionDecision' "$SCRIPT")"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

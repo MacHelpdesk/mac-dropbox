@@ -4,7 +4,7 @@ Dropbox 在 Mac 上卡住不同步時，量測 Dropbox 與 macOS File Provider �
 
 與 [`mac-printer-setup`](https://github.com/MacHelpdesk/mac-printer-setup)、[`mac-network-test`](https://github.com/MacHelpdesk/mac-network-test) 同一個系列：先量測，再判讀，最後才動手。
 
-> **狀態：v0.8.1。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，其中一筆在 Dropbox 281.3.5375 上又發生一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少；0.4.0 讓它們也認出提到 Dropbox 的訊息、讀取指令與捷徑，這部分只在測試裡驗過。0.6.0 起 `download` 遇到 `default` 也不讀。0.5.0 讓 `local-status` 量出這個程序能不能下載檔案（`materialize_policy`）：從 Claude Code 開出的 shell 量到 `off`，這時 `download` 不讀檔，改由你在 Finder 下載。見〈驗證到哪裡〉。
+> **狀態：v0.8.2。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，其中一筆在 Dropbox 281.3.5375 上又發生一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少；0.4.0 讓它們也認出提到 Dropbox 的訊息、讀取指令與捷徑，這部分只在測試裡驗過。0.6.0 起 `download` 遇到 `default` 也不讀。0.5.0 讓 `local-status` 量出這個程序能不能下載檔案（`materialize_policy`）：從 Claude Code 開出的 shell 量到 `off`，這時 `download` 不讀檔，改由你在 Finder 下載。0.8.2 起 hook 不再擋任何指令，只附提醒（工作目錄、Bash、Read）；提醒送到模型在 Claude Code 2.1.337 實跑三次。見〈驗證到哪裡〉。
 
 ## 它解決什麼
 
@@ -114,21 +114,24 @@ total_indexable=1283295
 
 ## plugin 會自己做的事
 
-裝了很多 skill 的機器上，Claude Code 的 skill 清單會把描述拿掉、只留名稱，Claude 就看不到「什麼時候該用這個 skill」。所以這個 plugin 帶了兩個 hook，在用得上的時候告訴 Claude。裝了這個 plugin，下面兩件事就會發生：
+裝了很多 skill 的機器上，Claude Code 的 skill 清單會把描述拿掉、只留名稱，Claude 就看不到「什麼時候該用這個 skill」。所以這個 plugin 帶了掛在兩個事件上的 hook（`UserPromptSubmit`，以及 `PreToolUse` 的 Bash 與 Read），在用得上的時候告訴 Claude。**hook 只附說明：不擋任何訊息、指令或讀取，也不替你核准任何東西。** 裝了這個 plugin，下面這些事就會發生：
 
 | 事件 | 什麼時候有動作 | 做什麼 |
 |---|---|---|
-| `UserPromptSubmit`（你送出每一則訊息時） | 訊息提到 Dropbox | 有「卡住、不同步」這一類的詞時，隨訊息附上一段說明，告訴 Claude 有 `mac-dropbox:dropbox-fix`；沒有的話，附上的說明列出兩個 skill 各自什麼時候用。你的訊息照常送出 |
-| `PreToolUse`（Claude 執行每一個 Bash 指令之前） | 指令用到 `cp`、`mv`、`rsync`、`ditto`、`tar`、`zip`，或讀取的 `cat`、`head`、`tail`、`less`、`more`、`pdftotext`、`pdfinfo`、`textutil`、`unzip`、`shasum`、`md5`，而且指令或工作目錄指向 Dropbox 資料夾（包括家目錄底下經由捷徑進到 Dropbox 資料夾的路徑） | **這個指令這一次不執行**，改把 `mac-dropbox:dropbox-use` 的說明回給 Claude。Claude 可以先載入 skill 量一下，或直接再送一次 |
+| `UserPromptSubmit`（你送出每一則訊息時） | 訊息提到 Dropbox | 有「卡住、不同步」這一類的詞時，隨訊息附上一段說明，告訴 Claude 有 `mac-dropbox:dropbox-fix`；沒有的話，附上的說明列出兩個 skill 各自什麼時候用 |
+| `UserPromptSubmit` | 訊息沒提 Dropbox，但工作目錄在 Dropbox 資料夾裡（含經由家目錄底下的捷徑） | 隨訊息附上 `mac-dropbox:dropbox-use` 的說明 |
+| `PreToolUse`（Claude 執行每一個 Bash 指令之前） | 指令寫到 Dropbox 資料夾、工作目錄在裡面，或指令經由家目錄底下的捷徑進到 Dropbox 資料夾 | 指令照常走原本的流程，附一則提醒：檔案可能是僅線上的佔位檔，讀取或搬動前先用 `mac-dropbox:dropbox-use` 量 |
+| `PreToolUse`（Read，Claude 讀一個檔之前） | 要讀的檔在 Dropbox 資料夾裡（含經由家目錄底下的捷徑） | 同上一列的提醒 |
 
-- **每個 session 最多各一次。** 說明出現過、或指令被擋過一次之後，同一個 session 不會再有第二次；指令重送就照常執行。
-- **成本。** 每則訊息與每個 Bash 指令都會啟動一次 `skill-hint.sh`。訊息那一半：輸入裡沒有 `dropbox` 字樣時，它在第一步就結束。Bash 那一半：輸入裡沒有上面列的任何一個動詞（以整個字比對）時，它在第一步就結束；捷徑路徑不一定含 `dropbox` 字樣，所以這一半不再要求這個字。第一步就結束約 5.5 ms；要用 `osascript` 解讀輸入時約 51 ms（macOS 27.3，2026-12-02，各 10 次平均）。所以在一個 session 第一次被擋之前，含 `cat`、`head` 這類動詞的 Bash 指令每次多約 45 ms；被擋過之後，記號檔讓它在第一步就結束（實測約 5.8 ms）。這裡的「輸入」是 Claude Code 交給 hook 的整份資料，裡面有工作目錄與對話紀錄檔的路徑：**在 Dropbox 資料夾裡開的 session，每則訊息都會走到 `osascript` 那一步**，直到兩種說明都出現過；動詞是在整份資料裡找（指令、說明文字、路徑都算）。粗篩之前腳本不啟動其他程式。
-- **出錯時放行。** 輸入讀不懂、`osascript` 失敗、記號檔寫不了、逾時（10 秒），訊息與指令都照常進行，不會因為 hook 壞掉而被擋。
-- **已經在用 skill 就不打擾。** 指令在執行 plugin 自己的 `dropbox-fix.sh`（或把它的路徑存進變數），或訊息是 `/mac-dropbox:…`（0.7.0 之前的 `/mac-dropbox-fix:…` 也認）、`/dropbox-fix`、`/dropbox-use` 開頭時，不擋、不附說明。`dropbox-fix.sh` 只是別的指令的參數（例如被打包的檔案）時不算。
-- **會誤判。** 判斷只看指令的文字，不解析 shell 語法。會多擋的情況：指令裡同時出現動詞與 Dropbox 路徑、其實沒有動到 Dropbox 檔案；工作目錄在 Dropbox 資料夾裡、指令有上面列的動詞之一但沒有寫任何 Dropbox 路徑（例如 `git mv`）。會漏掉的情況：Dropbox 路徑先存進變數、在另一個指令才用到；動詞經過別名或函式；同一行裡既執行 `dropbox-fix.sh` 又複製（整行放行）；家目錄以外的捷徑、捷徑指向家目錄以外、指令裡寫成含 `..` 的路徑、指令裡第 33 個以後的路徑、超過 8192 個字元的指令裡的路徑、要經過超過 16 個捷徑的路徑、沒有 `/` 的捷徑名稱（例如工作目錄外的 `cat link.pdf`）（指令還沒被核准，這些路徑一律不去查，以免掛載網路磁碟或叫醒外接硬碟）；捷徑本身指向的 `../…` 會照常解開，只要結果仍在家目錄底下；`~/Library/CloudStorage` 底下的路徑（不分大小寫）一律不讀捷徑：Dropbox 資料夾裡的捷徑不解開，其他雲端服務的資料夾直接不算；`open` 與 `grep` 這類不在清單裡的讀取。多擋的只會發生一次，重送就執行。0.8.1 起認得：程式名稱寫成引號包住的絕對路徑（`"/bin/cp"`）或前面加反斜線（`\cp`）、Dropbox 路徑後面直接接萬用字元、路徑的大小寫與實際不同、用 `sh -c`／`bash -c`／`zsh -c` 執行的 `dropbox-fix.sh`。
-- **只擋 Bash 工具的指令。** 用其他工具讀寫 Dropbox 資料夾裡的檔案不在範圍內。
-- **寫入的東西。** 每個 session 最多三個空的記號檔，放在 Claude Code 給這個 plugin 的資料目錄（`CLAUDE_PLUGIN_DATA`）底下的 `hints/`，檔名是 session 的代號。hook 不會刪這些檔：記號在，同一個 session 才不會被擋第二次，隔多久接回來都一樣。想清掉可以自己刪 `hints/` 資料夾，影響只是進行中的 session 可能再被告知一次。Claude Code 沒有提供這個資料目錄時，hook 什麼都不做。hook 不讀你的檔案內容，不連網路；為了認出捷徑，它會查家目錄底下、指令裡寫到的路徑指向哪裡（只查路徑，不讀內容）。
-- 詞表、動詞與路徑的寫法是封閉列舉，在 `plugin/scripts/hint.js` 開頭；動詞清單另外寫在 `plugin/scripts/skill-hint.sh` 的粗篩裡，兩處要一致（測試會檢查）。不想要這兩個 hook，目前的做法是停用這個 plugin，兩個 skill 也會一起停用。只關掉這個 plugin 的 hook、留下 skill 的做法，沒有驗證過。
+- **每個 session 最多一次的有三種**：不同步的說明、隨訊息的說明（提到 Dropbox，或工作目錄在裡面）、工具呼叫的提醒（Bash 與 Read 共用）。工作目錄的說明出現過，就不再出工具呼叫的提醒，因為內容相同；只因訊息提到 Dropbox 出現的說明不影響工具呼叫的提醒。
+- **提醒跟著工具結果送到，那個指令或 Read 已經跑過了。** 0.8.1 以前，複製、搬移、讀取類的指令在每個 session 第一次會先被擋下；0.8.2 起不擋，所以拿僅線上的檔去批次複製或打包時，模型要等那一步跑完才看到提醒。
+- **成本。** 每則訊息、每個 Bash 指令與每次 Read 都會啟動一次 `skill-hint.sh`。輸入裡沒有 `dropbox` 字樣、（Bash）沒有動詞清單裡的字（`cp`、`mv`、`rsync`、`ditto`、`tar`、`zip`、`cat`、`head`、`tail`、`less`、`more`、`pdftotext`、`pdfinfo`、`textutil`、`unzip`、`shasum`、`md5`，以整個字比對）、而且工作目錄（Read 是要讀的檔）的路徑裡沒有捷徑時，它在第一步就結束。Read 那條路 0.8.2 量到：第一步結束約 10 ms、要用 `osascript` 解讀輸入時約 120 ms、提醒過之後約 14 ms（macOS 27.3，2026-12-07，各 10 次平均）；訊息與 Bash 在 0.4.0 時量到第一步約 5.5 ms、解讀輸入約 51 ms。提醒過之後，記號檔讓它在第一步結束。**例外：工作目錄或要讀的路徑裡有捷徑、但那個捷徑不通往 Dropbox 時，每次都會跑到 `osascript`**，因為沒有東西可提醒，也就沒有記號。在 Dropbox 資料夾裡開的 session，每則訊息與每個工具呼叫都走到 `osascript`，直到對應的記號都有了。
+- **出錯時什麼都不說。** 輸入讀不懂、`osascript` 失敗、記號檔寫不了、逾時（10 秒），訊息、指令與 Read 都照常進行。
+- **已經在用 skill 就不打擾。** 指令在執行 plugin 自己的 `dropbox-fix.sh`（或把它的路徑存進變數），或訊息是 `/mac-dropbox:…`（0.7.0 之前的 `/mac-dropbox-fix:…` 也認）、`/dropbox-fix`、`/dropbox-use` 開頭時，不附說明；屬於 `dropbox-use` 的那些（`local-status`、`download`、`/dropbox-use`）之後也不再出工具呼叫的提醒。`dropbox-fix.sh` 只是別的指令的參數（例如被打包的檔案）時不算。
+- **會誤判。** 判斷只看指令的文字，不解析 shell 語法。會多提醒的情況：指令只是在文字裡寫到 Dropbox 路徑；工作目錄在 Dropbox 資料夾裡的任何指令（例如 `git status`）。會漏掉的情況：Dropbox 路徑先存進變數、在另一個指令才用到；指令裡寫的捷徑，而指令沒有動詞清單裡的字、整份輸入沒有 `dropbox` 字樣、工作目錄也沒有捷徑（例如 `python3 link/read.py`）；同一行裡既執行 `dropbox-fix.sh` 又做別的事；家目錄以外的捷徑、捷徑指向家目錄以外、指令裡寫成含 `..` 的路徑、指令裡第 33 個以後的路徑、超過 8192 個字元的指令裡的路徑、要經過超過 16 個捷徑的路徑、沒有 `/` 的捷徑名稱（指令還沒被核准，這些路徑一律不去查，以免掛載網路磁碟或叫醒外接硬碟）；捷徑本身指向的 `../…` 會照常解開，只要結果仍在家目錄底下；`~/Library/CloudStorage` 底下的路徑（不分大小寫）一律不讀捷徑：Dropbox 資料夾裡的捷徑不解開，其他雲端服務的資料夾直接不算。
+- **只看 Bash 與 Read。** 其他工具（例如 Edit、Write、Glob、Grep）不在範圍內。
+- **寫入的東西。** 每個 session 最多三個空的記號檔，放在 Claude Code 給這個 plugin 的資料目錄（`CLAUDE_PLUGIN_DATA`）底下的 `hints/`，檔名是 session 的代號。hook 不會刪這些檔：記號在，同一個 session 才不會被提醒第二次，隔多久接回來都一樣。想清掉可以自己刪 `hints/` 資料夾，影響只是進行中的 session 可能再被告知一次。Claude Code 沒有提供這個資料目錄時，hook 什麼都不做。hook 不讀你的檔案內容，不連網路；為了認出捷徑，它會查家目錄底下、指令裡寫到的路徑指向哪裡（只查路徑，不讀內容）。
+- 詞表、子命令與路徑的寫法是封閉列舉，在 `plugin/scripts/hint.js` 開頭；動詞清單在 `plugin/scripts/skill-hint.sh` 的粗篩裡，只用來決定指令裡的捷徑要不要查。不想要這些 hook，目前的做法是停用這個 plugin，兩個 skill 也會一起停用。只關掉這個 plugin 的 hook、留下 skill 的做法，沒有驗證過。
 
 ## 會改動東西的兩個子命令
 
@@ -217,8 +220,10 @@ plugin/scripts/dropbox-fix.sh validate
 | Claude Code 的 Bash 工具與 launchd 起的一般程序，`materialize_policy` 都是 `off`；`download` 以結束碼 5 結束、一個檔都沒讀 | 已實測（macOS 27.3、Dropbox 281.3.5423，2026-12-01）：policy 在 Claude Code 的 shell 兩個 session、launchd 起的程序一次；一個第三方終端機 App 裡的 shell 也是 `off`；Terminal.app 新開的視窗是 `on`（2026-12-02 量一次）；結束碼 5 一次。`on` 的程序讀取能不能下載完未驗證 |
 | `materialize_policy=off` 時，在 Finder「設為離線存取」能把檔案下載下來 | 未驗證 |
 | 程序自己把 policy 改成 `on` 再讀；從 launchd 另起一個程序讀；交給 `open` 由 App 開檔 | 都試過一次（2026-12-01），這一版都不用。第一種：讀取卡住約 4 分鐘沒下載完，當天 Dropbox 本身也慢，原因沒查出。第二種：回 `Operation not permitted`。第三種（交給 LaunchServices 由 App 開檔）：第一個僅線上檔約 2 分鐘內可讀，第二個在 10 分鐘以上之後那次量測時已下載、中間沒量，是不是 App 開檔觸發的沒有確定；會在使用者的桌面開 App |
-| hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 144 項） |
-| hook 在真的 Claude Code 裡：`UserPromptSubmit` 的說明送到模型；`PreToolUse` 在指令執行前擋下，同一個 session 第二次照常執行 | 已實測（Claude Code 2.1.327、macOS 27.3，`claude -p --plugin-dir plugin`，2026-11-18 與 11-19）：說明送到 2 次；擋下 5 次，每次重送都照常執行。兩個情境在最後的程式上各重跑過一次 |
+| hook 腳本對合成輸入的判斷：詞表、動詞與路徑、每個 session 一次、失敗時放行、只看解碼後的欄位 | 只在測試裡驗過（`tests/test_hooks.sh` 194 項） |
+| 0.8.2 的提醒在真的 Claude Code 裡：工作目錄的說明、Bash 與 Read 的提醒送到模型，指令與 Read 照常執行 | 已實測（Claude Code 2.1.337、macOS 27.3、`claude -p --plugin-dir`、模型 claude-haiku-5-5，2026-12-07）：三次各一種情境，提醒都出現在對話紀錄裡，工具結果是指令的輸出，沒有任何拒絕。讀取失敗的那一次提醒有沒有送到、從 marketplace 安裝後的行為，未驗證 |
+| 模型收到 0.8.2 的提醒之後載入 `dropbox-use` | 上面三次讀一個小檔的任務都**沒有**載入。另外兩次要它把整個假資料夾備份出去（工作目錄在裡面、外面各一次），第一個動作都是載入 `dropbox-use`；那時只出現過隨訊息的說明，工具呼叫的提醒還沒觸發。只靠工具呼叫的提醒會不會讓模型載入、其他模型，未驗證。0.8.1 以前的擋下在 Sonnet 上 3 次中 3 次先載入；改成提醒之後會不會變少，沒有同條件比較過 |
+| 0.3.0 到 0.8.1 的行為：`UserPromptSubmit` 的說明送到模型；`PreToolUse` 在指令執行前擋下（0.8.2 起不再擋） | 當時已實測（Claude Code 2.1.327、macOS 27.3，`claude -p --plugin-dir plugin`，2026-11-18 與 11-19）：說明送到 2 次；擋下 5 次，每次重送都照常執行 |
 | 模型收到 hook 的說明之後載入對應的 skill | 已實測，次數很少（同上的版本，模型是 Sonnet）：訊息情境 2 次中 2 次載入 `dropbox-fix`，但訊息本身就提到 Dropbox 不同步，分不出是不是說明的作用；用現在的說明文字，3 次中 3 次先載入 `dropbox-use` 再跑 `local-status`（備份整個資料夾 1 次、複製單一路徑 2 次）。hook 不保證模型一定載入 |
 | 從 marketplace 安裝後的 hook、subagent 裡的 hook、工作目錄在 Dropbox 資料夾裡的實際 session | 未驗證 |
 | 其他 macOS 與 Dropbox 版本 | 未驗證。`fileproviderctl dump` 的格式沒有公開文件 |
