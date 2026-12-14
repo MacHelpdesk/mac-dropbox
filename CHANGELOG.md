@@ -2,7 +2,7 @@
 
 ## 0.10.0 — 2026-12-06
 
-Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做，bash 只負責串接（#36）。0.9.0 沒有單獨發佈，與這一版一起合併。
+Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做，bash 只負責串接（#36）。0.9.0 沒有單獨發佈，與這一版一起合併。這一版也包含 0.8.2 的 hook 改動（只提醒、不擋，#37）。
 
 ### dropbox-run（新）
 
@@ -28,6 +28,10 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 - 已安裝的 `dropbox-run` 不在原地執行：讀一次複製到 `mktemp -d` 的私有資料夾，對複本算 SHA-256、對上才執行複本，結束時刪掉（自動安全審查的 MEDIUM：原本算完雜湊後照路徑執行，路上的資料夾若別的帳號寫得進去，可以在中間換檔）。包裝改以子程序執行工具並轉送 INT、TERM、HUP；`DROPBOX_FIX_TOOL` 必須是絕對路徑。
 - `preflight`（新，內部）：`dropbox-run launch` 在執行目錄裡用它做掃描與空間檢查。
 - 刪掉 bash 版的 runner、AppleScript、ACL 解析、權限檢查、鎖、執行目錄處理、結果解析與 `last-read` 處理。
+
+### Hook
+
+- 工作目錄與工具呼叫的兩則提醒（0.8.2 加的）裡，`materialize_policy` 是 `off` 或 `default` 的那一句，從「照 skill 請使用者下載」改成「這個程序自己下載不了，照 skill 經 Terminal.app 下載（`download-via-terminal`），不行時才請使用者在 Finder 下載」，與 `dropbox-use` 一致。hook 仍然只附提醒，不擋也不核准任何指令。
 
 ### Skill
 
@@ -70,6 +74,23 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 - 經 Terminal.app 下載實測兩次（macOS 27.3、Dropbox 282.3.8974，2026-12-05），都不是用這一版的子命令：`osascript` 叫 Terminal 開的視窗裡 `materialize_policy=on`，Claude Code 開的 tmux 裡是 `off`。第一次在一個視窗連續讀檔：兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB；一個約 0.5 MB 的檔讀了 127 秒失敗，之後變成本機的；沒有一個讀取在上限內讀完；18:40 `fileproviderd` 自己結束（#34）。第二次 18:59 到 19:24，一個視窗只讀一個檔、檔與檔之間停 180 秒：剩下的五個檔全部下載完，`fileproviderd` 的 pid 沒變。停頓是不是讀得完的原因，只有這一次，未驗證。
 - 只在測試裡驗過：三個子命令與 `download` 的停頓、跨執行的等待與鎖、停止原因的優先順序（`tests/test_local.sh` 372 項，替身 `osascript`、`pgrep`、`find`、`sort`，不開真的 Terminal）；skill 的表、處理順序與退回條件（`tests/test_skill_use.sh` 116 項）；hook（`tests/test_hooks.sh` 147 項）。AppleScript 編譯過；`osascript -` 對含單引號路徑的引號化實測過。讀取停不下來的情況沒有測試（替身做不出殺不掉的程序）。
 - 未驗證：三個子命令在真的 Terminal 與 Dropbox 上跑。
+
+## 0.8.2 — 2026-12-07
+
+出現 Dropbox 時給一次提醒，hook 不再擋任何指令（#37）。
+
+### Hook
+
+- **原本的擋下改成提醒。** Bash 指令寫到 Dropbox 資料夾或在裡面執行時，不再拒絕第一次，改附一則提醒（`additionalContext`，不給權限決定），保留原本「為什麼要先量」的說明。提醒跟著工具結果送到，那個指令已經跑過了。
+- 提醒涵蓋所有指令（含 `python3`、`Rscript` 讀檔），不限原本的動詞清單；讀 Dropbox 資料夾裡檔案的 Read 也提醒。Bash 與 Read 共用每個 session 一次（記號 `use`）。
+- 訊息沒提 Dropbox、但工作目錄在 Dropbox 資料夾裡時，隨訊息附上 `dropbox-use` 的說明；它出現過就不再出工具呼叫的提醒。
+- `hooks.json` 多一個 `PreToolUse`（`Read`）：每次 Read 都會啟動 `skill-hint.sh`。
+- 邊界：指令裡寫的捷徑，在指令沒有動詞清單裡的字、整份輸入沒有 `dropbox` 字樣、工作目錄也沒有捷徑時認不出。
+
+### 實測範圍
+
+- 已實測（Claude Code 2.1.337、macOS 27.3、`claude -p --plugin-dir`、模型 claude-haiku-5-5，2026-12-07）：三種情境各一次，提醒送到模型，指令與 Read 照常執行。三次讀小檔的任務裡模型都沒有因為提醒載入 `dropbox-use`。另外兩次要它把整個假資料夾備份出去（工作目錄在裡面、外面各一次），第一個動作都是載入 `dropbox-use`；那時只出現過隨訊息的說明，工具呼叫的提醒還沒觸發。
+- 其餘只在測試裡驗過：`tests/test_hooks.sh` 194 項。
 
 ## 0.8.1 — 2026-12-02
 
