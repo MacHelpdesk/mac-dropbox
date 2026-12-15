@@ -2717,7 +2717,8 @@ assert_eq  "result under the run lock: exit status once the files are gone" 1 "$
 assert_eq  "result under the run lock: no result printed" "" "$(cat "$T/stdout")"
 assert_has "result under the run lock: says the run was removed meanwhile" "removed by another result" "$(cat "$T/stderr")"
 teardown
-# Two results of one run at the same moment: each prints the whole result or fails.
+# Two results of one run at the same moment: each prints the whole result, says not
+# finished, or fails without output; one of them gets the result.
 setup
 for round in 1 2 3 4 5; do
   rm -rf "$(runs_dir)/test0001"
@@ -2728,15 +2729,19 @@ for round in 1 2 3 4 5; do
   wait "$P2"; r2=$?
   for k in 1 2; do
     eval "r=\$r$k"
-    if [ "$r" -eq 0 ]; then
+    if [ "$r" -eq 0 ] && [ "$(cat "$T/out$k")" = "$(printf 'started=yes\nfinished=no')" ]; then
+      # It looked while the other one was removing the run: the status was gone, the claim
+      # not yet. It says not finished, and prints no part of a result.
+      :
+    elif [ "$r" -eq 0 ]; then
       grep -q '^pass 1, file 1/1: b.pdf$' "$T/out$k" && grep -q '^exit_code=2$' "$T/out$k" || { echo "round $round reader $k: exit 0 without the whole result" >> "$T/partial"; }
     else
       [ -s "$T/out$k" ] && echo "round $round reader $k: exit $r with output" >> "$T/partial"
     fi
   done
-  [ "$r1" -eq 0 ] || [ "$r2" -eq 0 ] || echo "round $round: neither reader got the result" >> "$T/partial"
+  grep -q '^finished=yes$' "$T/out1" "$T/out2" || echo "round $round: neither reader got the result" >> "$T/partial"
 done
-assert_eq "two results at once: each prints the whole result or fails, and one gets it" "" "$(cat "$T/partial" 2>/dev/null)"
+assert_eq "two results at once: no reader prints part of a result, and one gets it" "" "$(cat "$T/partial" 2>/dev/null)"
 teardown
 
 # spec-example: dropbox-local-files / a claimed run whose pid cannot be written is refused
@@ -2930,6 +2935,51 @@ assert_eq  "install, line break in the home path: nothing printed" "" "$OUT"
 assert_has "install, line break in the home path: says so" "holds a line break" "$(cat "$T/stderr")"
 assert_eq  "install, line break in the home path: nothing downloaded" "" "$(cat "$STUB_STATE/curl_calls" 2>/dev/null)"
 [ -e "$NLHOME/.local" ] && bad "install, line break in the home path: nothing created" "$NLHOME/.local exists" || ok "install, line break in the home path: nothing created"
+teardown
+
+# spec-example: dropbox-local-files / an installed tool that cannot be prepared is exit 1
+# (its size and digest cases, round 3). /usr/bin/stat and /usr/bin/shasum are run by their full paths, so no stand-in
+# on PATH replaces them: each is made to fail by a sandbox profile that forbids starting it.
+deny_exec() { # program, then the command to run
+  local prog="$1"; shift
+  /usr/bin/sandbox-exec -p "(version 1)(allow default)(deny process-exec (literal \"$prog\"))" "$@"
+}
+setup
+plugin_copy
+install_pinned
+if deny_exec /usr/bin/shasum /usr/bin/true 2>/dev/null; then
+  OUT="$(deny_exec /usr/bin/shasum env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" terminal-cancel abcd1234 2>"$T/stderr")"; rc=$?
+  assert_eq  "digest cannot be taken: exit status" 1 "$rc"
+  assert_has "digest cannot be taken: says so" "the SHA-256 of its checked copy could not be taken" "$(cat "$T/stderr")"
+  assert_has "digest cannot be taken: not install-tool, not Finder" "not a case for install-tool or for the Finder route" "$(cat "$T/stderr")"
+  assert_eq  "digest cannot be taken: no copy left" "" "$(tool_copies)"
+  OUT="$(deny_exec /usr/bin/stat env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" terminal-cancel abcd1234 2>"$T/stderr")"; rc=$?
+  assert_eq  "size cannot be read: exit status" 1 "$rc"
+  assert_has "size cannot be read: says so" "the size of its checked copy could not be read" "$(cat "$T/stderr")"
+  assert_has "size cannot be read: not install-tool, not Finder" "not a case for install-tool or for the Finder route" "$(cat "$T/stderr")"
+  assert_eq  "size cannot be read: no copy left" "" "$(tool_copies)"
+  # The same tool without the profile is found and run: the fixture is a valid install.
+  OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" terminal-cancel abcd1234 2>"$T/stderr")"; rc=$?
+  assert_has "digest and size: the same install runs without the profile" "no run abcd1234" "$(cat "$T/stderr")"
+  # install-tool: a digest of the download that cannot be taken installs nothing.
+  printf 'good' > "$T/good"
+  printf 'version=1.0.0\nsha256=%s\n' "$(digest "$T/good")" > "$T/plugin/data/dropbox-run.pin"
+  rm -f "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+  cat > "$T/bin/curl" <<'EOF'
+#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; --max-time) shift 2 ;; *) shift ;; esac; done
+printf 'good' > "$out"
+EOF
+  chmod +x "$T/bin/curl"
+  OUT="$(deny_exec /usr/bin/shasum env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" install-tool 2>"$T/stderr")"; rc=$?
+  assert_eq  "install, digest cannot be taken: exit status" 1 "$rc"
+  assert_has "install, digest cannot be taken: says so" "the SHA-256 of the downloaded dropbox-run could not be taken" "$(cat "$T/stderr")"
+  assert_eq  "install, digest cannot be taken: nothing printed" "" "$OUT"
+  assert_eq  "install, digest cannot be taken: nothing left in the bin folder" "" "$(ls -A "$HOME/.local/share/mac-dropbox/bin")"
+else
+  ok "digest and size: skipped (sandbox-exec cannot be used here)"
+fi
 teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
