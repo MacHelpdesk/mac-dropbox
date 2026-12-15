@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 — 2026-12-06
+## 0.10.0 — 2026-12-16
 
 Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做，bash 只負責串接（#36）。0.9.0 沒有單獨發佈，與這一版一起合併。這一版也包含 0.8.2 的 hook 改動（只提醒、不擋，#37）。
 
@@ -110,7 +110,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 - verify 第 2 到 8 輪的修正都只在測試裡用替身驗過。只有 `swift test` 的：取不到執行目錄的鎖就什麼都不做、查不到不當成不存在（含 `claim`）、腳本送不進 `osascript` 算失敗、拿到鎖時訊號已經在等、或已經超過時間上限，就不做鎖底下的事。用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序：包裝在啟動工具前收到訊號、安裝目的地在檢查之後才變成資料夾、安裝檔在檢查之後才變成 FIFO、背景的讀取（安裝檔的、直接 `download` 的）與 `curl` 的 pid 記下來之前收到訊號。「PATH 上的 `osascript` 不會被執行」與「複本的大小或 SHA-256 取不到是結束碼 1」是在禁止執行 `/usr/bin/osascript`、`/usr/bin/stat`、`/usr/bin/shasum` 的 sandbox 底下驗的。沒涵蓋：工具被強制結束（KILL），或 exec 之後、執行檔載入完成之前收到訊號時，`tool.XXXXXX` 留在安裝資料夾（超過一天後由下一次通過核對的執行清掉，這個清理有測；工具「第一行就擋住訊號」做不出確定的時序來測）；`terminal-result` 回報「還沒跑完」之前 run 才被另一個讀取移除、或 runner 才結束的時序（程式會在鎖內再看一次，並用那一次讀到的程序編號判斷）；「掃描的 leader 已結束」的測試證明的是訊號在等、leader 已結束還沒被收割時不留下子程序，它分不出是 launcher 的哪一個分支做的；包裝（bash）啟動時 INT 就被忽略的話，`install-tool` 與啟動工具之前的 INT 接不到，這是 bash 的限制；已經跑完的 run 的 `claim` 讀不到時回 1；launch 各個檢查點的訊號處理只測了「一開始就有訊號在等、鎖又被別人持有」一種；取不到執行目錄的鎖時 launch 印的訊息；視窗裡的程式剛公布結果就結束、`terminal-result` 剛好在兩次查看之間的情況；刪結果檔途中失敗。「讀取留下來仍持有鎖」的測試等 pid 寫完整、確認 process group 的列舉看得到讀取、其他持有者都結束而讀取還在，才測拒絕與放行。
 - hook 的判斷與提醒文字只在測試裡驗過（`tests/test_hooks.sh` 199 項）。兩則提醒改過的文字沒有在真的 Claude Code 重跑。
 - bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版實跑一次（macOS 27.3、Dropbox 284.3.5233，2026-12-16，本機編譯、未簽章、以 `DROPBOX_FIX_TOOL` 指定）：一個約 190 KB 的僅線上檔，先停 180 秒再讀 117 秒，`exit_code=0`，之後 `online_only=0`、內容讀得到，`fileproviderd` 的 pid 沒變，執行目錄清掉了。經 pin 安裝的工具、取消、中斷在真的 Terminal 上未驗證。
-- 預建二進位的簽章、公證與 Release 還沒做，`dropbox-run.pin` 還不存在。
+- 隨這一版發佈的 `dropbox-run`（arm64 與 x86_64，Developer ID 簽章並經 Apple 公證）附在 GitHub Release `v0.10.0`，`plugin/data/dropbox-run.pin` 指定它的版本與 SHA-256；`tests/test_local.sh` 用這個檔跑過一次，996 項全過。
 
 ## 0.9.0 — 2026-12-05
 
