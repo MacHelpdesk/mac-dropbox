@@ -345,7 +345,7 @@ assert_has "scan errors: Step 2 says not to go on to Step 4" "Step 4" "$(printf 
 assert_eq "verification: exactly one row holds the Terminal measurement" 1 \
   "$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep -c '282.3.8974')"
 trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep '282.3.8974')"
-for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "2026-12-16" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
+for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "2026-12-16" "install-tool" "47 KB" "cancelled=yes" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / the round 2 row
 r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 8 輪')"
