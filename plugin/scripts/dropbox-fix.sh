@@ -921,10 +921,29 @@ need_tool() {
 # and leave a tool that was never told. A signal this shell was started ignoring (as INT is
 # for a command a shell runs in the background) never reaches it and is not passed on: that
 # is the caller's setting.
+#
+# A signal is sent to the tool only once the child is the tool. Right after the fork the
+# child is still a copy of this shell with this shell's traps: bash 3.2 does not hold
+# signals back across a fork, so a signal sent in that moment runs the copied handler in the
+# child, which then starts the tool, and the tool is never told (measured on macOS 27.3:
+# lost more often than not). tool_is_running waits, for at most a second, until the child's
+# command line is no longer this shell's own.
 TOOL_PID=""
 TOOL_SIGNAL=""
+TOOL_RUNNING=no
+tool_is_running() {
+  local me n=0
+  [ "$TOOL_RUNNING" = yes ] && return 0
+  me="$(/bin/ps -o command= -p "$$" 2>/dev/null)"
+  while [ "$n" -lt 20 ] && [ -n "$me" ] && [ "$(/bin/ps -o command= -p "$TOOL_PID" 2>/dev/null)" = "$me" ]; do
+    sleep 0.05
+    n=$((n + 1))
+  done
+  TOOL_RUNNING=yes
+}
 pass_on() { # signal name
   if [ -n "$TOOL_PID" ]; then
+    tool_is_running
     kill "-$1" "$TOOL_PID" 2>/dev/null
   else
     TOOL_SIGNAL="$1"
@@ -937,7 +956,7 @@ run_tool() {
   trap 'pass_on HUP' HUP
   "$TOOL" "$@" &
   TOOL_PID=$!
-  if [ -n "$TOOL_SIGNAL" ]; then kill "-$TOOL_SIGNAL" "$TOOL_PID" 2>/dev/null; fi
+  if [ -n "$TOOL_SIGNAL" ]; then pass_on "$TOOL_SIGNAL"; fi
   while :; do
     wait "$TOOL_PID"
     rc=$?
