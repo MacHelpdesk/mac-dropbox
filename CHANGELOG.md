@@ -28,7 +28,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
   - `terminal-result` 每次查找分成找到、不存在、查不到三種，查不到時結束碼 1 並留下執行目錄；`exit_code` 不限位數（檔案上限 4096 位元組），pid 另外解析；結果一段一段寫出，不再多留一份。
   - `dropbox-run` 一開始就把自己的 umask 設成 077：`umask 0700` 下新建的資料夾、`umask 0200` 下新建的鎖檔之後都還開得了。
   - `install-tool` 以 `rename(2)` 換上新檔（經 `/usr/bin/osascript`），不用 `mv`；下載到一半被中斷也不留暫存檔。
-  - 停頓中被訊號打斷一律是結束碼 1（原本可能是 143）；runner 啟動的下載在停頓是 0 時也會問一次 `pace wait`。
+  - 停頓中被 INT 或 TERM 打斷一律是結束碼 1（原本可能是 130 或 143）；HUP 沒有改，仍是 129；runner 啟動的下載在停頓是 0 時也會問一次 `pace wait`。
   - 掃描在自己的 process group 裡跑，launch 被中斷或掃描輸出過多時整組停掉，不留掃描啟動的子程序。
   - `runs/last-read` 是 FIFO 這類可以移除的東西時移除它、下次等滿停頓；是資料夾時仍然停下。
 - Swift tools 版本是 6.0；測試名稱不用反引號識別字。
@@ -47,7 +47,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 ### Skill
 
-- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被中斷；驗證表多一列這一輪的修正與沒測到的部分。
+- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被 INT 或 TERM 中斷；驗證表多一列這一輪的修正與沒測到的部分。
 
 ### 實測範圍
 

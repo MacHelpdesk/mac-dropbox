@@ -2326,6 +2326,7 @@ echo on > "$STUB_STATE/policy"
 DROPBOX_FIX_PAUSE=3 /bin/bash "$SCRIPT" download "$DBX" >"$T/stdout" 2>"$T/stderr" &
 DP=$!
 n=0; while ! grep -qx '  pausing 3s' "$T/stderr" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+sleep 0.5
 kill -TERM "$DP"
 wait "$DP"; rc=$?
 assert_eq  "pause cut short, direct download: exit status" 1 "$rc"
