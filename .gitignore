@@ -14,3 +14,8 @@ results/
 # Spectra app data
 .spectra/
 docs/spectra/.vector-search.db*
+
+# Swift build output
+.build/
+.swiftpm/
+Package.resolved

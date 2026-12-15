@@ -44,7 +44,7 @@ Dropbox 在 Mac 上不同步時的量測與修復，以及在 Dropbox 資料夾�
 | Skill | 用途 |
 |-------|------|
 | `/mac-dropbox:dropbox-fix` | 量測 → 對照知識庫 → 向使用者說明 → 依界線處理 → 再量一次並記錄；也負責把新問題記進使用者自己的條目 |
-| `/mac-dropbox:dropbox-use` | 動檔案之前：`local-status` 量 → 要下載就先問 → `download` 並再量一次 → 說明複製方法的驗證狀態 |
+| `/mac-dropbox:dropbox-use` | 動檔案之前：`local-status` 量 → 要下載就先問 → `download`（policy 是 `off`／`default` 時 `download-via-terminal` 加 `terminal-result`）並再量一次 → 說明複製方法的驗證狀態 |
 
 兩個 skill 各有一套〈行為界線〉，不互相類推：`dropbox-fix` 的表不適用於 `dropbox-use`，反之亦然。
 
@@ -74,18 +74,24 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 | `plugin/scripts/dropbox-fix.sh` `probe`／`match`／`list`／`show`／`validate` | 量測、比對、讀知識庫 | 不會 |
 | `plugin/scripts/dropbox-fix.sh restart-fileproviderd` | 對目前使用者的 `fileproviderd` 送結束訊號，等新的出現 | 會：所有雲端資料夾短暫重連 |
 | `plugin/scripts/dropbox-fix.sh local-status PATH` | Dropbox 資料夾裡的檔數、僅線上的檔數與大小、剩餘空間、`materialize_policy` | 不會 |
-| `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載；`materialize_policy` 是 `off` 或 `default` 時不讀，結束碼 5 | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
+| `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載；`materialize_policy` 是 `off` 或 `default` 時不讀，結束碼 5；檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒，`fileproviderd` 的 pid 變了（`stopped=fileproviderd_restarted`）或讀取停不下來（`stopped=read_not_stopped`）就停，結束碼 2，這兩個優先於其他停止原因 | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
+| `plugin/scripts/dropbox-fix.sh download-via-terminal PATH` | 檢查 PATH 之後交給 `dropbox-run launch`（#36；沒有核對過的工具時結束碼 10，工具已安裝但核對複本準備不了時結束碼 1；腳本以 `exec` 變成工具）。契約：只在自己建的 `~/.local/state/mac-dropbox/runs/<run id>` 裡讀寫，`runs` 與執行目錄都要是使用者自己的、700、沒有任何 ACL；從 `/` 到 `runs` 以描述元逐層開啟與檢查（不跟隨捷徑；屬於使用者或 root、group／others 不可寫，sticky 除外；ACL 只接受 deny 項目，以 `acl_get_fd_np` 讀）；否則結束碼 1；只防別的帳號。執行目錄裡有腳本、`iopolicy.js`、`dropbox-run` 的唯讀複本，掃描由複本的 `preflight` 在執行目錄裡做；用 `/usr/bin/osascript` 叫 Terminal.app 開新視窗跑 `dropbox-run run <執行目錄>`，等 Terminal 接下指令（最多 60 秒）就返回並印 `run_id=`；`runs/lock` 的 `flock` 由 runner、`download` 與每個讀取共同持有，另一個在跑時結束碼 9，鎖由系統釋放、不會殘留；讀不到每個檔時 7；`osascript` 失敗且取消成功時結束碼 6、不印 `run_id=`，逾時或狀態不明時結束碼 6、印 `run_id=`。runner 先佔住 `claim` 再寫 `pid`、取鎖，交接檔內容不對記成 8（原因寫得進去才公布），結束碼以 rename 公布；跑的是複本，改 plugin 不影響進行中的下載 | 會：在使用者桌面開一個 Terminal 視窗，該視窗下載檔案 |
+| `plugin/scripts/dropbox-fix.sh terminal-result RUN_ID [SECONDS]` | 讀那次執行（只接受 8 個英數字的 run id，目錄不是捷徑、屬於目前使用者、700、沒有任何 ACL、有標記檔；找 run 時不建立也不修改資料夾）：`started=`、`finished=`、`interrupted=`、`exit_code=`、`stopped=`、`--- download output ---` 與輸出、`--- download messages ---` 與進度訊息；`exit_code` 與 `claim` 的查看、`pid` 與執行目錄的查看、結果的三個檔的讀取都在執行目錄的鎖裡（等鎖最多 10 秒、可以被中斷，不算在 SECONDS 裡）；只剩 runner 的 `claim`、沒有 `pid` 也沒有結果的 run 回 1，不報成還在跑；沒有工具時（結束碼 10）stderr 說不要在 Finder 下載，不說改走 Finder；跑完就刪掉它寫的檔再 `rmdir`（先全部看過，有不認得的東西就整個留著；結果檔最後刪，之前失敗時可以再讀）；查不到的檔或 `claim` 不當成不存在，結束碼 1；等待中收到訊號以 128 加訊號編號結束 | 會：刪掉它讀完的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh terminal-cancel RUN_ID` | 等執行目錄的鎖最多 10 秒，開始之前或等鎖時被中斷就什麼都不改；只剩 runner 的 `claim`（沒有 `pid`、沒有結果）的 run 清掉殘留並回 1；其餘以指向 `cancel` 的 `claim` 取消還沒開始的執行：讀回確認後刪其他檔、再刪 `claim`、再刪標記檔，最後刪目錄，印 `cancelled=yes`（有檔刪不掉時保留 `claim` 與標記檔）；runner 已佔住時印 `cancelled=no`、`started=yes` | 會：刪掉被取消的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh install-tool` | 從 GitHub Release 下載 `plugin/data/dropbox-run.pin` 指定的 `dropbox-run`，SHA-256 對上才以 `rename(2)`（經 `/usr/bin/osascript`，不用 `mv`）放進 `~/.local/share/mac-dropbox/bin`，`curl` 在背景跑、最多 300 秒，任何方式結束都停掉它並刪掉下載的暫存檔；沒有 pin 時結束碼 10 | 會：下載並安裝一個執行檔 |
+| `Package.swift`、`Sources/`（`dropbox-run`） | Terminal 路線的描述元檢查、ACL、鎖、執行目錄、結果與計時紀錄（#36）；只用 Darwin，沒有其他套件 | 由上面的子命令呼叫 |
 | `plugin/scripts/kb.js` | 由 `dropbox-fix.sh` 呼叫，用 `osascript -l JavaScript` 讀 JSON | 不會 |
 | `plugin/scripts/iopolicy.js` | 由 `dropbox-fix.sh` 呼叫，印出這個程序的 dataless materialization policy（`default`／`off`／`on`／`unknown`）；只讀，不呼叫 `setiopolicy_np` | 不會 |
 | `plugin/scripts/skill-hint.sh prompt`／`bash`／`read` | hook 的入口：從 stdin 讀 hook 的輸入，印出零個或一個 JSON 物件，結束碼一律是 0 | 會：在 plugin 的資料目錄寫空的記號檔；只附說明，不擋也不核准任何指令 |
 | `plugin/scripts/hint.js` | 由 `skill-hint.sh` 呼叫，解讀 hook 的輸入並判斷；詞表、動詞、路徑的封閉列舉在檔案開頭 | 不會 |
 
-測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`）與 `stat`、`df`、`dd`、`osascript` 跑 `iopolicy.js` 的那一次（`test_local.sh`），不碰真的 daemon 與 Dropbox：
+測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`）與 `stat`、`df`、`dd`、`osascript`（`iopolicy.js` 照設定回答；叫 Terminal 的那一次只記錄參數與輸入，不開視窗）、`pgrep`（照設定回答 `fileproviderd` 的 pid）（`test_local.sh`），不碰真的 daemon 與 Dropbox：
 
 ```bash
 bash tests/test_probe.sh
 bash tests/test_kb.sh
-bash tests/test_local.sh       # local-status、download
+swift test                     # dropbox-run 的 ACL、權限、鎖、claim、計時紀錄與解析（tests/DropboxRunCoreTests）
+bash tests/test_local.sh       # local-status、download、download-via-terminal、terminal-result、terminal-cancel、install-tool（會先 swift build，或用 DROPBOX_FIX_TOOL）
 bash tests/test_skill_use.sh   # dropbox-use 的四張表與複製標籤
 bash tests/test_hooks.sh       # hook 腳本、hooks.json、文件裡對 hook 的說明
 bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允許值、檔名，與不在工作樹時 exit 2
@@ -109,6 +115,17 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允�
 - **腳本維持 bash 3.2 相容**（macOS 內建的 `/bin/bash`）：不用關聯陣列、不用 `local -n`。執行期不依賴 `jq`、`python3`、`timeout`，這些 macOS 都沒有內建或不保證存在；`python3` 只出現在 CI 與 `scripts/` 的開發用檢查。
 - **`download` 的每一次讀取都有上限**。讀取在背景跑，`DROPBOX_FIX_READ_WAIT` 秒後 TERM，有上限地等，再 KILL；任何地方都不可以無限期 `wait` 一個讀取（真的佔位檔讀取卡在核心裡時，TERM 不一定馬上生效）。`read_one` 要直接呼叫，不可以放在 `$(...)` 裡：它設定的 `READ_PID` 要留在主 shell，`cleanup` 才結束得了它。
 - **`download` 能不能下載看 `materialize_policy`，不看讀取的錯誤文字**。`off` 時讀取回 `EDEADLK`，錯誤說明會隨語言變，所以先用 `iopolicy.js` 量 policy，`off` 或 `default`（跟隨系統預設 `off`）就不讀（#18）。不要在腳本裡把 policy 改成 `on` 再讀：2026-12-01 試過一次，讀取卡住約 4 分鐘仍沒下載完，原因沒查出（當天 Dropbox 本身也慢，#16）。`man getiopolicy_np` 寫明 `off` 是系統預設、會從上層程序繼承；Claude Code 的 shell、launchd 起的程序、一個第三方終端機 App 量到的是 `off`，Terminal.app 新開的視窗量到的是 `on`，由誰決定沒查出。文件裡不要寫成「Claude Code 關掉的」，也不要寫成「確定不是 Claude Code」：兩者都沒量過。
+- **全域的 INT、TERM、HUP trap 都走 `on_signal`**：`PAUSING=yes` 時（`download` 正在停頓）一律印 `the pause was cut short` 並以 1 結束，其他時候是 128 加訊號編號。關 Terminal 視窗是 HUP，由 runner 轉給下載；新增會 `sleep` 的停頓時，前後要設、清 `PAUSING`。
+- **`run_tool` 以 `exec` 讓包裝直接變成工具，不留下來轉送訊號**。留下來的 shell 分不出子程序什麼時候真的變成工具：bash 3.2 在 fork 前後不擋訊號，剛 fork 出來的子程序還帶著同一個 handler，這時送給它的訊號會被收走（實測 60 次掉 37 次）。`exec` 之前不要拿掉 trap、也不要清掉 `TOOL_COPY_DIR`：這段時間收到訊號要走 `on_signal`、由 EXIT 的 `cleanup` 刪掉核對複本；`cleanup keep-copy` 只清其他東西。`exec` 成功之後複本由工具自己刪（`removeOwnCopy`）。已安裝工具的核對複本放在 `~/.local/share/mac-dropbox/tool.XXXXXX`，不放 `$TMPDIR`。
+- **`tests/test_local.sh` 裡五組測試用 `BASH_ENV` 加 DEBUG trap**，在腳本某一行執行前插入動作（對包裝送 TERM、在安裝目的地建資料夾、把安裝檔換成 FIFO、在 `COPY_PID=$!`、`CURL_PID=$!` 與 `READ_PID=$!` 之前送 TERM）。它們比對的是 `BASH_COMMAND` 的文字：改 `run_tool` 裡 `cleanup keep-copy` 與 `exec` 那兩行、`install_tool` 裡把下載檔設成 755 的那一行，`find_tool` 裡背景讀取開頭的 `umask 077`，或記下 `COPY_PID`、`CURL_PID`、`READ_PID` 那三行的寫法時，測試會回報「the hook never ran」，要一起改。
+- **啟動背景的 helper（`head`、`curl`、`download` 的 `dd`）前後要 `HOLD=yes`、`release_hold`**：`helper &` 與 `PID=$!` 之間收到的訊號，cleanup 手上沒有 pid 可以停。`on_signal` 在 `HOLD=yes` 時只記下來，`release_hold` 才處理。新增背景 helper 時照做。
+- **runner 的 `claim` 與 `pid` 是在執行目錄的鎖內一起寫的**，只有移除會拿掉 `pid`。所以「claim 是 runner、沒有 `pid`、沒有 `exit_code`」不是進行中的 run；測試裡代表「已開始、還沒有結果」的假 run 一律用 `runner_claim`（同時寫 pid），不要只寫 `claim`。
+- **清舊的核對複本（超過一天的 `tool.*`）只在工具通過核對之後做**，放在 `find_tool` 的最後。結束碼 10 或 1 的呼叫不可以刪自己複本以外的東西，所以不要把那一行往前搬。
+- **`dropbox-run` 從 `main.swift` 第一行就擋住 INT、TERM、HUP**，會看訊號的子命令（`launch`、`run`、`result`、`cancel`）在固定的點處理；不看訊號的子命令（`pace`）要先 `unblockHandledSignals()`，否則收到訊號不會結束。新增子命令時二選一。
+- **`dropbox_path` 的訊息一律經 `one_line` 並用 `printf '%s\n'` 寫**，不用 `echo`：開了 `xpg_echo` 的 bash 裡，`echo` 會把名稱裡的反斜線加 n 變成換行。runner 把這些訊息原樣寫進 `messages`，`terminal-result` 再原樣印出。
+- **`terminal-result` 印東西一律經 `printInterruptibly`**：訊號平常是擋住的，卡在寫入裡就收不到；先看訊號或先 `poll` 再寫，中間都還有空檔（#36 第 6、7 輪）。`printInterruptibly` 讓訊號以預設動作生效，所以印之前不可以先動執行目錄，要全部印完才移除。它會先刪掉工具自己的複本，因為被訊號結束的程序不會跑到 `removeOwnCopy`。
+- **判斷 runner 是不是中斷：先看程序在不在，再到鎖內看結果**，順序不可以反過來。runner 先公布結果才結束，所以「不在」之後看到的才是最終狀態；反過來會把剛跑完的報成中斷（#36 第 7 輪）。
+- **`dropbox-run` 與 `dropbox-fix.sh` 用完整路徑執行 `/usr/bin/osascript`（叫 Terminal、rename）與 `/usr/bin/shasum`**，不經 `PATH`。`tests/test_local.sh` 的 `setup` 設 `DROPBOX_FIX_OSASCRIPT` 指向替身；沒設時測試會叫到真的 `osascript`、開出真的 Terminal 視窗。讀 `iopolicy.js` 與知識庫的 `osascript` 仍經 `PATH`（測試靠它回答 policy）。
 - **僅線上只看 `dataless` flag，不看大小**。佔位檔的 `st_size` 是完整大小。`find` 不加 `-L`；直接給的檔案路徑是 symlink 時拒絕。
 - **`download` 印出的路徑要過 `relative`**：控制字元換成 `?`，否則檔名能在 stdout 多造一行 `key=value`。不要改用 `printf %q`，它會把中文檔名變成跳脫碼。
 - **hook 用絕對路徑執行 `/usr/bin/osascript` 與 `/bin/mkdir`，不經過 `PATH`**：專案可寫的 `PATH` 目錄可能放同名程式讀到 hook 的輸入（#11）。測試用 `DROPBOX_FIX_OSASCRIPT` 換成替身，不要改回 `PATH`；這個變數只給測試用，當成可信的輸入（設得到它的專案本來就能註冊自己的 hook）。印出 JSON 的 `cat` 也用 `/bin/cat`。

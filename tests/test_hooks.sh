@@ -322,6 +322,11 @@ then_cp "nothing nothing" "variable, quoted run, local-status" 'S=/p/scripts/dro
 then_cp "nothing nothing" "quoted assignment, bash run, download" 'S="${CLAUDE_PLUGIN_ROOT}/scripts/dropbox-fix.sh"; bash "$S" download ~/Dropbox/a'
 then_cp "nothing nothing" "quoted path with a space" 'bash "/p/with space/scripts/dropbox-fix.sh" local-status ~/Dropbox/a'
 then_cp "nothing nothing" "comment line, line break, then the script" "# measure first${NL}bash /p/scripts/dropbox-fix.sh local-status ~/Dropbox/a"
+
+# --- spec-example: skill-trigger-hooks / terminal subcommands belong to dropbox-use
+then_cp "nothing nothing" "download-via-terminal belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh download-via-terminal ~/Dropbox/a'
+then_cp "nothing nothing" "terminal-result belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh terminal-result abcd1234'
+then_cp "nothing nothing" "terminal-cancel belongs to dropbox-use" 'bash /p/scripts/dropbox-fix.sh terminal-cancel abcd1234'
 then_cp "nothing soft"    "variable run of probe belongs to the other skill" 'S=/p/scripts/dropbox-fix.sh; "$S" probe'
 
 # --- spec-example: skill-trigger-hooks / fields that do not count
@@ -555,7 +560,6 @@ mkdir -p "$H4/Library/CloudStorage/Dropbox/proj" "$H4/plain"
 ln -s "$H4/Library/CloudStorage/Dropbox/proj" "$H4/shortcut"
 ln -s "$H4/Library/CloudStorage/Dropbox/proj" "$H4/研究 資料"
 
-says_unreleased() { case "$OUT" in *Terminal*|*download-via-terminal*) echo yes ;; *) echo no ;; esac; }
 says_decision() { case "$OUT" in *permissionDecision*) echo yes ;; *) echo no ;; esac; }
 
 # --- spec-example: skill-trigger-hooks / working directory reminders
@@ -578,7 +582,8 @@ run prompt "$(prompt_json s1 'hello' "$DBX/work")";           k1="$(kind)"
 assert_eq "cwd reminder is one JSON object" "yes" "$(is_json_object)"
 assert_has "cwd reminder says online-only files can be downloaded" "僅線上" "$OUT"
 assert_has "cwd reminder says when this process cannot download" "materialize_policy" "$OUT"
-assert_eq "cwd reminder names no unreleased route" "no" "$(says_unreleased)"
+assert_has "cwd reminder names the Terminal route" "download-via-terminal" "$OUT"
+assert_has "cwd reminder keeps Finder as the last resort" "不行時才請使用者在 Finder 下載" "$OUT"
 run prompt "$(prompt_json s1 'hello' "$DBX/work")";           k2="$(kind)"
 run prompt "$(prompt_json s1 'Dropbox 裡的報告' "$DBX/work")";  k3="$(kind)"
 run prompt "$(prompt_json s1 'Dropbox 卡住了' "$DBX/work")";    k4="$(kind)"
@@ -614,7 +619,8 @@ assert_eq "soft reminder is one JSON object" "yes" "$(is_json_object)"
 assert_eq "soft reminder carries no permission decision" "no" "$(says_decision)"
 assert_has "soft reminder says online-only files can be downloaded" "僅線上" "$OUT"
 assert_has "soft reminder says when this process cannot download" "materialize_policy" "$OUT"
-assert_eq "soft reminder names no unreleased route" "no" "$(says_unreleased)"
+assert_has "soft reminder names the Terminal route" "download-via-terminal" "$OUT"
+assert_has "soft reminder keeps Finder as the last resort" "不行時才請使用者在 Finder 下載" "$OUT"
 
 # --- spec-example: skill-trigger-hooks / one reminder per session
 fresh
