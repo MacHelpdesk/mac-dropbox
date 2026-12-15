@@ -72,16 +72,23 @@ public enum Claim: Equatable { case none, runner, cancel, other }
 /// Runs `body` while holding flock on the run folder itself. The runner claims a run and
 /// cancel or result remove one only under this lock, so a runner can never claim a run in
 /// the middle of its removal.
-public func withRunLock<T>(_ run: Run, _ body: () -> T) -> T {
-    while flock(run.dir.fd, LOCK_EX) != 0 && errno == EINTR {}
+///
+/// Returns nil, without running `body`, when the lock cannot be taken (any failure other than
+/// an interrupted call): nothing that belongs under the lock is done without it.
+@discardableResult
+public func withRunLock<T>(_ run: Run, _ body: () -> T) -> T? {
+    while flock(run.dir.fd, LOCK_EX) != 0 {
+        if errno != EINTR { return nil }
+    }
     defer { flock(run.dir.fd, LOCK_UN) }
     return body()
 }
 
 /// Claims a run for cancelling and, when the claim is cancel, removes it, both under the
-/// run lock. Returns the claim.
+/// run lock. Returns the claim, or nil when the run lock could not be taken (then nothing
+/// was written or removed).
 @discardableResult
-public func cancelAndRemove(_ run: Run) -> Claim {
+public func cancelAndRemove(_ run: Run) -> Claim? {
     withRunLock(run) {
         let c = makeClaim(run.dir.fd, "cancel")
         if c == .cancel { removeRun(run) }
@@ -113,73 +120,118 @@ public func makeClaim(_ dir: Int32, _ target: String) -> Claim {
     return readClaim(dir)
 }
 
-/// Removes the regular files of a folder inside the run, then the folder. Returns false
-/// when anything is left.
-private func removeInnerFolder(_ run: Run, _ name: String) -> Bool {
-    let fd = openat(run.dir.fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-    guard fd >= 0 else { return false }
-    let h = FD(fd)
-    let dupFD = dup(h.fd)
+/// The names in an open folder, without "." and ".."; nil when it cannot be listed.
+private func namesIn(_ fd: Int32) -> [String]? {
+    let dupFD = dup(fd)
     guard dupFD >= 0, let dirp = fdopendir(dupFD) else {
         if dupFD >= 0 { close(dupFD) }
-        return false
+        return nil
     }
-    var ok = true
+    defer { closedir(dirp) }
+    rewinddir(dirp)
     var names: [String] = []
-    while let ent = readdir(dirp) {
+    while true {
+        errno = 0
+        guard let ent = readdir(dirp) else {
+            if errno != 0 { return nil }
+            break
+        }
         let n = withUnsafePointer(to: ent.pointee.d_name) {
             $0.withMemoryRebound(to: CChar.self, capacity: Int(ent.pointee.d_namlen) + 1) { String(cString: $0) }
         }
         if n != "." && n != ".." { names.append(n) }
     }
-    closedir(dirp)
-    for n in names {
-        guard let st = lstatAt(h.fd, n), isReg(st) || isLink(st) else { ok = false; continue }
-        if unlinkat(h.fd, n, 0) != 0 { ok = false }
-    }
-    if !ok { return false }
-    return unlinkat(run.dir.fd, name, AT_REMOVEDIR) == 0
+    return names
 }
 
+/// The file flags that stop an entry from being unlinked.
+private let undeletable = UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND)
+private func canGo(_ st: stat) -> Bool { st.st_flags & undeletable == 0 }
+
 /// Removes a run's own entries, then the claim, then the marker, then the folder, all by
-/// descriptor. When an entry cannot be removed, or one of its names is taken by something
-/// of another kind, the claim and the marker are kept, so a cancelled run stays cancelled
-/// and can still be found by its id; when the claim cannot be removed the marker is kept.
-/// Returns false when something is left.
+/// descriptor. Everything is looked at before anything is removed: when the folder holds a
+/// name that is not the run's, when one of the run's names is taken by something of another
+/// kind (a link where a file belongs, a claim that is not a link), when a name cannot be
+/// looked up, or when an entry carries a flag that forbids removing it, nothing is removed
+/// and the run stays as it was, found by its id and with its claim. When removing fails
+/// later all the same, the claim and the marker are kept; a claim that was already removed
+/// when the marker cannot go is put back, so a cancelled run is never left without its
+/// claim. Returns false when something is left.
 @discardableResult
 public func removeRun(_ run: Run) -> Bool {
-    var left = false
     let d = run.dir.fd
-    // A name that cannot be looked up (an error other than "no such file") is not taken as
-    // absent: the run is kept.
-    func look(_ f: String) -> stat?? {
-        if let st = lstatAt(d, f) { return .some(st) }
-        if errno == ENOENT { return .some(nil) }
-        warn("cannot check \(run.path)/\(f); the run is kept")
-        left = true
-        return nil
+    func kept(_ why: String) -> Bool {
+        warn("\(why); nothing of the run was removed: \(run.path)")
+        return false
     }
+    // 1. Look at everything.
+    guard let dst = fstatOf(d), canGo(dst) else { return kept("the run folder cannot be checked or carries a flag that forbids changing it") }
+    guard let names = namesIn(d) else { return kept("the run folder cannot be listed") }
+    let known = Set(runFiles + runDirs + ["claim", runMarker])
+    for n in names where !known.contains(n) {
+        return kept("the run folder holds an entry that is not the run's")
+    }
+    var files: [String] = []
+    var dirs: [(String, FD, [String])] = []
     for f in runFiles {
-        guard let found = look(f), let st = found else { continue }
-        if isReg(st) || isLink(st) {
-            if unlinkat(d, f, 0) != 0 {
-                warn("could not remove \(run.path)/\(f)")
-                left = true
-            }
-        } else {
-            warn("\(run.path)/\(f) is not a file; the run is kept")
-            left = true
+        switch lookupAt(d, f) {
+        case .absent: continue
+        case .failed: return kept("cannot check \(f)")
+        case .found(let st):
+            guard isReg(st) else { return kept("\(f) is not a regular file") }
+            guard canGo(st) else { return kept("\(f) carries a flag that forbids removing it") }
+            files.append(f)
         }
     }
     for f in runDirs {
-        guard let found = look(f), let st = found else { continue }
-        if isDir(st) {
-            if !removeInnerFolder(run, f) {
-                warn("could not remove \(run.path)/\(f)")
-                left = true
+        switch lookupAt(d, f) {
+        case .absent: continue
+        case .failed: return kept("cannot check \(f)")
+        case .found(let st):
+            guard isDir(st), canGo(st) else { return kept("\(f) is not a folder that can be removed") }
+            let fd = openat(d, f, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { return kept("cannot open \(f)") }
+            let h = FD(fd)
+            guard let inner = namesIn(h.fd) else { return kept("cannot list \(f)") }
+            for n in inner {
+                guard case .found(let ist) = lookupAt(h.fd, n), isReg(ist), canGo(ist) else {
+                    return kept("\(f) holds an entry that is not a regular file that can be removed")
+                }
             }
-        } else {
-            warn("\(run.path)/\(f) is not a folder; the run is kept")
+            dirs.append((f, h, inner))
+        }
+    }
+    var claimTarget: String? = nil
+    switch lookupAt(d, "claim") {
+    case .absent: break
+    case .failed: return kept("cannot check the claim")
+    case .found(let st):
+        guard isLink(st), canGo(st) else { return kept("the claim is not a link that can be removed") }
+        switch readClaim(d) {
+        case .runner: claimTarget = "runner"
+        case .cancel: claimTarget = "cancel"
+        default: return kept("the claim is neither runner nor cancel")
+        }
+    }
+    var hasMarker = false
+    switch lookupAt(d, runMarker) {
+    case .absent: break
+    case .failed: return kept("cannot check the marker")
+    case .found(let st):
+        guard isReg(st), canGo(st) else { return kept("the marker is not a regular file that can be removed") }
+        hasMarker = true
+    }
+    // 2. Remove the run's entries. A failure here keeps the claim and the marker.
+    var left = false
+    for f in files where unlinkat(d, f, 0) != 0 {
+        warn("could not remove \(run.path)/\(f)")
+        left = true
+    }
+    for (f, h, inner) in dirs {
+        var ok = true
+        for n in inner where unlinkat(h.fd, n, 0) != 0 { ok = false }
+        if !ok || unlinkat(d, f, AT_REMOVEDIR) != 0 {
+            warn("could not remove \(run.path)/\(f)")
             left = true
         }
     }
@@ -187,19 +239,22 @@ public func removeRun(_ run: Run) -> Bool {
         warn("the run folder was not fully removed; its claim and marker are kept: \(run.path)")
         return false
     }
-    guard let claimFound = look("claim"), let markerFound = look(runMarker) else {
-        warn("the run folder was not fully removed; its claim and marker are kept: \(run.path)")
-        return false
-    }
-    if let st = claimFound, isLink(st), unlinkat(d, "claim", 0) != 0 {
+    // 3. The claim, the marker, the folder.
+    if claimTarget != nil, unlinkat(d, "claim", 0) != 0 {
         warn("could not remove \(run.path)/claim; the marker is kept")
         return false
     }
-    if let st = markerFound, isReg(st), unlinkat(d, runMarker, 0) != 0 {
+    if hasMarker, unlinkat(d, runMarker, 0) != 0 {
+        // Without its claim a run with a marker could be claimed again: put the claim back.
+        if let t = claimTarget, symlinkat(t, d, "claim") != 0 {
+            warn("could not remove \(run.path)/\(runMarker) nor put the claim back; do not use this run")
+        } else {
+            warn("could not remove \(run.path)/\(runMarker); the claim is kept")
+        }
         return false
     }
     if unlinkat(run.runs.fd.fd, run.id, AT_REMOVEDIR) != 0 {
-        warn("the run folder holds other entries and was left in place: \(run.path)")
+        warn("the run folder could not be removed and was left in place, empty: \(run.path)")
         return false
     }
     return true

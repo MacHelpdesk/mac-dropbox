@@ -103,7 +103,9 @@ public func paceMark(_ state: PaceState) throws {
         throw ToolError(1, "the time of the reads could not be recorded, and whether the old record (\(runs.path)/last-read) is still there cannot be checked; stopping, the result is unknown")
     }
     if let st = found {
-        if !(isReg(st) || isLink(st)) || unlinkat(runs.fd.fd, "last-read", 0) != 0 {
+        // Anything that is not a folder can be unlinked (a FIFO, a socket, a link); a folder in
+        // its place cannot be told from a record that is still there, so it stops the download.
+        if isDir(st) || unlinkat(runs.fd.fd, "last-read", 0) != 0 {
             throw ToolError(1, "the time of the reads could not be recorded nor the old record (\(runs.path)/last-read) removed; stopping, the result is unknown")
         }
     }

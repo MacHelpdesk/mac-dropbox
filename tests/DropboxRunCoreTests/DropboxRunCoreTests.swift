@@ -199,12 +199,119 @@ struct RunTests {
         defer { withExtendedLifetime(tmp) {} }
         let run = try createRun(in: runs)
         let other = FD(openat(runs.fd.fd, run.id, O_RDONLY | O_DIRECTORY))
-        let blocked: Bool = withRunLock(run) {
+        let blocked: Bool? = withRunLock(run) {
             flock(other.fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
         }
-        #expect(blocked)
+        #expect(blocked == true)
         #expect(flock(other.fd, LOCK_EX | LOCK_NB) == 0)
         flock(other.fd, LOCK_UN)
+    }
+
+    @Test("a run lock that cannot be taken runs nothing")
+    func aRunLockThatCannotBeTakenRunsNothing() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        #expect(createFileAt(run.dir.fd, runMarker, [], mode: 0o400))
+        // The same run through a descriptor flock refuses (EBADF): not an interrupted call.
+        let broken = Run(runs: runs, id: run.id, dir: FD(-1))
+        var ran = false
+        let got: Int? = withRunLock(broken) { ran = true; return 1 }
+        #expect(got == nil)
+        #expect(!ran)
+        #expect(cancelAndRemove(broken) == nil)
+        #expect(readClaim(run.dir.fd) == .none)
+        #expect(lstatAt(run.dir.fd, runMarker) != nil)
+    }
+
+    @Test("removal looks at everything first and removes nothing when something is wrong")
+    func removalLooksAtEverythingFirst() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        func fresh() throws -> Run {
+            let run = try createRun(in: runs)
+            #expect(createFileAt(run.dir.fd, runMarker, [], mode: 0o400))
+            #expect(createFileAt(run.dir.fd, "output", Array("x".utf8), mode: 0o600))
+            _ = makeClaim(run.dir.fd, "cancel")
+            return run
+        }
+        func untouched(_ run: Run) {
+            #expect(readClaim(run.dir.fd) == .cancel)
+            #expect(lstatAt(run.dir.fd, runMarker) != nil)
+            #expect(lstatAt(run.dir.fd, "output") != nil)
+        }
+        // A name that is not the run's: before, the run's files, claim and marker went and
+        // the folder stayed, no longer found by its id.
+        let extra = try fresh()
+        #expect(createFileAt(extra.dir.fd, "stranger", [], mode: 0o600))
+        #expect(!removeRun(extra))
+        untouched(extra)
+        // A link where a regular file belongs is not something to remove.
+        let linked = try fresh()
+        #expect(symlinkat("/etc/hosts", linked.dir.fd, "messages") == 0)
+        #expect(!removeRun(linked))
+        untouched(linked)
+        #expect(lstatAt(linked.dir.fd, "messages") != nil)
+        // A claim that is not a link: before, it was skipped and the marker removed.
+        let odd = try createRun(in: runs)
+        #expect(createFileAt(odd.dir.fd, runMarker, [], mode: 0o400))
+        #expect(createFileAt(odd.dir.fd, "claim", [], mode: 0o600))
+        #expect(!removeRun(odd))
+        #expect(lstatAt(odd.dir.fd, runMarker) != nil)
+        #expect(lstatAt(odd.dir.fd, "claim") != nil)
+    }
+
+    @Test("a marker that cannot be removed keeps the claim")
+    func aMarkerThatCannotBeRemovedKeepsTheClaim() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        #expect(createFileAt(run.dir.fd, runMarker, [], mode: 0o400))
+        #expect(createFileAt(run.dir.fd, "output", Array("x".utf8), mode: 0o600))
+        _ = makeClaim(run.dir.fd, "cancel")
+        let marker = FD(openat(run.dir.fd, runMarker, O_RDONLY))
+        #expect(fchflags(marker.fd, UInt32(UF_IMMUTABLE)) == 0)
+        defer { fchflags(marker.fd, 0) }
+        // Before: the claim was removed first, so a runner arriving later could claim the run.
+        #expect(!removeRun(run))
+        #expect(readClaim(run.dir.fd) == .cancel)
+        #expect(lstatAt(run.dir.fd, runMarker) != nil)
+        #expect(lstatAt(run.dir.fd, "output") != nil)
+        #expect(fchflags(marker.fd, 0) == 0)
+        #expect(removeRun(run))
+    }
+
+    @Test("a script is not sent when nobody can read it")
+    func aScriptIsNotSentWhenNobodyCanReadIt() {
+        signal(SIGPIPE, SIG_IGN)
+        var fds: [Int32] = [0, 0]
+        #expect(pipe(&fds) == 0)
+        var readEnd: FD? = FD(fds[0])
+        var writeEnd: FD? = FD(fds[1])
+        // The child closed its standard input; the only read end left is this process's own.
+        // Before, that copy stayed open and the write of a short script succeeded.
+        #expect(!handScript(Array("on run\nend run\n".utf8), readEnd: &readEnd, writeEnd: &writeEnd))
+        #expect(readEnd == nil && writeEnd == nil)
+        // With a reader that keeps its end, the script goes into the pipe.
+        #expect(pipe(&fds) == 0)
+        let childEnd = FD(dup(fds[0]))
+        readEnd = FD(fds[0]); writeEnd = FD(fds[1])
+        #expect(handScript(Array("x".utf8), readEnd: &readEnd, writeEnd: &writeEnd))
+        withExtendedLifetime(childEnd) {}
+    }
+
+    @Test("a name that cannot be looked up is not absent")
+    func aNameThatCannotBeLookedUpIsNotAbsent() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        if case .absent = lookupAt(run.dir.fd, "exit_code") {} else { Issue.record("a missing name is absent") }
+        #expect(createFileAt(run.dir.fd, "exit_code", Array("0\n".utf8), mode: 0o600))
+        if case .found = lookupAt(run.dir.fd, "exit_code") {} else { Issue.record("an existing name is found") }
+        // A name longer than the file system allows cannot be looked up: that is a failure,
+        // not "no such file".
+        let long = String(repeating: "x", count: 2000)
+        if case .failed = lookupAt(run.dir.fd, long) {} else { Issue.record("a failed lookup is not absent") }
     }
 
     @Test("the lock reports its holder while held and is free after") func theLockReportsItsHolderWhileHeldAndIsFreeAfter() throws {
@@ -310,9 +417,29 @@ struct ParseTests {
         #expect(stopReason(in: Array(output.utf8)) == reason)
     }
 
-    @Test("exit status files", arguments: [("0\n", 0 as Int?), ("2", 2), ("12\n\n", 12), ("", nil), ("x\n", nil), ("1 2\n", nil)])
-    func exitStatusFiles(text: String, code: Int?) {
+    // A status has no limit of its own on its digits (123456 was refused before); a process
+    // id has, because it becomes a pid_t.
+    @Test("exit status files", arguments: [("0\n", "0" as String?), ("2", "2"), ("12\n\n", "12"), ("123456\n", "123456"),
+                                           (String(repeating: "9", count: 100) + "\n", String(repeating: "9", count: 100)),
+                                           ("", nil), ("x\n", nil), ("1 2\n", nil), ("\n", nil)])
+    func exitStatusFiles(text: String, code: String?) {
         #expect(parseExitCode(Array(text.utf8)) == code)
+    }
+
+    @Test("process ids", arguments: [("1\n", pid_t(1) as pid_t?), ("12345", 12345), ("0\n", nil), ("99999999999\n", nil),
+                                     ("4294967297\n", nil), ("", nil), ("12x\n", nil)])
+    func processIDs(text: String, pid: pid_t?) {
+        #expect(parsePID(Array(text.utf8)) == pid)
+    }
+
+    @Test("the stop line is found in a large output without a list of its lines")
+    func theStopLineIsFoundInALargeOutput() {
+        var big = [UInt8](repeating: 120, count: 4 << 20)
+        big.append(10)
+        big += Array("stopped=timeouts\nonline_only_file=stopped=x\n".utf8)
+        #expect(stopReason(in: big) == "timeouts")
+        #expect(stopReason(in: Array("xstopped=timeouts\n".utf8)) == nil)
+        #expect(stopReason(in: Array("stopped=timeouts".utf8)) == "timeouts")
     }
 
     @Test("run ids and seconds") func runIdsAndSeconds() {

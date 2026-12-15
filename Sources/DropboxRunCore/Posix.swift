@@ -46,6 +46,10 @@ public func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
 /// Reads a descriptor to its end, up to `limit` bytes. Returns nil on error or when longer.
 func readAll(_ fd: Int32, limit: Int) -> [UInt8]? {
     var out: [UInt8] = []
+    // One allocation for a regular file, instead of growing (and copying) as it is read.
+    if let st = fstatOf(fd), isReg(st), st.st_size > 0, Int(st.st_size) <= limit {
+        out.reserveCapacity(Int(st.st_size))
+    }
     var buf = [UInt8](repeating: 0, count: 65536)
     while true {
         let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress!, $0.count) }
@@ -68,6 +72,20 @@ func fstatOf(_ fd: Int32) -> stat? {
 func lstatAt(_ dir: Int32, _ name: String) -> stat? {
     var st = stat()
     return fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 ? st : nil
+}
+
+/// What looking a name up gave. Only "no such file" means the name is absent: any other
+/// failure leaves it unknown, and what is unknown is never treated as absent.
+enum Lookup {
+    case found(stat)
+    case absent
+    case failed(Int32)
+}
+
+func lookupAt(_ dir: Int32, _ name: String) -> Lookup {
+    var st = stat()
+    if fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 { return .found(st) }
+    return errno == ENOENT ? .absent : .failed(errno)
 }
 
 func isDir(_ st: stat) -> Bool { (st.st_mode & S_IFMT) == S_IFDIR }
@@ -151,6 +169,16 @@ func decodeStatus(_ status: Int32) -> Int32 {
 public func parseSeconds(_ s: String) -> Int? {
     guard (1...5).contains(s.utf8.count), s.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
     return Int(s)
+}
+
+/// A process id written as 1 to 10 digits that fits pid_t and is above 0, optionally
+/// followed by newlines.
+public func parsePID(_ bytes: [UInt8]) -> pid_t? {
+    var b = bytes[...]
+    while b.last == 10 { b = b.dropLast() }
+    guard (1...10).contains(b.count), b.allSatisfy({ $0 >= 48 && $0 <= 57 }),
+          let n = Int64(String(decoding: b, as: UTF8.self)), n > 0, n <= Int64(pid_t.max) else { return nil }
+    return pid_t(n)
 }
 
 /// 8 ASCII letters or digits.

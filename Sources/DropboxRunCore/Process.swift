@@ -33,6 +33,13 @@ public func takePendingSignal() -> Int32? {
     return nil
 }
 
+/// Whether a handled signal is pending, without taking it: the caller's own way out takes it.
+public func takePendingSignalPeek() -> Bool {
+    var pending = sigset_t()
+    sigpending(&pending)
+    return handledSignals.contains { sigismember(&pending, $0) == 1 }
+}
+
 /// What a child is started with. Nil for a standard stream means /dev/null.
 struct SpawnSpec {
     var path: String
@@ -170,4 +177,26 @@ func stopChild(_ pid: pid_t) -> Bool {
         if sig == SIGKILL { kill(pid, SIGKILL) }
     }
     return false
+}
+
+/// Ends a child that leads its own process group, and the group with it, within a bounded
+/// time: TERM to the group, up to two seconds, KILL to the group, up to two seconds. The
+/// group is signalled as well as the child, so what the child started (a `find` of a scan)
+/// does not go on after it. Returns true when the child is gone (and reaped).
+func stopGroup(_ pid: pid_t) -> Bool {
+    kill(-pid, SIGTERM)
+    kill(pid, SIGTERM)
+    var reaped = false
+    for sig in [SIGKILL, 0] {
+        for _ in 0..<40 where !reaped {
+            var status: Int32 = 0
+            if waitpid(pid, &status, WNOHANG) == pid { reaped = true }
+            else { sleepMillis(50) }
+        }
+        if reaped { break }
+        if sig == SIGKILL { kill(-pid, SIGKILL); kill(pid, SIGKILL) }
+    }
+    // The leader is gone; whatever of its group is left gets KILL, which cannot be held off.
+    kill(-pid, SIGKILL)
+    return reaped
 }

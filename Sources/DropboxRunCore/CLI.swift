@@ -21,6 +21,10 @@ func usage() -> Int32 {
 public func dropboxRunMain(_ rawArgs: [[UInt8]]) -> Int32 {
     let args = rawArgs.map { String(decoding: $0, as: UTF8.self) }
     guard args.count >= 2 else { return usage() }
+    // What the tool creates is this user's alone, whatever umask it was started with: with a
+    // umask that takes the owner's own bits away, a folder just made could not be opened and
+    // a lock file just made could not be opened again. Nothing that exists is changed.
+    umask(0o077)
     switch args[1] {
     case "launch":
         var script: String?, iopolicy: String?, pause: Int?, osaWait: Int?
