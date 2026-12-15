@@ -2720,10 +2720,10 @@ assert_eq  "result under the run lock: no result printed" "" "$(cat "$T/stdout")
 assert_has "result under the run lock: says the run was removed meanwhile" "removed by another result" "$(cat "$T/stderr")"
 assert_lacks "result under the run lock: not reported as unfinished" "finished=no" "$(cat "$T/stdout")"
 teardown
-# Two results of one run at the same moment: each prints the whole result, says not
-# finished, or fails without output; one of them gets the result.
+# Two results of one run at the same moment: each prints the whole result, or exits 1
+# without output (never "not finished": the looks are under the run lock); one gets it.
 setup
-for round in 1 2 3 4 5; do
+for round in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   rm -rf "$(runs_dir)/test0001"
   finished_run
   /bin/bash "$SCRIPT" terminal-result test0001 >"$T/out1" 2>/dev/null & P1=$!
@@ -2732,19 +2732,16 @@ for round in 1 2 3 4 5; do
   wait "$P2"; r2=$?
   for k in 1 2; do
     eval "r=\$r$k"
-    if [ "$r" -eq 0 ] && [ "$(cat "$T/out$k")" = "$(printf 'started=yes\nfinished=no')" ]; then
-      # It looked while the other one was removing the run: the status was gone, the claim
-      # not yet. It says not finished, and prints no part of a result.
-      :
-    elif [ "$r" -eq 0 ]; then
+    if [ "$r" -eq 0 ]; then
       grep -q '^pass 1, file 1/1: b.pdf$' "$T/out$k" && grep -q '^exit_code=2$' "$T/out$k" || { echo "round $round reader $k: exit 0 without the whole result" >> "$T/partial"; }
     else
+      [ "$r" -eq 1 ] || echo "round $round reader $k: exit $r" >> "$T/partial"
       [ -s "$T/out$k" ] && echo "round $round reader $k: exit $r with output" >> "$T/partial"
     fi
   done
   grep -q '^finished=yes$' "$T/out1" "$T/out2" || echo "round $round: neither reader got the result" >> "$T/partial"
 done
-assert_eq "two results at once: no reader prints part of a result, and one gets it" "" "$(cat "$T/partial" 2>/dev/null)"
+assert_eq "two results at once: each prints the whole result or exits 1 without output, and one gets it" "" "$(cat "$T/partial" 2>/dev/null)"
 teardown
 
 # spec-example: dropbox-local-files / a claimed run whose pid cannot be written is refused
@@ -2983,6 +2980,49 @@ EOF
 else
   ok "digest and size: skipped (sandbox-exec cannot be used here)"
 fi
+teardown
+
+# spec-example: dropbox-local-files / without the tool a run is not sent to Finder
+# terminal-result and terminal-cancel have a run id: the run may still start or be reading.
+# Their exit 10 says not to download the same files in Finder; download-via-terminal's
+# exit 10 names the Finder route as before.
+setup
+plugin_copy
+mkfile a.pdf 1000 dataless
+for state in "no pin" "not installed" "other bytes"; do
+  case "$state" in
+    "no pin") end="Report this message"; launch_end="use the Finder route" ;;
+    "not installed")
+      printf 'good' > "$T/good"
+      printf 'version=1.0.0\nsha256=%s\n' "$(digest "$T/good")" > "$T/plugin/data/dropbox-run.pin"
+      end="Run install-tool, then ask again"; launch_end="run install-tool, or use the Finder route" ;;
+    "other bytes")
+      mkdir -p "$HOME/.local/share/mac-dropbox/bin"
+      printf 'other' > "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+      end="Run install-tool, then ask again"; launch_end="run install-tool, or use the Finder route" ;;
+  esac
+  for sub in terminal-result terminal-cancel; do
+    OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" "$sub" abcd1234 2>"$T/stderr")"; rc=$?
+    ERR="$(cat "$T/stderr")"
+    assert_eq    "no tool for a run, $state, $sub: exit status" 10 "$rc"
+    assert_has   "no tool for a run, $state, $sub: not Finder" "do not download the same files in Finder" "$ERR"
+    assert_lacks "no tool for a run, $state, $sub: no Finder route" "use the Finder route" "$ERR"
+    case "$ERR" in *"$end") ok "no tool for a run, $state, $sub: ends with the next step" ;; *) bad "no tool for a run, $state, $sub: ends with the next step" "[$ERR]" ;; esac
+    assert_eq    "no tool for a run, $state, $sub: nothing on stdout" "" "$OUT"
+  done
+  OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+  ERR="$(cat "$T/stderr")"
+  assert_eq    "no tool for a launch, $state: exit status" 10 "$rc"
+  case "$ERR" in *"$launch_end") ok "no tool for a launch, $state: names the Finder route as before" ;; *) bad "no tool for a launch, $state: names the Finder route as before" "[$ERR]" ;; esac
+  assert_lacks "no tool for a launch, $state: says nothing about a run" "this run cannot be read" "$ERR"
+done
+# An unusable DROPBOX_FIX_TOOL: the same split.
+ERR="$(DROPBOX_FIX_TOOL=dropbox-run /bin/bash "$PSCRIPT" terminal-result abcd1234 2>&1 >/dev/null)"; rc=$?
+assert_eq    "no tool for a run, unusable DROPBOX_FIX_TOOL: exit status" 10 "$rc"
+assert_has   "no tool for a run, unusable DROPBOX_FIX_TOOL: not Finder" "do not download the same files in Finder. Report this message" "$ERR"
+ERR="$(DROPBOX_FIX_TOOL=dropbox-run /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>&1 >/dev/null)"
+assert_has   "no tool for a launch, unusable DROPBOX_FIX_TOOL: the Finder route" "use the Finder route" "$ERR"
+assert_eq    "no tool: no Terminal call" 0 "$(terminal_calls)"
 teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

@@ -234,9 +234,10 @@ for code in "1 " "10 " "64 " "129、130 或 143 "; do
   assert_eq "exit codes: terminal-cancel has a row for $code" 1 "$(printf '%s\n' "$ctab" | grep -c "^| $code|")"
 done
 r10="$(printf '%s\n' "$rtab" | grep '^| 10 |')"
-for k in "不是 Finder 的情況" "不要同時在 Finder 下載" "install-tool" "同一個 run id"; do assert_has "exit codes: terminal-result's exit 10 row names $k" "$k" "$r10"; done
+for k in "不是 Finder 的情況" "不要同時在 Finder 下載" "install-tool" "同一個 run id" "Run install-tool, then ask again" "Report this message" "結尾只有兩種"; do assert_has "exit codes: terminal-result's exit 10 row names $k" "$k" "$r10"; done
 c10="$(printf '%s\n' "$ctab" | grep '^| 10 |')"
-for k in "不是 Finder 的情況" "install-tool"; do assert_has "exit codes: terminal-cancel's exit 10 row names $k" "$k" "$c10"; done
+for k in "不是 Finder 的情況" "install-tool" "Run install-tool, then ask again" "Report this message"; do assert_has "exit codes: terminal-cancel's exit 10 row names $k" "$k" "$c10"; done
+assert_lacks "exit codes: no result is said to report a run being removed as unfinished" "可能印一次" "$whole"
 assert_has "exit codes: a failed terminal-cancel does not go to Finder" "不走 Finder" "$(printf '%s\n' "$ctab" | grep '^| 1 |')"
 assert_has "exit codes: install-tool may be asked after any of the three" "terminal-cancel\` 結束碼 10" "$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh install-tool')"
 # spec-example: dropbox-use-skill / what can be read again after an incomplete removal

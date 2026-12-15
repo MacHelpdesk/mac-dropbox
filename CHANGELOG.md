@@ -42,6 +42,8 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
   - runner 佔住執行之後 `pid` 寫不進去時，照拒絕處理（結束碼 8，原因寫得進去就公布），不再留下永遠是「已開始」的執行。
   - 核對複本的資料夾去掉所有 ACL（從安裝資料夾繼承來的項目可能讓別的帳號在核對之後換檔）、必須是本人的而且是空的，複本以 noclobber 建立；讀安裝檔的背景程序在包裝結束時會被停掉，逾時後不再無上限地等它；複本的大小或 SHA-256 取不到是結束碼 1，量到太大或對不上才是結束碼 10。
   - `install-tool`：`curl` 在背景跑、加上 300 秒上限，包裝收到訊號立刻結束並停掉它；家目錄路徑含換行時不安裝；下載檔的 SHA-256 取不到時明講。
+  - `terminal-result` 對 `exit_code` 與 `claim` 的查看也放進執行目錄的鎖裡，查完再確認執行目錄還在：另一個 `terminal-result` 或 `terminal-cancel` 正在移除同一個 run 時，這一個等它做完，然後結束碼 1、不印任何結果，不會把刪到一半的執行報成還沒跑完。
+  - `terminal-result`、`terminal-cancel` 沒有核對過的工具時（結束碼 10），stderr 不再說改走 Finder：那次執行可能還會開始或正在讀檔，訊息改成不要在 Finder 下載同一批檔，結尾是「跑 `install-tool` 再問一次」或「回報這段訊息」。`download-via-terminal` 的訊息不變。
   - 文件不再把權限 777 的安裝資料夾寫成受保護：安裝資料夾與 plugin 同等信任，別的帳號寫得進去時不在防護範圍。
 - Swift tools 版本是 6.0；測試名稱不用反引號識別字。
 
@@ -59,12 +61,12 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 ### Skill
 
-- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被中斷（關視窗或 Ctrl-C）；驗證表多一列這一輪的修正與沒測到的部分。verify 第 3 輪：`terminal-result` 與 `terminal-cancel` 各有一張封閉的結束碼表（0、1、10、64、被中斷），其中結束碼 10（run id 發出之後工具不見了）不是 Finder 的情況；`download-via-terminal` 的表補上被中斷的一列，結束碼 10 分成「stderr 只說改走 Finder」（沒有指定工具，或 `DROPBOX_FIX_TOOL` 被設成不能用的值）與「stderr 說要跑 `install-tool`」兩種，退回 Finder 的第 5 種跟著改；說明清理沒做完時什麼情況可以再讀；複本準備不了從四種改成六種。
+- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被中斷（關視窗或 Ctrl-C）；驗證表多一列這一輪的修正與沒測到的部分。verify 第 3 輪：`terminal-result` 與 `terminal-cancel` 各有一張封閉的結束碼表（0、1、10、64、被中斷），其中結束碼 10（run id 發出之後工具不見了）不是 Finder 的情況；`terminal-result`、`terminal-cancel` 的結束碼 10 依 stderr 的結尾分兩種（跑 `install-tool` 再問一次／回報）；`download-via-terminal` 的表補上被中斷的一列，結束碼 10 分成「stderr 只說改走 Finder」（沒有指定工具，或 `DROPBOX_FIX_TOOL` 被設成不能用的值）與「stderr 說要跑 `install-tool`」兩種，退回 Finder 的第 5 種跟著改；說明清理沒做完時什麼情況可以再讀；複本準備不了從四種改成六種。
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_local.sh` 758 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 186 項、`swift test` 32 項。
-- verify 第 2、3 輪的修正都只在測試裡用替身驗過。只有 `swift test` 的：取不到執行目錄的鎖就什麼都不做、查不到不當成不存在（含 `claim`）、腳本送不進 `osascript` 算失敗。用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序：包裝在啟動工具前收到訊號、安裝目的地在檢查之後才變成資料夾、安裝檔在檢查之後才變成 FIFO。「PATH 上的 `osascript` 不會被執行」與「複本的大小或 SHA-256 取不到是結束碼 1」是在禁止執行 `/usr/bin/osascript`、`/usr/bin/stat`、`/usr/bin/shasum` 的 sandbox 底下驗的。沒涵蓋：工具被強制結束（KILL）時 `tool.XXXXXX` 留在安裝資料夾；launch 各個檢查點的訊號處理只測了「一開始就有訊號在等、鎖又被別人持有」一種；取不到執行目錄的鎖時 launch 印的訊息；視窗裡的程式剛公布結果就結束、`terminal-result` 剛好在兩次查看之間的情況；另一個 `terminal-result` 正在刪同一個執行目錄時來讀，可能印一次 `started=yes`、`finished=no`（下一次就找不到這個 run）；刪結果檔途中失敗。「讀取留下來仍持有鎖」的測試等 pid 寫完整、確認 process group 的列舉看得到讀取、其他持有者都結束而讀取還在，才測拒絕與放行。
+- 只在測試裡驗過：`tests/test_local.sh` 802 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 192 項、`swift test` 32 項。
+- verify 第 2、3 輪的修正都只在測試裡用替身驗過。只有 `swift test` 的：取不到執行目錄的鎖就什麼都不做、查不到不當成不存在（含 `claim`）、腳本送不進 `osascript` 算失敗。用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序：包裝在啟動工具前收到訊號、安裝目的地在檢查之後才變成資料夾、安裝檔在檢查之後才變成 FIFO。「PATH 上的 `osascript` 不會被執行」與「複本的大小或 SHA-256 取不到是結束碼 1」是在禁止執行 `/usr/bin/osascript`、`/usr/bin/stat`、`/usr/bin/shasum` 的 sandbox 底下驗的。沒涵蓋：工具被強制結束（KILL）時 `tool.XXXXXX` 留在安裝資料夾；launch 各個檢查點的訊號處理只測了「一開始就有訊號在等、鎖又被別人持有」一種；取不到執行目錄的鎖時 launch 印的訊息；視窗裡的程式剛公布結果就結束、`terminal-result` 剛好在兩次查看之間的情況；刪結果檔途中失敗。「讀取留下來仍持有鎖」的測試等 pid 寫完整、確認 process group 的列舉看得到讀取、其他持有者都結束而讀取還在，才測拒絕與放行。
 - hook 的判斷與提醒文字只在測試裡驗過（`tests/test_hooks.sh` 199 項）。兩則提醒改過的文字沒有在真的 Claude Code 重跑。
 - bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版在真的 Terminal 與 Dropbox 上未驗證。
 - 預建二進位的簽章、公證與 Release 還沒做，`dropbox-run.pin` 還不存在。
