@@ -59,15 +59,36 @@ public func result(_ id: String, wait: Int) -> Int32 {
         return 1
     }
     func finished() -> Lookup { lookupAt(d, "exit_code") }
+    // The exit status and the claim are looked at together, under the run lock that removal
+    // takes: a run that another result is removing is never seen half removed (its exit
+    // status gone, its claim still there) and reported as unfinished.
+    func look() -> (Lookup, Claim?)? { withRunLock(run) { (finished(), readClaimChecked(d)) } }
+    func cannotLock() -> Int32 {
+        warn("the run \(id) could not be locked for reading\(keep)")
+        return 1
+    }
     var waited = 0
     var done = false
+    var claim = Claim.none
     waiting: while true {
-        switch finished() {
+        guard let (fin, cl) = look() else { return cannotLock() }
+        switch fin {
         case .found: done = true; break waiting
         case .failed: return cannotCheck("the exit status")
         case .absent: break
         }
-        guard let claim = readClaimChecked(d) else { return cannotCheck("the claim") }
+        guard let c = cl else { return cannotCheck("the claim") }
+        claim = c
+        // A run whose folder is gone was removed (by another result, or by a cancel) before
+        // this look: there is nothing to report about it.
+        switch lookupAt(run.runs.fd.fd, run.id) {
+        case .found: break
+        case .absent:
+            warn(waited > 0 ? "run \(id) was removed while waiting for it"
+                 : "run \(id) was removed by another result or a cancel while this one was reading it")
+            return 1
+        case .failed: return cannotCheck("the folder")
+        }
         if waited >= wait || claim == .cancel { break }
         // One second, looking for a signal every 100 ms.
         for _ in 0..<10 {
@@ -75,18 +96,10 @@ public func result(_ id: String, wait: Int) -> Int32 {
             sleepMillis(100)
         }
         waited += 1
-        switch lookupAt(run.runs.fd.fd, run.id) {
-        case .found: break
-        case .absent:
-            warn("run \(id) was removed while waiting for it")
-            return 1
-        case .failed: return cannotCheck("the folder")
-        }
     }
     if let s = takePendingSignal() { return 128 + s }
     func emit(_ text: String) -> Bool { writeAll(1, Array(text.utf8)) }
     if !done {
-        guard let claim = readClaimChecked(d) else { return cannotCheck("the claim") }
         var text = ""
         switch claim {
         case .runner:

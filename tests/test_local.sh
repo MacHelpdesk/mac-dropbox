@@ -2695,15 +2695,17 @@ chflags nouappnd "$(runs_dir)"
 teardown
 
 # spec-example: dropbox-local-files / a finished run is read under the run lock
-# A process holds flock on the run folder, as a result that is removing the run does. A
-# second result must wait for it instead of reading; when the files are gone once the lock
-# is free, it says so and prints no result.
+# A process holds flock on the run folder, as a result that is removing the run does, and
+# removes the run as that result would. A second result must wait for it instead of
+# reading; once the lock is free the run is gone, and it says so and prints no result.
+# Its look at the exit status and the claim is under the same lock, so it never reports a
+# half-removed run as unfinished.
 setup
 finished_run
 rm -f "$T/locked"
 perl -MFcntl=:flock -e 'open(my $d, "<", $ARGV[0]) or die; flock($d, LOCK_EX) or die;
   open(my $r, ">", $ARGV[1]); close($r); sleep 3;
-  unlink("$ARGV[0]/messages", "$ARGV[0]/output", "$ARGV[0]/exit_code"); sleep 1' "$RUN" "$T/locked" &
+  system("/bin/rm", "-rf", $ARGV[0]); sleep 1' "$RUN" "$T/locked" &
 HP=$!
 n=0; while [ ! -e "$T/locked" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 /bin/bash "$SCRIPT" terminal-result test0001 >"$T/stdout" 2>"$T/stderr" &
@@ -2713,9 +2715,10 @@ assert_eq "result under the run lock: nothing printed while another holds the lo
 kill -0 "$RP2" 2>/dev/null && ok "result under the run lock: it waits" || bad "result under the run lock: it waits" "it has ended"
 wait "$RP2"; rc=$?
 wait "$HP" 2>/dev/null
-assert_eq  "result under the run lock: exit status once the files are gone" 1 "$rc"
+assert_eq  "result under the run lock: exit status once the run is gone" 1 "$rc"
 assert_eq  "result under the run lock: no result printed" "" "$(cat "$T/stdout")"
 assert_has "result under the run lock: says the run was removed meanwhile" "removed by another result" "$(cat "$T/stderr")"
+assert_lacks "result under the run lock: not reported as unfinished" "finished=no" "$(cat "$T/stdout")"
 teardown
 # Two results of one run at the same moment: each prints the whole result, says not
 # finished, or fails without output; one of them gets the result.

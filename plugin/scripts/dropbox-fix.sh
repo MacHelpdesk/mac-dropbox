@@ -842,29 +842,48 @@ sha256_of() { # file: prints the lowercase hex digest
 # install-tool, or the Finder route), which callers turn into exit 10; 2 when the pinned
 # tool is installed but its checked copy could not be prepared here (stderr says so: this is
 # neither a case for install-tool nor for the Finder route), which callers turn into exit 1.
+# Says why there is no tool to use and what to do next. For download-via-terminal the next
+# step is install-tool or the Finder route. For terminal-result and terminal-cancel
+# (TOOL_USE=run) it is not: the run has an id and may still start or be reading, so
+# downloading the same files in Finder is the one thing not to do.
+TOOL_USE=launch
+no_tool() { # what is wrong, install|none
+  if [ "$TOOL_USE" = run ]; then
+    if [ "$2" = install ]; then
+      echo "$1; this run cannot be read or cancelled without the tool, and it may still start or be reading: do not download the same files in Finder. Run install-tool, then ask again" >&2
+    else
+      echo "$1; this run cannot be read or cancelled without the tool, and it may still start or be reading: do not download the same files in Finder. Report this message" >&2
+    fi
+  elif [ "$2" = install ]; then
+    echo "$1; run install-tool, or use the Finder route" >&2
+  else
+    echo "$1; the Terminal route is not available here, use the Finder route" >&2
+  fi
+}
+
 find_tool() {
   local bin actual copy base
   if [ -n "${DROPBOX_FIX_TOOL+set}" ]; then
     case "$DROPBOX_FIX_TOOL" in
       /*) ;;
-      *) echo "DROPBOX_FIX_TOOL must be the absolute path of an executable file; the Terminal route is not available here, use the Finder route" >&2
+      *) no_tool "DROPBOX_FIX_TOOL must be the absolute path of an executable file" none
          return 1 ;;
     esac
     if [ -f "$DROPBOX_FIX_TOOL" ] && [ -x "$DROPBOX_FIX_TOOL" ]; then
       TOOL="$DROPBOX_FIX_TOOL"
       return 0
     fi
-    echo "DROPBOX_FIX_TOOL is not an executable file; the Terminal route is not available here, use the Finder route" >&2
+    no_tool "DROPBOX_FIX_TOOL is not an executable file" none
     return 1
   fi
   if ! read_pin; then
-    echo "this version of the plugin pins no dropbox-run tool; the Terminal route is not available here, use the Finder route" >&2
+    no_tool "this version of the plugin pins no dropbox-run tool" none
     return 1
   fi
   base="$HOME/.local/share/mac-dropbox"
   bin="$base/bin/dropbox-run-$PIN_VERSION"
   if [ ! -f "$bin" ] || [ -L "$bin" ]; then
-    echo "dropbox-run $PIN_VERSION is not installed; run install-tool, or use the Finder route" >&2
+    no_tool "dropbox-run $PIN_VERSION is not installed" install
     return 1
   fi
   TOOL_COPY_DIR="$(umask 077; mktemp -d "$base/tool.XXXXXX")" || {
@@ -898,7 +917,7 @@ find_tool() {
     # KILL, and no wait for it: a read stuck in the kernel must not hold this shell past
     # the limit. cleanup sends KILL once more on the way out.
     kill -9 "$COPY_PID" 2>/dev/null
-    echo "reading the installed dropbox-run did not finish within ${TOOL_READ_WAIT}s (it is not a regular file); run install-tool, or use the Finder route" >&2
+    no_tool "reading the installed dropbox-run did not finish within ${TOOL_READ_WAIT}s (it is not a regular file)" install
     return 1
   fi
   wait "$COPY_PID"; rrc=$?
@@ -917,7 +936,7 @@ find_tool() {
   esac
   if [ "$size" -gt "$TOOL_MAX_BYTES" ]; then
     rm -f "$copy"
-    echo "the installed dropbox-run is larger than ${TOOL_MAX_BYTES} bytes; it is not used. Run install-tool, or use the Finder route" >&2
+    no_tool "the installed dropbox-run is larger than ${TOOL_MAX_BYTES} bytes; it is not used" install
     return 1
   fi
   if ! actual="$(sha256_of "$copy")"; then
@@ -925,7 +944,7 @@ find_tool() {
     return 2
   fi
   if [ "$actual" != "$PIN_SHA" ]; then
-    echo "the installed dropbox-run does not match this plugin's pin; run install-tool, or use the Finder route" >&2
+    no_tool "the installed dropbox-run does not match this plugin's pin" install
     return 1
   fi
   /bin/chmod 500 "$copy" || {
@@ -1094,6 +1113,7 @@ check_run_id() {
 terminal_result() { # run id [seconds]
   [ -n "${1:-}" ] || usage
   check_run_id "$1"
+  TOOL_USE=run
   if [ "$#" -ge 2 ]; then
     is_seconds "$2" || { echo "SECONDS must be a whole number of 1 to 5 digits" >&2; usage; }
   fi
@@ -1107,6 +1127,7 @@ terminal_result() { # run id [seconds]
 terminal_cancel() { # run id
   [ -n "${1:-}" ] || usage
   check_run_id "$1"
+  TOOL_USE=run
   need_tool
   run_tool cancel "$1"
 }
