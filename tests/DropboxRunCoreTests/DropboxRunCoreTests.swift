@@ -31,6 +31,15 @@ final class TempFolder {
 
 func openDir(_ p: String) -> FD { FD(open(p, O_RDONLY | O_DIRECTORY)) }
 
+/// What a thread of its own found when it took the run lock with a signal waiting.
+final class LockProbe: @unchecked Sendable {
+    let run: Run
+    var sent = false
+    var ran = false
+    var interruptedBy: Int32? = nil
+    init(_ run: Run) { self.run = run }
+}
+
 enum AclEntryKind: Sendable { case deny, allow }
 
 // membership.h is not part of the Darwin module.
@@ -316,6 +325,47 @@ struct RunTests {
         // not "no such file".
         let long = String(repeating: "x", count: 2000)
         if case .failed = lookupAt(run.dir.fd, long) {} else { Issue.record("a failed lookup is not absent") }
+    }
+
+    // spec-example: dropbox-local-files / a signal that is waiting when the run lock is taken
+    @Test("a signal that is waiting when the run lock is taken runs nothing")
+    func aSignalWaitingWhenTheRunLockIsTakenRunsNothing() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        // A signal that is ignored is dropped even while it is held: the test process may have
+        // been started with TERM ignored.
+        let before = signal(SIGTERM, SIG_DFL)
+        defer { signal(SIGTERM, before) }
+        // On a thread of its own (a signal cannot be sent to a thread of the test runner's
+        // pool): TERM is held for that thread and sent to it alone, so it stays pending.
+        let probe = LockProbe(run)
+        var thread: pthread_t? = nil
+        let made = pthread_create(&thread, nil, { raw in
+            let p = Unmanaged<LockProbe>.fromOpaque(raw).takeRetainedValue()
+            var set = sigset_t()
+            sigemptyset(&set)
+            sigaddset(&set, SIGTERM)
+            pthread_sigmask(SIG_BLOCK, &set, nil)
+            p.sent = pthread_kill(pthread_self(), SIGTERM) == 0 && takePendingSignalPeek()
+            // The lock is free: the first try takes it. Before, the body then ran although
+            // the signal had arrived first.
+            if case .interrupted(let s) = withRunLock(p.run, waitMillis: 1000, { p.ran = true }) { p.interruptedBy = s }
+            _ = takePendingSignal()   // nothing is left pending when the thread ends
+            return nil
+        }, Unmanaged.passRetained(probe).toOpaque())
+        #expect(made == 0)
+        if let thread { pthread_join(thread, nil) }
+        #expect(probe.sent)
+        #expect(probe.interruptedBy == SIGTERM)
+        #expect(!probe.ran)
+        // The lock was given back, and without a signal the body runs.
+        let other = FD(open(run.path, O_RDONLY))
+        #expect(flock(other.fd, LOCK_EX | LOCK_NB) == 0)
+        flock(other.fd, LOCK_UN)
+        var ran = false
+        if case .done = withRunLock(run, waitMillis: 1000, { ran = true }) {} else { Issue.record("the lock was not taken") }
+        #expect(ran)
     }
 
     // spec-example: dropbox-local-files / the result is removed last
