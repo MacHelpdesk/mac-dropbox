@@ -318,6 +318,67 @@ struct RunTests {
         if case .failed = lookupAt(run.dir.fd, long) {} else { Issue.record("a failed lookup is not absent") }
     }
 
+    // spec-example: dropbox-local-files / the result is removed last
+    @Test("a removal that fails before the result files keeps the result, the claim and the marker")
+    func aRemovalThatFailsBeforeTheResultKeepsIt() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        #expect(createFileAt(run.dir.fd, runMarker, [], mode: 0o400))
+        for f in ["output", "messages", "exit_code", "path"] {
+            #expect(createFileAt(run.dir.fd, f, Array("x\n".utf8), mode: 0o600))
+        }
+        _ = makeClaim(run.dir.fd, "runner")
+        // A work folder that can be listed but not changed: everything passes the look, and
+        // removing what is in it fails. Before, the result files were already gone by then.
+        #expect(mkdirat(run.dir.fd, "work", 0o700) == 0)
+        let work = FD(openat(run.dir.fd, "work", O_RDONLY | O_DIRECTORY))
+        #expect(createFileAt(work.fd, "todo", [], mode: 0o600))
+        #expect(fchmod(work.fd, 0o500) == 0)
+        defer { fchmod(work.fd, 0o700) }
+        #expect(!removeRun(run))
+        for f in ["output", "messages", "exit_code", runMarker] { #expect(lstatAt(run.dir.fd, f) != nil) }
+        #expect(readClaim(run.dir.fd) == .runner)
+        // The run's other file went: only the result, the claim and the marker are promised.
+        #expect(lstatAt(run.dir.fd, "path") == nil)
+        #expect(fchmod(work.fd, 0o700) == 0)
+        #expect(removeRun(run))
+    }
+
+    // spec-example: dropbox-local-files / a runs folder that forbids removal keeps the whole run
+    @Test("a flag on the runs folder that forbids removing a run from it removes nothing")
+    func aFlagOnTheRunsFolderRemovesNothing() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        #expect(createFileAt(run.dir.fd, runMarker, [], mode: 0o400))
+        #expect(createFileAt(run.dir.fd, "output", Array("x".utf8), mode: 0o600))
+        _ = makeClaim(run.dir.fd, "cancel")
+        #expect(fchflags(runs.fd.fd, UInt32(UF_APPEND)) == 0)
+        defer { fchflags(runs.fd.fd, 0) }
+        // Before: the run's entries and its marker went, the folder stayed and was not found.
+        #expect(!removeRun(run))
+        #expect(lstatAt(run.dir.fd, "output") != nil)
+        #expect(lstatAt(run.dir.fd, runMarker) != nil)
+        #expect(readClaim(run.dir.fd) == .cancel)
+        #expect(fchflags(runs.fd.fd, 0) == 0)
+        #expect(removeRun(run))
+    }
+
+    // spec-example: dropbox-local-files / a claim that cannot be read is not a claim of another kind
+    @Test("a claim that cannot be looked up is unknown, not absent and not other")
+    func aClaimThatCannotBeLookedUpIsUnknown() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        #expect(readClaimChecked(run.dir.fd) == Claim.none)
+        _ = makeClaim(run.dir.fd, "runner")
+        #expect(readClaimChecked(run.dir.fd) == .runner)
+        // A descriptor that is not open: the lookup fails for a reason other than "no such file".
+        #expect(readClaimChecked(-1) == nil)
+        #expect(readClaim(-1) == .other)
+    }
+
     @Test("the lock reports its holder while held and is free after") func theLockReportsItsHolderWhileHeldAndIsFreeAfter() throws {
         let (tmp, runs) = try makeRuns()
         defer { withExtendedLifetime(tmp) {} }
@@ -444,6 +505,37 @@ struct ParseTests {
         #expect(stopReason(in: big) == "timeouts")
         #expect(stopReason(in: Array("xstopped=timeouts\n".utf8)) == nil)
         #expect(stopReason(in: Array("stopped=timeouts".utf8)) == "timeouts")
+    }
+
+    // spec-example: dropbox-local-files / a stop reason of any length is compared as bytes
+    @Test("a very long stop value is unknown and a known one is found whatever follows")
+    func aVeryLongStopValueIsUnknown() {
+        var big = Array("stopped=".utf8)
+        big += [UInt8](repeating: 120, count: 8 << 20)
+        big.append(10)
+        big += Array("stopped=timeouts\n".utf8)
+        #expect(stopReason(in: big) == "unknown")
+        #expect(stopReason(in: Array("stopped=timeoutsx\n".utf8)) == "unknown")
+        #expect(stopReason(in: Array("stopped=\u{FF}\u{FE}\n".unicodeScalars.map { UInt8($0.value) })) == "unknown")
+        for k in ["timeouts", "fast_failures", "fileproviderd_restarted", "read_not_stopped"] {
+            #expect(stopReason(in: Array("downloaded=0\nstopped=\(k)\nx\n".utf8)) == k)
+        }
+        #expect(parseExitCode(Array((String(repeating: "7", count: 5000) + "\n").utf8)) == String(repeating: "7", count: 5000))
+    }
+
+    // spec-example: dropbox-local-files / osascript is run by its full path
+    @Test("osascript is the system's unless an absolute path is given for tests")
+    func osascriptIsTheSystemsUnlessAnAbsolutePathIsGiven() {
+        let old = getenv("DROPBOX_FIX_OSASCRIPT").map { String(cString: $0) }
+        defer { if let old { setenv("DROPBOX_FIX_OSASCRIPT", old, 1) } else { unsetenv("DROPBOX_FIX_OSASCRIPT") } }
+        unsetenv("DROPBOX_FIX_OSASCRIPT")
+        #expect(osascriptPath() == "/usr/bin/osascript")
+        setenv("DROPBOX_FIX_OSASCRIPT", "osascript", 1)
+        #expect(osascriptPath() == "/usr/bin/osascript")
+        setenv("DROPBOX_FIX_OSASCRIPT", "", 1)
+        #expect(osascriptPath() == "/usr/bin/osascript")
+        setenv("DROPBOX_FIX_OSASCRIPT", "/tmp/stand-in", 1)
+        #expect(osascriptPath() == "/tmp/stand-in")
     }
 
     @Test("run ids and seconds") func runIdsAndSeconds() {
