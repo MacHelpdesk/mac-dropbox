@@ -115,6 +115,8 @@ PIN_FILE="$HERE/../data/dropbox-run.pin"
 TOOL=""
 TOOL_COPY_DIR=""
 INSTALL_TMP=""
+COPY_PID=""
+CURL_PID=""
 PAUSING=no
 # The installed dropbox-run is a few MB; anything larger than this is not it.
 TOOL_MAX_BYTES=$((64 * 1024 * 1024))
@@ -134,6 +136,8 @@ cleanup() {
   if [ -n "$DUMP_PID" ]; then kill "$DUMP_PID" 2>/dev/null; fi
   if [ -n "$READ_PID" ]; then kill -9 "$READ_PID" 2>/dev/null; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
+  if [ -n "$COPY_PID" ]; then kill -9 "$COPY_PID" 2>/dev/null; fi
+  if [ -n "$CURL_PID" ]; then kill "$CURL_PID" 2>/dev/null; fi
   if [ -n "$TOOL_COPY_DIR" ]; then rm -rf "$TOOL_COPY_DIR"; fi
   if [ -n "$INSTALL_TMP" ]; then rm -f "$INSTALL_TMP"; fi
 }
@@ -811,10 +815,15 @@ read_pin() {
   return 0
 }
 
+# shasum by its full path: a folder on PATH that another account can write to has no say in
+# the digest the pin is compared with. Returns 1 when the digest could not be taken, which
+# is not the same as a digest that differs.
 sha256_of() { # file: prints the lowercase hex digest
   local out
-  out="$(shasum -a 256 "$1" 2>/dev/null)" || return 1
-  printf '%s\n' "${out%% *}"
+  out="$(/usr/bin/shasum -a 256 "$1" 2>/dev/null)" || return 1
+  out="${out%% *}"
+  [ "${#out}" -eq 64 ] || return 1
+  printf '%s\n' "$out"
 }
 
 # Sets TOOL to the dropbox-run to use, or says why there is none. Only two sources:
@@ -860,8 +869,13 @@ find_tool() {
     TOOL_COPY_DIR=""
     echo "dropbox-run $PIN_VERSION is installed, but a private folder for its checked copy could not be created under $base; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
     return 2; }
-  if [ ! -O "$TOOL_COPY_DIR" ] || [ -L "$TOOL_COPY_DIR" ]; then
-    echo "dropbox-run $PIN_VERSION is installed, but the private folder for its checked copy is not this user's; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
+  # The new folder may have inherited ACL entries from the folder it was made in, and an
+  # inherited entry could let another account put a file here or take one away after the
+  # check. Every ACL entry is removed (chmod -N), and the folder must be this user's and
+  # empty before the copy is made in it.
+  if ! /bin/chmod -N "$TOOL_COPY_DIR" 2>/dev/null || [ ! -O "$TOOL_COPY_DIR" ] || [ -L "$TOOL_COPY_DIR" ] \
+     || [ -n "$(/bin/ls -A "$TOOL_COPY_DIR" 2>/dev/null || echo x)" ]; then
+    echo "dropbox-run $PIN_VERSION is installed, but the private folder for its checked copy could not be made this user's alone; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
     return 2
   fi
   copy="$TOOL_COPY_DIR/dropbox-run"
@@ -869,30 +883,45 @@ find_tool() {
   # file swapped in between is caught by the SHA-256 of the copy. What the read itself must
   # not do is hang (a FIFO) or fill the disk (a huge file): it reads at most one byte more
   # than TOOL_MAX_BYTES, runs in the background and is stopped after TOOL_READ_WAIT seconds.
-  ( umask 077; exec /usr/bin/head -c "$((TOOL_MAX_BYTES + 1))" -- "$bin" > "$copy" ) 2>/dev/null &
-  local rpid=$! waited=0 rrc
-  while kill -0 "$rpid" 2>/dev/null && [ "$waited" -lt "$((TOOL_READ_WAIT * 5))" ]; do
+  # The copy is created with noclobber, so it is a new file of this user. COPY_PID is known
+  # to cleanup: a wrapper that ends while the read is blocked takes the read with it.
+  ( umask 077; set -C; exec /usr/bin/head -c "$((TOOL_MAX_BYTES + 1))" -- "$bin" > "$copy" ) 2>/dev/null &
+  COPY_PID=$!
+  local waited=0 rrc size
+  while kill -0 "$COPY_PID" 2>/dev/null && [ "$waited" -lt "$((TOOL_READ_WAIT * 5))" ]; do
     sleep 0.2
     waited=$((waited + 1))
   done
-  if kill -0 "$rpid" 2>/dev/null; then
-    kill -9 "$rpid" 2>/dev/null
-    wait "$rpid" 2>/dev/null
+  if kill -0 "$COPY_PID" 2>/dev/null; then
+    # KILL, and no wait for it: a read stuck in the kernel must not hold this shell past
+    # the limit. cleanup sends KILL once more on the way out.
+    kill -9 "$COPY_PID" 2>/dev/null
     echo "reading the installed dropbox-run did not finish within ${TOOL_READ_WAIT}s (it is not a regular file); run install-tool, or use the Finder route" >&2
     return 1
   fi
-  wait "$rpid"; rrc=$?
+  wait "$COPY_PID"; rrc=$?
+  COPY_PID=""
   if [ "$rrc" -ne 0 ]; then
     echo "dropbox-run $PIN_VERSION is installed, but it could not be read into its checked copy; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
     return 2
   fi
-  if [ "$(/usr/bin/stat -f %z "$copy" 2>/dev/null || echo x)" = x ] \
-     || [ "$(/usr/bin/stat -f %z "$copy")" -gt "$TOOL_MAX_BYTES" ]; then
+  # A size or a digest that could not be taken is not a size that is too large or a digest
+  # that differs: only what was measured sends Claude to install-tool or to Finder.
+  size="$(/usr/bin/stat -f %z "$copy" 2>/dev/null)" || size=""
+  case "$size" in
+    ''|*[!0123456789]*)
+      echo "dropbox-run $PIN_VERSION is installed, but the size of its checked copy could not be read; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
+      return 2 ;;
+  esac
+  if [ "$size" -gt "$TOOL_MAX_BYTES" ]; then
     rm -f "$copy"
     echo "the installed dropbox-run is larger than ${TOOL_MAX_BYTES} bytes; it is not used. Run install-tool, or use the Finder route" >&2
     return 1
   fi
-  actual="$(sha256_of "$copy")" || actual=""
+  if ! actual="$(sha256_of "$copy")"; then
+    echo "dropbox-run $PIN_VERSION is installed, but the SHA-256 of its checked copy could not be taken; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
+    return 2
+  fi
   if [ "$actual" != "$PIN_SHA" ]; then
     echo "the installed dropbox-run does not match this plugin's pin; run install-tool, or use the Finder route" >&2
     return 1
@@ -915,56 +944,26 @@ need_tool() {
   esac
 }
 
-# Runs the tool and exits with its status. Not exec: the private copy of an installed tool
-# is removed on exit (cleanup). INT, TERM and HUP that reach this shell are passed on to the
-# tool, which handles them itself, and the shell waits until the tool has ended. The traps
-# are set before the tool is started: a signal that arrives before its pid is known is kept
-# and sent as soon as it is, so there is no moment in which the shell would end on its own
-# and leave a tool that was never told. A signal this shell was started ignoring (as INT is
-# for a command a shell runs in the background) never reaches it and is not passed on: that
-# is the caller's setting.
-#
-# A signal is sent to the tool only once the child is the tool. Right after the fork the
-# child is still a copy of this shell with this shell's traps: bash 3.2 does not hold
-# signals back across a fork, so a signal sent in that moment runs the copied handler in the
-# child, which then starts the tool, and the tool is never told (measured on macOS 27.3:
-# lost more often than not). tool_is_running waits, for at most a second, until the child's
-# command line is no longer this shell's own.
-TOOL_PID=""
-TOOL_SIGNAL=""
-TOOL_RUNNING=no
-tool_is_running() {
-  local me n=0
-  [ "$TOOL_RUNNING" = yes ] && return 0
-  me="$(/bin/ps -o command= -p "$$" 2>/dev/null)"
-  while [ "$n" -lt 20 ] && [ -n "$me" ] && [ "$(/bin/ps -o command= -p "$TOOL_PID" 2>/dev/null)" = "$me" ]; do
-    sleep 0.05
-    n=$((n + 1))
-  done
-  TOOL_RUNNING=yes
-}
-pass_on() { # signal name
-  if [ -n "$TOOL_PID" ]; then
-    tool_is_running
-    kill "-$1" "$TOOL_PID" 2>/dev/null
-  else
-    TOOL_SIGNAL="$1"
-  fi
-}
+# Replaces this shell with the tool (exec), so INT, TERM and HUP reach the tool itself and
+# its exit status is the subcommand's: nothing is passed on and nothing is waited for. A
+# shell that stays to pass signals on cannot tell when its child has become the tool (bash
+# 3.2 does not hold signals back across a fork; measured on macOS 27.3: a signal sent right
+# after the fork was lost more often than not), so it does not stay. The private copy of an
+# installed tool is removed by the tool when it ends (DROPBOX_FIX_TOOL_COPY_DIR tells it
+# which folder); a tool that is killed leaves that folder behind.
 run_tool() {
-  local rc
-  trap 'pass_on INT' INT
-  trap 'pass_on TERM' TERM
-  trap 'pass_on HUP' HUP
-  "$TOOL" "$@" &
-  TOOL_PID=$!
-  if [ -n "$TOOL_SIGNAL" ]; then pass_on "$TOOL_SIGNAL"; fi
-  while :; do
-    wait "$TOOL_PID"
-    rc=$?
-    kill -0 "$TOOL_PID" 2>/dev/null || break
-  done
-  exit "$rc"
+  local copy="$TOOL_COPY_DIR"
+  TOOL_COPY_DIR=""
+  cleanup
+  trap - EXIT INT TERM HUP
+  if [ -n "$copy" ]; then
+    DROPBOX_FIX_TOOL_COPY_DIR="$copy" exec "$TOOL" "$@"
+    rm -rf "$copy"
+  else
+    exec "$TOOL" "$@"
+  fi
+  echo "could not start dropbox-run" >&2
+  exit 1
 }
 
 # rename(2) through JXA: unlike mv, it never moves the file into a folder that stands at the
@@ -983,16 +982,31 @@ install_tool() {
   fi
   dir="$HOME/.local/share/mac-dropbox/bin"
   dest="$dir/dropbox-run-$PIN_VERSION"
+  # installed=<path> is one line of the result: a home folder whose name holds a line break
+  # cannot be reported that way.
+  case "$dest" in *$'\n'*|*$'\r'*)
+    echo "the home folder's path holds a line break; nothing was installed" >&2; exit 1 ;;
+  esac
   ( umask 077; /bin/mkdir -p -- "$dir" ) || { echo "could not create $dir" >&2; exit 1; }
   # INSTALL_TMP is removed by cleanup on every way out, a signal during the download
   # included; it is cleared once the file has its final name.
   INSTALL_TMP="$(mktemp "$dir/.dropbox-run.XXXXXX")" || { INSTALL_TMP=""; echo "could not create a file in $dir" >&2; exit 1; }
   url="https://github.com/MacHelpdesk/mac-dropbox/releases/download/v$PIN_VERSION/dropbox-run"
-  if ! curl -fsSL --proto '=https' -o "$INSTALL_TMP" "$url"; then
+  # In the background and waited for: a signal to this shell is handled at once (bash holds
+  # a trap back while a foreground command runs), and cleanup stops curl and removes the
+  # partial file. --max-time bounds a transfer that stalls.
+  curl -fsSL --proto '=https' --max-time 300 -o "$INSTALL_TMP" "$url" &
+  CURL_PID=$!
+  if ! wait "$CURL_PID"; then
+    CURL_PID=""
     echo "could not download $url" >&2
     exit 1
   fi
-  actual="$(sha256_of "$INSTALL_TMP")" || actual=""
+  CURL_PID=""
+  if ! actual="$(sha256_of "$INSTALL_TMP")"; then
+    echo "the SHA-256 of the downloaded dropbox-run could not be taken; nothing was installed" >&2
+    exit 1
+  fi
   if [ "$actual" != "$PIN_SHA" ]; then
     echo "the downloaded dropbox-run does not match this plugin's pin; nothing was installed" >&2
     exit 1

@@ -9,4 +9,8 @@ for i in 0..<Int(CommandLine.argc) {
         raw.append([])
     }
 }
-exit(dropboxRunMain(raw))
+let code = dropboxRunMain(raw)
+// dropbox-fix.sh starts this tool with exec from a private, checked copy: the tool removes
+// that copy when it ends, because no shell is left to do it.
+removeOwnCopy()
+exit(code)

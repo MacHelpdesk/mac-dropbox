@@ -8,16 +8,19 @@ let knownStops: Set<String> = ["timeouts", "fast_failures", "fileproviderd_resta
 /// file names in its output have control characters replaced, so a file name cannot make one.
 public func stopReason(in output: [UInt8]) -> String? {
     // Walks the bytes once and looks only at the starts of lines: no copy of the output and
-    // no list of its lines is made, however large it is.
+    // no list of its lines is made, however large it is. The value is compared as bytes
+    // with the known reasons, so a value of any length is never decoded.
     let key = Array("stopped=".utf8)
+    let known = knownStops.map { Array($0.utf8) }
     var start = 0
     let n = output.count
     while start < n {
         var end = start
         while end < n && output[end] != 10 { end += 1 }
         if end - start >= key.count && output[start..<(start + key.count)].elementsEqual(key) {
-            let v = String(decoding: output[(start + key.count)..<end], as: UTF8.self)
-            return knownStops.contains(v) ? v : "unknown"
+            let value = output[(start + key.count)..<end]
+            for k in known where value.elementsEqual(k) { return String(decoding: k, as: UTF8.self) }
+            return "unknown"
         }
         start = end + 1
     }
@@ -26,7 +29,7 @@ public func stopReason(in output: [UInt8]) -> String? {
 
 /// An exit status file: one or more digits, optionally followed by newlines. The digits are
 /// returned as they are written: the status is printed, never used as a number, so it has no
-/// limit on its length other than that of the file read.
+/// limit on its length.
 public func parseExitCode(_ bytes: [UInt8]) -> String? {
     var b = bytes[...]
     while b.last == 10 { b = b.dropLast() }
@@ -34,12 +37,13 @@ public func parseExitCode(_ bytes: [UInt8]) -> String? {
     return String(decoding: b, as: UTF8.self)
 }
 
-/// The largest exit status file that is read: far above any status, small enough to hold.
-let exitCodeFileLimit = 4096
+
 
 /// `result ID [SECONDS]`.
 public func result(_ id: String, wait: Int) -> Int32 {
-    signal(SIGPIPE, SIG_IGN)
+    // Signals are looked for at fixed points; one that the caller's shell left ignored is
+    // set back, so that Ctrl-C ends a wait.
+    blockHandledSignals(resetIgnored: true)
     ensureStandardDescriptors()
     let run: Run
     do { run = try locateRun(id) } catch let e as ToolError {
@@ -54,16 +58,22 @@ public func result(_ id: String, wait: Int) -> Int32 {
         warn("cannot check \(name) of run \(id)\(keep)")
         return 1
     }
+    func finished() -> Lookup { lookupAt(d, "exit_code") }
     var waited = 0
-    var status: stat? = nil
+    var done = false
     waiting: while true {
-        switch lookupAt(d, "exit_code") {
-        case .found(let st): status = st; break waiting
+        switch finished() {
+        case .found: done = true; break waiting
         case .failed: return cannotCheck("the exit status")
         case .absent: break
         }
-        if waited >= wait || readClaim(d) == .cancel { break }
-        sleep(1)
+        guard let claim = readClaimChecked(d) else { return cannotCheck("the claim") }
+        if waited >= wait || claim == .cancel { break }
+        // One second, looking for a signal every 100 ms.
+        for _ in 0..<10 {
+            if let s = takePendingSignal() { return 128 + s }
+            sleepMillis(100)
+        }
         waited += 1
         switch lookupAt(run.runs.fd.fd, run.id) {
         case .found: break
@@ -73,58 +83,94 @@ public func result(_ id: String, wait: Int) -> Int32 {
         case .failed: return cannotCheck("the folder")
         }
     }
+    if let s = takePendingSignal() { return 128 + s }
     func emit(_ text: String) -> Bool { writeAll(1, Array(text.utf8)) }
-    guard let st = status else {
+    if !done {
+        guard let claim = readClaimChecked(d) else { return cannotCheck("the claim") }
         var text = ""
-        switch readClaim(d) {
+        switch claim {
         case .runner:
-            text += "started=yes\n"
+            var gone = false
             if let p = readFileAt(d, "pid", limit: 32), let pid = parsePID(p),
                kill(pid, 0) != 0, errno == ESRCH {
-                text += "interrupted=yes\n"
-                warn("the runner of run \(id) is no longer running; the system releases the lock when the reads it started end")
+                gone = true
+            }
+            // A runner publishes its exit status and then ends: one that is gone may have
+            // finished between the look above and this one. A finished run is reported as
+            // finished, never as interrupted.
+            if gone {
+                switch finished() {
+                case .found: done = true
+                case .failed: return cannotCheck("the exit status")
+                case .absent: break
+                }
+            }
+            if !done {
+                text += "started=yes\n"
+                if gone {
+                    text += "interrupted=yes\n"
+                    warn("the runner of run \(id) is no longer running; the system releases the lock when the reads it started end")
+                }
             }
         case .cancel: text += "started=no\ncancelled=yes\n"
         default: text += "started=no\n"
         }
-        text += "finished=no\n"
-        return emit(text) ? 0 : 1
-    }
-    guard isReg(st) else {
-        warn("the exit status of run \(id) is not a regular file\(keep)")
-        return 1
-    }
-    guard let codeBytes = readFileAt(d, "exit_code", limit: exitCodeFileLimit) else {
-        warn("cannot read the exit status of run \(id)\(keep)")
-        return 1
-    }
-    guard let code = parseExitCode(codeBytes) else {
-        warn("the exit status of run \(id) is not a number\(keep)")
-        return 1
-    }
-    let output: [UInt8]
-    switch lookupAt(d, "output") {
-    case .failed: return cannotCheck("the output")
-    case .absent:
-        warn("the output of run \(id) is missing\(keep)")
-        return 1
-    case .found(let ost):
-        guard isReg(ost), let o = readFileAt(d, "output", limit: Int.max) else {
-            warn("the output of run \(id) is not a regular file or cannot be read\(keep)")
-            return 1
+        if !done {
+            text += "finished=no\n"
+            return emit(text) ? 0 : 1
         }
-        output = o
     }
-    var messages: [UInt8] = []
-    switch lookupAt(d, "messages") {
-    case .failed: return cannotCheck("the messages")
-    case .absent: break
-    case .found(let mst):
-        guard isReg(mst), let m = readFileAt(d, "messages", limit: Int.max) else {
-            warn("the messages of run \(id) are not a regular file or cannot be read\(keep)")
-            return 1
+    // The three files of a finished run are read under the run lock, the lock removal takes:
+    // another result of the same run cannot remove one of them between two of these reads.
+    enum Snapshot {
+        case ok(String, [UInt8], [UInt8])
+        case bad(String)
+    }
+    let snap: Snapshot? = withRunLock(run) { () -> Snapshot in
+        switch lookupAt(d, "exit_code") {
+        case .failed: return .bad("cannot check the exit status of run \(id)")
+        case .absent: return .bad("run \(id) was removed by another result while this one was reading it")
+        case .found(let st):
+            guard isReg(st) else { return .bad("the exit status of run \(id) is not a regular file") }
         }
-        messages = m
+        guard let codeBytes = readFileAt(d, "exit_code", limit: Int.max) else {
+            return .bad("cannot read the exit status of run \(id)")
+        }
+        guard let code = parseExitCode(codeBytes) else {
+            return .bad("the exit status of run \(id) is not a number")
+        }
+        let output: [UInt8]
+        switch lookupAt(d, "output") {
+        case .failed: return .bad("cannot check the output of run \(id)")
+        case .absent: return .bad("the output of run \(id) is missing")
+        case .found(let ost):
+            guard isReg(ost), let o = readFileAt(d, "output", limit: Int.max) else {
+                return .bad("the output of run \(id) is not a regular file or cannot be read")
+            }
+            output = o
+        }
+        var messages: [UInt8] = []
+        switch lookupAt(d, "messages") {
+        case .failed: return .bad("cannot check the messages of run \(id)")
+        case .absent: break
+        case .found(let mst):
+            guard isReg(mst), let m = readFileAt(d, "messages", limit: Int.max) else {
+                return .bad("the messages of run \(id) are not a regular file or cannot be read")
+            }
+            messages = m
+        }
+        return .ok(code, output, messages)
+    }
+    let code: String, output: [UInt8], messages: [UInt8]
+    switch snap {
+    case nil:
+        warn("the run \(id) could not be locked for reading\(keep)")
+        return 1
+    case .bad(let why)?:
+        warn(why + keep)
+        return 1
+    case .ok(let c, let o, let m)?:
+        (code, output, messages) = (c, o, m)
     }
     // Both files were read to their end before anything is printed. They are written piece
     // by piece: joining them would hold every byte of a large result twice.
@@ -146,7 +192,8 @@ public func result(_ id: String, wait: Int) -> Int32 {
 
 /// `cancel ID`.
 public func cancel(_ id: String) -> Int32 {
-    signal(SIGPIPE, SIG_IGN)
+    // Blocked for the whole of it: a cancel is short and is never left half done.
+    blockHandledSignals(resetIgnored: true)
     ensureStandardDescriptors()
     let run: Run
     do { run = try locateRun(id) } catch let e as ToolError {

@@ -181,6 +181,24 @@ public func parsePID(_ bytes: [UInt8]) -> pid_t? {
     return pid_t(n)
 }
 
+/// Removes the private copy this tool was started from, when DROPBOX_FIX_TOOL_COPY_DIR
+/// names the folder that holds this very executable and that folder is a `tool.` folder.
+/// Anything else is left alone. A tool that is killed leaves its copy behind.
+public func removeOwnCopy() {
+    guard let d = getenv("DROPBOX_FIX_TOOL_COPY_DIR").map({ String(cString: $0) }), d.hasPrefix("/"),
+          let name = d.split(separator: "/").last, name.hasPrefix("tool."),
+          let realDir = realpath(d, nil) else { return }
+    let dir = String(cString: realDir)
+    free(realDir)
+    guard let me = selfExecutable(), me == dir + "/dropbox-run" else { return }
+    let fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { return }
+    let h = FD(fd)
+    guard let st = fstatOf(h.fd), st.st_uid == getuid() else { return }
+    unlinkat(h.fd, "dropbox-run", 0)
+    rmdir(dir)
+}
+
 /// 8 ASCII letters or digits.
 public func isRunID(_ s: String) -> Bool {
     s.utf8.count == 8 && s.utf8.allSatisfy { c in

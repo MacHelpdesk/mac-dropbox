@@ -47,20 +47,21 @@ public func runner(_ folder: String) -> Int32 {
     let id = String(folder.split(separator: "/").last ?? "")
     let runsFolder = OpenFolder(fd: runsFD, path: "the runs folder")
     let runHandle = Run(runs: runsFolder, id: id, dir: dir)
-    let claimed: Int32?? = withRunLock(runHandle) { () -> Int32? in
-        guard let m = lstatAt(dir.fd, runMarker), isReg(m) else { return 0 }
-        if readClaim(dir.fd) != .none { return 0 }
-        if symlinkat("runner", dir.fd, "claim") != 0 { return 0 }
-        if readClaim(dir.fd) != .runner { return 0 }
-        guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else { return 8 }
-        return nil
+    enum ClaimOutcome { case notMine, noPid, mine }
+    let claimed: ClaimOutcome? = withRunLock(runHandle) { () -> ClaimOutcome in
+        guard let m = lstatAt(dir.fd, runMarker), isReg(m) else { return .notMine }
+        if readClaim(dir.fd) != .none { return .notMine }
+        if symlinkat("runner", dir.fd, "claim") != 0 { return .notMine }
+        if readClaim(dir.fd) != .runner { return .notMine }
+        guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else { return .noPid }
+        return .mine
     }
     // Without the run lock nothing is claimed or written: a cancel could be removing the run.
     guard let outcome = claimed else {
         warn("cannot lock the run folder; nothing was written and no file is read")
         return 8
     }
-    if let code = outcome { return code }
+    if outcome == .notMine { return 0 }
 
     func publish(_ code: Int32) {
         _ = replaceFileAt(dir.fd, "exit_code", Array("\(code)\n".utf8))
@@ -74,6 +75,10 @@ public func runner(_ folder: String) -> Int32 {
         }
         return code
     }
+
+    // A run that is claimed but whose pid could not be written is refused like any other:
+    // with a result when one can be written, so that it is not left as started for ever.
+    if outcome == .noPid { return refuse(8, "could not record the runner's process id") }
 
     let lock: FD
     do { lock = try openLock(runsFolder, inheritable: true) } catch let e as ToolError {

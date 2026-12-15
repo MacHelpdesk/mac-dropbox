@@ -77,9 +77,14 @@ public func launch(_ o: LaunchOptions) -> Int32 {
         return e.code
     } catch { return 1 }
     // From here until Terminal is asked, every way out removes the run.
+    // A signal that is waiting decides the exit code on every one of these ways out.
     func giveUp(_ code: Int32, _ message: String? = nil) -> Int32 {
-        if let message { warn(message) }
         removeUnderLock(run)
+        if let s = takePendingSignal() {
+            warn("interrupted; the run was removed")
+            return 128 + s
+        }
+        if let message { warn(message) }
         return code
     }
     guard let me = selfExecutable() else { return giveUp(1, "cannot find the dropbox-run executable to copy; Terminal was not asked") }
@@ -115,6 +120,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     case .proceed: break
     case .nothingOnline:
         removeUnderLock(run)
+        if let s = takePendingSignal() { return 128 + s }
         return writeAll(1, Array("online_only=0\n".utf8)) ? 0 : 1
     case .stop(let code, let message): return giveUp(code, message)
     }
@@ -131,6 +137,14 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     } catch let e as ToolError { return giveUp(e.code, e.message) } catch { return giveUp(1) }
     if let s = takePendingSignal() { return giveUp(128 + s, "interrupted; the run was removed") }
     return askTerminal(run, o)
+}
+
+/// osascript by its full path: a folder on PATH that another account can write to has no
+/// say in what asks Terminal. DROPBOX_FIX_OSASCRIPT, set by the same user, replaces it in
+/// tests, as it does for the hooks.
+func osascriptPath() -> String {
+    if let p = getenv("DROPBOX_FIX_OSASCRIPT").map({ String(cString: $0) }), p.hasPrefix("/") { return p }
+    return "/usr/bin/osascript"
 }
 
 /// Removes a run under its run lock; says so when the lock cannot be taken (the run stays).
@@ -183,9 +197,17 @@ func preflight(_ run: Run, _ o: LaunchOptions) -> PreflightResult {
     var out: [UInt8] = []
     var buf = [UInt8](repeating: 0, count: 4096)
     var status: Int32? = nil
+    // More than this is not the one line the scan prints: the group is stopped at once and
+    // nothing more is read from it, here and after the scan has ended.
+    let limit = 4096
+    func tooMuch() -> PreflightResult {
+        _ = stopGroup(pid)
+        if let s = takePendingSignal() { return .stop(128 + s, "interrupted; the run was removed") }
+        return .stop(1, "the scan printed more than expected; Terminal was not asked")
+    }
     while status == nil {
         let n = buf.withUnsafeMutableBytes { read(readEnd.fd, $0.baseAddress!, $0.count) }
-        if n > 0 { out.append(contentsOf: buf[0..<n]); if out.count > 4096 { break } ; continue }
+        if n > 0 { out.append(contentsOf: buf[0..<n]); if out.count > limit { return tooMuch() } ; continue }
         var st: Int32 = 0
         if waitpid(pid, &st, WNOHANG) == pid { status = decodeStatus(st); break }
         if let s = takePendingSignal() {
@@ -198,12 +220,9 @@ func preflight(_ run: Run, _ o: LaunchOptions) -> PreflightResult {
         let n = buf.withUnsafeMutableBytes { read(readEnd.fd, $0.baseAddress!, $0.count) }
         if n <= 0 { break }
         out.append(contentsOf: buf[0..<n])
+        if out.count > limit { return tooMuch() }
     }
-    guard let code = status else {
-        _ = stopGroup(pid)
-        if let s = takePendingSignal() { return .stop(128 + s, "interrupted; the run was removed") }
-        return .stop(1, "the scan printed more than expected; Terminal was not asked")
-    }
+    guard let code = status else { return tooMuch() }
     // A signal that arrived while the scan was ending is handled, not lost.
     if let s = takePendingSignal() { return .stop(128 + s, "interrupted; the run was removed") }
     if code != 0 { return .stop(code, nil) }
@@ -241,14 +260,21 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
     if takePendingSignalPeek() { return notAsked(1, nil) }
     let pid: pid_t
     do {
-        pid = try spawn(SpawnSpec(path: "osascript", argv: ["osascript", "-", run.path + "/dropbox-run", run.path],
-                                  searchPath: true, stdin: readEnd!.fd, stderr: osaErr.fd))
+        pid = try spawn(SpawnSpec(path: osascriptPath(), argv: ["osascript", "-", run.path + "/dropbox-run", run.path],
+                                  stdin: readEnd!.fd, stderr: osaErr.fd))
     } catch let e as ToolError {
         return notAsked(6, "\(e.message); Terminal was not asked")
     } catch { return notAsked(6, nil) }
     // From here the Apple event may be on its way: the run is cancelled when it can be,
     // and its id is printed otherwise.
     // A script that did not reach osascript is a failed hand-off even when osascript exits 0.
+    // A signal that arrived while osascript was being started: it has no script yet, so
+    // stopping it now asks Terminal for nothing.
+    if takePendingSignalPeek() {
+        readEnd = nil
+        writeEnd = nil
+        if stopChild(pid) { return notAsked(1, nil) }
+    }
     let sent = handScript(Array(launchAppleScript.utf8), readEnd: &readEnd, writeEnd: &writeEnd)
     var outcome = waitChild(pid, timeout: o.osaWait)
     // Only a child that waitChild left running (a signal arrived first) still needs stopping.
@@ -279,8 +305,12 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
         // stopChild only on a child that has not been reaped: waitChild returns .signal
         // before reaping, and the other paths above have already reaped or stopped it.
         if needsStop { _ = stopChild(pid) }
-        if cancelAndRemove(run) == .cancel {
+        let claim = cancelAndRemove(run)
+        if claim == .cancel {
             warn("interrupted while asking Terminal; the run was cancelled")
+        } else if claim == nil {
+            _ = printRunID(run.id)
+            warn("interrupted while asking Terminal; the run could not be locked and was left as it is: read it with terminal-result, cancel it with terminal-cancel")
         } else {
             _ = printRunID(run.id)
             warn("interrupted while asking Terminal; the run may have started: read it with terminal-result")
@@ -292,11 +322,16 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
         let text = (readFileAt(run.dir.fd, "osa.err", limit: 1 << 20) ?? []).prefix(300)
         let reason = code == 70 && !sent ? "the script could not be sent to osascript"
             : String(decoding: text.map { $0 == 10 ? 32 : $0 }, as: UTF8.self)
-        // nil (the run lock could not be taken) leaves the run as it is: its id is printed.
-        let claim = cancelAndRemove(run) ?? .other
+        let locked = cancelAndRemove(run)
         // A signal that arrived while the error was being handled decides the exit code; what
         // was done to the run is said all the same.
         let interrupted = takePendingSignal()
+        // The run lock could not be taken: the claim was not looked at and the run is as it was.
+        guard let claim = locked else {
+            warn("osascript reported an error (exit \(code)): \(reason); the run could not be locked and was left as it is: read it with terminal-result, cancel it with terminal-cancel")
+            let printed = printRunID(run.id)
+            return interrupted.map { 128 + $0 } ?? printed ?? 6
+        }
         switch claim {
         case .cancel:
             warn("osascript could not ask Terminal to run the download (exit \(code)): \(reason); the run was cancelled")

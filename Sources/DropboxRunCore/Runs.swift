@@ -97,11 +97,17 @@ public func cancelAndRemove(_ run: Run) -> Claim? {
 }
 
 /// The claim of a run: nothing, a link to exactly `runner` or `cancel`, or anything else.
-public func readClaim(_ dir: Int32) -> Claim {
-    guard let st = lstatAt(dir, "claim") else { return errno == ENOENT ? .none : .other }
+/// A claim that could not be looked up or read counts as anything else.
+public func readClaim(_ dir: Int32) -> Claim { readClaimChecked(dir) ?? .other }
+
+/// The claim of a run, or nil when it could not be looked up or read: what is unknown is
+/// told apart from a claim that is there and is neither `runner` nor `cancel`.
+public func readClaimChecked(_ dir: Int32) -> Claim? {
+    guard let st = lstatAt(dir, "claim") else { return errno == ENOENT ? Claim.none : nil }
     guard isLink(st) else { return .other }
     var buf = [CChar](repeating: 0, count: 64)
     let n = readlinkat(dir, "claim", &buf, buf.count)
+    guard n >= 0 else { return nil }
     guard n > 0 else { return .other }
     let target = String(decoding: buf[0..<n].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     switch target {
@@ -144,6 +150,10 @@ private func namesIn(_ fd: Int32) -> [String]? {
     return names
 }
 
+/// The three files that are a finished run's result. They are removed after everything
+/// else of the run, so that a removal that fails before them leaves a result to read again.
+let resultFiles: Set<String> = ["output", "messages", "exit_code"]
+
 /// The file flags that stop an entry from being unlinked.
 private let undeletable = UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND)
 private func canGo(_ st: stat) -> Bool { st.st_flags & undeletable == 0 }
@@ -166,6 +176,7 @@ public func removeRun(_ run: Run) -> Bool {
     }
     // 1. Look at everything.
     guard let dst = fstatOf(d), canGo(dst) else { return kept("the run folder cannot be checked or carries a flag that forbids changing it") }
+    guard let pst = fstatOf(run.runs.fd.fd), canGo(pst) else { return kept("the runs folder cannot be checked or carries a flag that forbids removing a run from it") }
     guard let names = namesIn(d) else { return kept("the run folder cannot be listed") }
     let known = Set(runFiles + runDirs + ["claim", runMarker])
     for n in names where !known.contains(n) {
@@ -221,9 +232,10 @@ public func removeRun(_ run: Run) -> Bool {
         guard isReg(st), canGo(st) else { return kept("the marker is not a regular file that can be removed") }
         hasMarker = true
     }
-    // 2. Remove the run's entries. A failure here keeps the claim and the marker.
+    // 2. Remove the run's entries, the three result files last: a failure before them
+    // leaves the result, the claim and the marker, so the run can be read again by its id.
     var left = false
-    for f in files where unlinkat(d, f, 0) != 0 {
+    for f in files where !resultFiles.contains(f) && unlinkat(d, f, 0) != 0 {
         warn("could not remove \(run.path)/\(f)")
         left = true
     }
@@ -236,21 +248,25 @@ public func removeRun(_ run: Run) -> Bool {
         }
     }
     if left {
-        warn("the run folder was not fully removed; its claim and marker are kept: \(run.path)")
+        warn("the run folder was not fully removed; its result, claim and marker are kept: \(run.path)")
         return false
     }
-    // 3. The claim, the marker, the folder.
-    if claimTarget != nil, unlinkat(d, "claim", 0) != 0 {
-        warn("could not remove \(run.path)/claim; the marker is kept")
+    // The exit status goes last of the three: while it is there the run still reads as
+    // finished, and what is missing is said.
+    for f in ["messages", "output", "exit_code"] where files.contains(f) && unlinkat(d, f, 0) != 0 {
+        warn("could not remove \(run.path)/\(f); the claim and marker are kept")
         return false
     }
+    // 3. The marker, then the claim, then the folder. In this order a run is never left
+    // with a marker and without its claim, which is the one state a runner arriving late
+    // could claim: a marker that cannot go leaves the claim in place, and a claim that
+    // cannot go is left in a folder without a marker, which no runner starts from.
     if hasMarker, unlinkat(d, runMarker, 0) != 0 {
-        // Without its claim a run with a marker could be claimed again: put the claim back.
-        if let t = claimTarget, symlinkat(t, d, "claim") != 0 {
-            warn("could not remove \(run.path)/\(runMarker) nor put the claim back; do not use this run")
-        } else {
-            warn("could not remove \(run.path)/\(runMarker); the claim is kept")
-        }
+        warn("could not remove \(run.path)/\(runMarker); the claim is kept")
+        return false
+    }
+    if claimTarget != nil, unlinkat(d, "claim", 0) != 0 {
+        warn("could not remove \(run.path)/claim; the folder is left with it and without a marker: no runner starts from it")
         return false
     }
     if unlinkat(run.runs.fd.fd, run.id, AT_REMOVEDIR) != 0 {
