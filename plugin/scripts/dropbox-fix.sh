@@ -84,6 +84,9 @@
 # ~/.config/mac-dropbox/problems.local.json (before 0.7.0: ~/.config/mac-dropbox-fix/); see README.md.
 
 set -u
+# With xpg_echo set (by the user's bash, through BASH_ENV), echo would turn a backslash and
+# an n in a file name into a line break.
+shopt -u xpg_echo
 
 case "$0" in */*) HERE="${0%/*}" ;; *) HERE=. ;; esac
 HERE="$(CDPATH= cd -P -- "$HERE" && pwd -P && printf x)" || exit 1
@@ -658,6 +661,9 @@ pace_wait() {
 # Prints one line of download's result; a line that cannot be written leaves the result
 # unknown, which is exit 1.
 say() {
+  # A reader that has gone away makes the write fail, as any other write that cannot be done,
+  # instead of ending this shell with SIGPIPE (141) and no word about the result.
+  trap '' PIPE
   printf '%s\n' "$1" || { echo "could not write the result; the result is unknown, run local-status" >&2; exit 1; }
 }
 

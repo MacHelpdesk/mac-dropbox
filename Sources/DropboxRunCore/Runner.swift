@@ -53,17 +53,18 @@ public func runner(_ folder: String) -> Int32 {
         if readClaim(dir.fd) != .none { return .notMine }
         if symlinkat("runner", dir.fd, "claim") != 0 { return .notMine }
         if readClaim(dir.fd) != .runner { return .notMine }
-        guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else {
+        // The process id is a new file (createFileAt makes it or fails, and takes away only
+        // what it made). No rename is needed: it is read under this same lock.
+        guard createFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8), mode: 0o600) else {
             // Still under the run lock, so that nobody sees a claim without a process id
             // while this is being settled: the refusal is published as a result, or, when
             // that cannot be written either, the claim is taken back and the run is as it
-            // was before this runner came (a cancel can then remove it).
+            // was before this runner came (a cancel can then remove it). A file that was
+            // already there is never written to or removed.
             let line = Array("the runner did not start the download: could not record the runner's process id\n".utf8)
-            // createFileAt makes a new file or fails: only what this attempt made is taken
-            // away again, never a file that was already there.
             let madeOutput = createFileAt(dir.fd, "output", line, mode: 0o600)
             let madeMessages = madeOutput && createFileAt(dir.fd, "messages", [], mode: 0o600)
-            if madeMessages, replaceFileAt(dir.fd, "exit_code", Array("8\n".utf8)) {
+            if madeMessages, createFileAt(dir.fd, "exit_code", Array("8\n".utf8), mode: 0o600) {
                 return .refused
             }
             if madeMessages { unlinkat(dir.fd, "messages", 0) }
@@ -80,16 +81,34 @@ public func runner(_ folder: String) -> Int32 {
     }
     if outcome == .notMine { return 0 }
 
-    func publish(_ code: Int32) {
-        _ = replaceFileAt(dir.fd, "exit_code", Array("\(code)\n".utf8))
+    @discardableResult
+    func publish(_ code: Int32) -> Bool {
+        replaceFileAt(dir.fd, "exit_code", Array("\(code)\n".utf8))
+    }
+    // For a runner that has started no download and cannot say so in a result (a full
+    // volume, for example): the files it made, its process id and its claim are taken back
+    // under the run lock. The run is then as it was before it was claimed, and a cancel can
+    // remove it; left claimed, it could be neither finished nor cancelled.
+    func takeBack(_ made: [String]) {
+        _ = withRunLock(runHandle) {
+            for n in made { unlinkat(dir.fd, n, 0) }
+            unlinkat(dir.fd, "pid", 0)
+            unlinkat(dir.fd, "claim", 0)
+        }
     }
     // A refusal is published only when its reason was written, so an exit code never
     // comes without an output.
     func refuse(_ code: Int32, _ reason: String) -> Int32 {
         let line = Array("the runner did not start the download: \(reason)\n".utf8)
-        if createFileAt(dir.fd, "output", line, mode: 0o600) && createFileAt(dir.fd, "messages", [], mode: 0o600) {
-            publish(code)
+        var made: [String] = []
+        if createFileAt(dir.fd, "output", line, mode: 0o600) {
+            made.append("output")
+            if createFileAt(dir.fd, "messages", [], mode: 0o600) {
+                made.append("messages")
+                if publish(code) { return code }
+            }
         }
+        takeBack(made)
         return code
     }
 
@@ -126,10 +145,10 @@ public func runner(_ folder: String) -> Int32 {
     guard Array(targetString.utf8) == target else { return refuse(8, "the path is not valid UTF-8") }
 
     let outFD = openat(dir.fd, "output", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard outFD >= 0 else { return 8 }
+    guard outFD >= 0 else { takeBack([]); return 8 }
     let out = FD(outFD)
     let msgFD = openat(dir.fd, "messages", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard msgFD >= 0 else { return 8 }
+    guard msgFD >= 0 else { takeBack(["output"]); return 8 }
     let msgs = FD(msgFD)
 
     var env = currentEnvironment()
@@ -143,11 +162,13 @@ public func runner(_ folder: String) -> Int32 {
                                     moves: [(lock.fd, 9)], newProcessGroup: true))
     } catch let e as ToolError {
         // Published only when the reason was written, as for every refusal.
-        if writeAll(out.fd, Array("the runner did not start the download: \(e.message)\n".utf8)) && fsync(out.fd) == 0 {
-            publish(8)
+        if writeAll(out.fd, Array("the runner did not start the download: \(e.message)\n".utf8)) && fsync(out.fd) == 0,
+           publish(8) {
+            return 8
         }
+        takeBack(["output", "messages"])
         return 8
-    } catch { return 8 }
+    } catch { takeBack(["output", "messages"]); return 8 }
 
     // Ctrl-C and closing the window reach this process only (the download runs in its own
     // group, without the terminal): pass each signal on to the download's group.

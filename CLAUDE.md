@@ -123,7 +123,8 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允�
 - **清舊的核對複本（超過一天的 `tool.*`）只在工具通過核對之後做**，放在 `find_tool` 的最後。結束碼 10 或 1 的呼叫不可以刪自己複本以外的東西，所以不要把那一行往前搬。
 - **`dropbox-run` 從 `main.swift` 第一行就擋住 INT、TERM、HUP**，會看訊號的子命令（`launch`、`run`、`result`、`cancel`）在固定的點處理；不看訊號的子命令（`pace`）要先 `unblockHandledSignals()`，否則收到訊號不會結束。新增子命令時二選一。
 - **`dropbox_path` 的訊息一律經 `one_line` 並用 `printf '%s\n'` 寫**，不用 `echo`：開了 `xpg_echo` 的 bash 裡，`echo` 會把名稱裡的反斜線加 n 變成換行。runner 把這些訊息原樣寫進 `messages`，`terminal-result` 再原樣印出。
-- **`terminal-result` 印結果之前要 `waitWritable(1)`**：訊號是擋住的，卡在寫入裡就收不到。任何「先看訊號、再做可能卡住的事」的地方都要想到這一點。
+- **`terminal-result` 印東西一律經 `printInterruptibly`**：訊號平常是擋住的，卡在寫入裡就收不到；先看訊號或先 `poll` 再寫，中間都還有空檔（#36 第 6、7 輪）。`printInterruptibly` 讓訊號以預設動作生效，所以印之前不可以先動執行目錄，要全部印完才移除。它會先刪掉工具自己的複本，因為被訊號結束的程序不會跑到 `removeOwnCopy`。
+- **判斷 runner 是不是中斷：先看程序在不在，再到鎖內看結果**，順序不可以反過來。runner 先公布結果才結束，所以「不在」之後看到的才是最終狀態；反過來會把剛跑完的報成中斷（#36 第 7 輪）。
 - **`dropbox-run` 與 `dropbox-fix.sh` 用完整路徑執行 `/usr/bin/osascript`（叫 Terminal、rename）與 `/usr/bin/shasum`**，不經 `PATH`。`tests/test_local.sh` 的 `setup` 設 `DROPBOX_FIX_OSASCRIPT` 指向替身；沒設時測試會叫到真的 `osascript`、開出真的 Terminal 視窗。讀 `iopolicy.js` 與知識庫的 `osascript` 仍經 `PATH`（測試靠它回答 policy）。
 - **僅線上只看 `dataless` flag，不看大小**。佔位檔的 `st_size` 是完整大小。`find` 不加 `-L`；直接給的檔案路徑是 symlink 時拒絕。
 - **`download` 印出的路徑要過 `relative`**：控制字元換成 `?`，否則檔名能在 stdout 多造一行 `key=value`。不要改用 `printf %q`，它會把中文檔名變成跳脫碼。

@@ -374,21 +374,19 @@ struct RunTests {
         let (tmp, runs) = try makeRuns()
         defer { withExtendedLifetime(tmp) {} }
         let run = try createRun(in: runs)
-        // Another descriptor holds the lock and lets go after 20 ms. The limit is 30 ms: the
-        // first try (at once) fails within it, the next one comes 50 ms later, finds the lock
-        // free and the limit passed. Before, that try ran the body.
+        // Another descriptor holds the lock. It lets go at the point right before the sleep
+        // that follows the first try that failed, after more time than the limit: the next try
+        // finds the lock free and the limit passed. Before, that try ran the body.
         let holder = FD(open(run.path, O_RDONLY))
         #expect(flock(holder.fd, LOCK_EX | LOCK_NB) == 0)
-        var thread: pthread_t? = nil
-        let made = pthread_create(&thread, nil, { raw in
-            usleep(20_000)
-            flock(Int32(Int(bitPattern: raw)) - 1, LOCK_UN)
-            return nil
-        }, UnsafeMutableRawPointer(bitPattern: Int(holder.fd) + 1)!)
-        #expect(made == 0)
         var ran = false
-        let got = withRunLock(run, waitMillis: 30) { ran = true }
-        if let thread { pthread_join(thread, nil) }
+        var failedTries = 0
+        let got = lockRunTimed(run, waitMillis: 1000, beforeSleep: {
+            failedTries += 1
+            usleep(1_200_000)
+            flock(holder.fd, LOCK_UN)
+        }) { ran = true }
+        #expect(failedTries == 1)
         if case .busy = got {} else { Issue.record("a lock taken after the limit was not reported as busy") }
         #expect(!ran)
         // The lock was given back.
@@ -397,6 +395,51 @@ struct RunTests {
         // A lock that is free at the first try is taken whatever the limit.
         if case .done = withRunLock(run, waitMillis: 0, { ran = true }) {} else { Issue.record("a free lock was not taken") }
         #expect(ran)
+    }
+
+    // spec-example: dropbox-local-files / an interruption is not reported as a busy lock
+    @Test("a signal that arrives before a late try is an interruption, not a busy lock")
+    func aSignalBeforeALateTryIsAnInterruption() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        let before = signal(SIGTERM, SIG_DFL)
+        defer { signal(SIGTERM, before) }
+        let probe = LockProbe(run)
+        var thread: pthread_t? = nil
+        let made = pthread_create(&thread, nil, { raw in
+            let p = Unmanaged<LockProbe>.fromOpaque(raw).takeRetainedValue()
+            var set = sigset_t()
+            sigemptyset(&set)
+            sigaddset(&set, SIGTERM)
+            pthread_sigmask(SIG_BLOCK, &set, nil)
+            let holder = FD(open(p.run.path, O_RDONLY))
+            flock(holder.fd, LOCK_EX | LOCK_NB)
+            // In the sleep after the first try: TERM arrives, the limit passes, the lock is
+            // let go. Before, the next try reported a busy lock.
+            let got = lockRunTimed(p.run, waitMillis: 1000, beforeSleep: {
+                p.sent = pthread_kill(pthread_self(), SIGTERM) == 0 && takePendingSignalPeek()
+                usleep(1_200_000)
+                flock(holder.fd, LOCK_UN)
+            }) { p.ran = true }
+            if case .interrupted(let s) = got { p.interruptedBy = s }
+            _ = takePendingSignal()
+            return nil
+        }, Unmanaged.passRetained(probe).toOpaque())
+        #expect(made == 0)
+        if let thread { pthread_join(thread, nil) }
+        #expect(probe.sent)
+        #expect(probe.interruptedBy == SIGTERM)
+        #expect(!probe.ran)
+    }
+
+    // spec-example: dropbox-local-files / a home folder whose path a shell may read differently is not handed to Terminal
+    @Test("paths a shell may read differently inside single quotes", arguments: [
+        ("/Users/me/.local", true), ("/Users/m e's/新", true), ("/Users/m\\e", false),
+        ("/Users/me!x", false), ("/Users/m\ne", false), ("/Users/m\u{7F}e", false),
+    ])
+    func pathsAShellMayReadDifferently(path: String, neutral: Bool) {
+        #expect(shellNeutral(path) == neutral)
     }
 
     // spec-example: dropbox-local-files / the result is removed last

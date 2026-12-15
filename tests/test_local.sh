@@ -91,7 +91,7 @@ for p in "$@"; do
   name="${p##*/}"
   name="${name//$'\n'/|}"
   size="$(/usr/bin/stat -f %z "$p")" || exit 1
-  flags="$(awk -F'\t' -v n="$name" '$1 == n { print $2; exit }' "$STUB_STATE/flags")"
+  flags="$(STUB_NAME="$name" awk -F'\t' '$1 == ENVIRON["STUB_NAME"] { print $2; exit }' "$STUB_STATE/flags")"   # not -v: awk reads a backslash in it
   [ -n "$flags" ] || flags="-"
   out="${fmt//"%z"/$size}"
   out="${out//"%Sf"/$flags}"
@@ -126,8 +126,8 @@ if grep -qxF "$name" "$STUB_STATE/hang"; then
 fi
 grep -qxF "$name" "$STUB_STATE/stubborn" && exit 0
 if grep -qxF "$name" "$STUB_STATE/refuse"; then echo "dd: $src: Operation not permitted" >&2; exit 1; fi
-awk -F'\t' -v OFS='\t' -v n="$name" '
-  $1 == n {
+STUB_NAME="$name" awk -F'\t' -v OFS='\t' '
+  $1 == ENVIRON["STUB_NAME"] {
     k = split($2, a, ","); out = ""
     for (i = 1; i <= k; i++) if (a[i] != "dataless") out = out (out == "" ? "" : ",") a[i]
     if (out == "") out = "-"
@@ -3627,7 +3627,7 @@ perl -MFcntl -MPOSIX=:sys_wait_h -e '
   my $status;
   for (1 .. 30) { if (waitpid($pid, WNOHANG) > 0) { $status = $?; last } select(undef, undef, undef, 0.1) }
   if (!defined $status) { kill "KILL", $pid; waitpid($pid, 0); exit 1 }
-  exit 3 unless ($status >> 8) == 143;
+  exit 3 unless ($status & 127) == 15;           # ended by TERM itself, which a shell shows as 143
   # Everything in the pipe is what was put there before: no byte of a result.
   my $rf = fcntl($r, F_GETFL, 0); fcntl($r, F_SETFL, $rf | O_NONBLOCK);
   my ($got, $buf) = (0, "");
@@ -3668,7 +3668,7 @@ assert_eq "runner, output already there: messages is as it was" "another one" "$
 assert_eq "runner, output already there: no read" 0 "$(reads)"
 teardown
 
-# spec-example: dropbox-local-files / a home folder whose path holds a backslash is not handed to Terminal
+# spec-example: dropbox-local-files / a home folder whose path a shell may read differently is not handed to Terminal
 setup
 BSHOME="$T/ho\\me"
 mkdir -p "$BSHOME/Library/CloudStorage/Dropbox"
@@ -3681,6 +3681,18 @@ assert_has "backslash in the home path: Terminal was not asked" "Terminal was no
 assert_eq  "backslash in the home path: nothing printed" "" "$OUT"
 assert_eq  "backslash in the home path: no Terminal call" 0 "$(terminal_calls)"
 assert_eq  "backslash in the home path: no run left" "" "$(ls -A "$BSHOME/.local/state/mac-dropbox/runs" 2>/dev/null | grep -vx lock)"
+# With nothing to download there is nothing to hand over, and the path does not matter.
+: > "$STUB_STATE/flags"
+OUT="$(HOME="$BSHOME" /bin/bash "$SCRIPT" download-via-terminal "$BSHOME/Library/CloudStorage/Dropbox" 2>/dev/null)"; rc=$?
+assert_eq  "backslash in the home path: nothing to download is not refused" "0 online_only=0" "$rc $OUT"
+# An exclamation mark, which an interactive tcsh reads inside single quotes.
+EXHOME="$T/ho!me"
+mkdir -p "$EXHOME/Library/CloudStorage/Dropbox"
+head -c 100 /dev/zero > "$EXHOME/Library/CloudStorage/Dropbox/a.pdf"
+printf '%s\t%s\n' "a.pdf" dataless >> "$STUB_STATE/flags"
+OUT="$(HOME="$EXHOME" /bin/bash "$SCRIPT" download-via-terminal "$EXHOME/Library/CloudStorage/Dropbox" 2>"$T/stderr")"; rc=$?
+assert_eq  "exclamation mark in the home path: refused, no Terminal call" "1 0" "$rc $(terminal_calls)"
+assert_has "exclamation mark in the home path: says so" "an exclamation mark" "$(cat "$T/stderr")"
 # The same folder under a home path without one is handed over: the fixture is otherwise fine.
 mkfile a.pdf 100 ""
 printf '%s\t%s\n' "b.pdf" dataless >> "$STUB_STATE/flags"
@@ -3698,6 +3710,100 @@ ERR="$(BASH_ENV="$T/xpg.sh" /bin/bash "$SCRIPT" local-status "$DBX/no\\nstopped=
 assert_eq  "xpg_echo: exit status" 1 "$rc"
 assert_eq  "xpg_echo: one line on stderr" 1 "$(printf '%s\n' "$ERR" | grep -c '')"
 assert_has "xpg_echo: the two characters are printed as they are" 'no\nstopped=timeouts' "$ERR"
+teardown
+
+# --- verify round 7 of #36 ---
+
+# spec-example: dropbox-local-files / an interruption while a result is being printed keeps the run
+# The result is larger than a pipe holds and nobody reads it: the write stops halfway. TERM
+# ends it there, and the run is as it was.
+setup
+finished_run
+head -c 1000000 /dev/zero | tr '\0' 'y' > "$RUN/output"
+cp "$RUN/output" "$T/output.before"
+perl -MPOSIX=:sys_wait_h -e '
+  pipe(my $r, my $w) or die;
+  my $pid = fork();
+  if (!$pid) { close($r); open(STDOUT, ">&", $w) or die; exec @ARGV or die }
+  close($w);
+  sleep 1;
+  exit 4 if waitpid($pid, WNOHANG) > 0;
+  kill "TERM", $pid;
+  for (1 .. 30) { if (waitpid($pid, WNOHANG) > 0) { exit(($? & 127) == 15 ? 0 : 3) } select(undef, undef, undef, 0.1) }
+  kill "KILL", $pid; waitpid($pid, 0); exit 1' \
+  "$DROPBOX_FIX_TOOL" result test0001 2>/dev/null; rc=$?
+assert_eq "interrupted while printing: it was printing, and TERM ends it" 0 "$rc"
+assert_eq "interrupted while printing: the run is whole" "claim exit_code mac-dropbox-run messages output" "$(ls -A "$RUN" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+/bin/bash "$SCRIPT" terminal-result test0001 > "$T/stdout" 2>/dev/null; rc=$?
+assert_eq "interrupted while printing: read again, exit status" 0 "$rc"
+assert_eq "interrupted while printing: read again, the whole output" "$(shasum < "$T/output.before")" \
+  "$(sed -n '/^--- download output ---$/,/^--- download messages ---$/p' "$T/stdout" | sed '1d;$d' | tr -d '\n' | shasum)"
+teardown
+
+# spec-example: dropbox-local-files / the runner takes back only what it made
+# The temporary names the runner could use are taken as well: none of them is touched.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+mkdir "$RUN/pid" "$RUN/exit_code"
+echo "kept 1" > "$RUN/pid.tmp"
+echo "kept 2" > "$RUN/exit_code.tmp"
+( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1; rc=$?
+assert_eq "runner, temporary names taken: exit status" 8 "$rc"
+assert_eq "runner, temporary names taken: both files are as they were" "kept 1 kept 2" "$(cat "$RUN/pid.tmp" "$RUN/exit_code.tmp" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "runner, temporary names taken: nothing of its own is left" "no no no" \
+  "$(for f in claim output messages; do { [ -e "$RUN/$f" ] || [ -L "$RUN/$f" ]; } && printf 'yes ' || printf 'no '; done | sed 's/ $//')"
+teardown
+
+# spec-example: dropbox-local-files / a runner that cannot open its files gives the run back
+# messages is taken by a file that was already there: the download cannot be started and the
+# refusal cannot be written. The claim and the process id are taken back, so that the run can
+# still be cancelled.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+ID="$(run_id_of)"; RUN="$(runs_dir)/$ID"
+echo "here before" > "$RUN/messages"
+( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1; rc=$?
+assert_eq "runner, messages taken: exit status" 8 "$rc"
+assert_eq "runner, messages taken: the file is as it was" "here before" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_eq "runner, messages taken: no claim, process id, output or status is left" "no no no no" \
+  "$(for f in claim pid output exit_code; do { [ -e "$RUN/$f" ] || [ -L "$RUN/$f" ]; } && printf 'yes ' || printf 'no '; done | sed 's/ $//')"
+assert_eq "runner, messages taken: no read" 0 "$(reads)"
+OUT="$(/bin/bash "$SCRIPT" terminal-result "$ID" 2>/dev/null)"; rc=$?
+assert_eq "runner, messages taken: reported as not started" "0 no no" "$rc $(sig started) $(sig finished)"
+OUT="$(/bin/bash "$SCRIPT" terminal-cancel "$ID" 2>/dev/null)"; rc=$?
+assert_eq "runner, messages taken: it can be cancelled" "0 yes" "$rc $(sig cancelled)"
+assert_eq "runner, messages taken: nothing is left" "" "$(runs_left)"
+teardown
+
+# spec-example: dropbox-local-files / progress stays one line per file with xpg_echo
+setup
+mkfile 'a\nb.pdf' 1000 dataless
+echo on > "$STUB_STATE/policy"
+echo 'shopt -s xpg_echo' > "$T/xpg.sh"
+ERR="$(BASH_ENV="$T/xpg.sh" /bin/bash "$SCRIPT" download "$DBX" 2>&1 >/dev/null)"
+assert_has "xpg_echo, progress: the name is printed as it is" 'pass 1, file 1/1: a\nb.pdf' "$ERR"
+teardown
+
+# spec-example: dropbox-local-files / a reader that has gone away is a result that cannot be written
+# The pipe's reader has ended before the summary is written, and SIGPIPE has its default action.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+perl -e '
+  pipe(my $r, my $w) or die;
+  $SIG{PIPE} = "DEFAULT";
+  my $pid = fork();
+  if (!$pid) { close($r); open(STDOUT, ">&", $w) or die; exec @ARGV or die }
+  close($r); close($w); waitpid($pid, 0);
+  exit(($? & 127) ? 128 + ($? & 127) : $? >> 8)' \
+  /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr"; rc=$?
+assert_eq  "reader gone: exit status" 1 "$rc"
+assert_has "reader gone: says the result is unknown" "could not write the result" "$(tail -n 1 "$T/stderr")"
 teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

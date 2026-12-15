@@ -142,26 +142,21 @@ public func result(_ id: String, wait: Int) -> Int32 {
         waited += 1
     }
     if let s = takePendingSignal() { return 128 + s }
-    func emit(_ text: String) -> Bool { writeAll(1, Array(text.utf8)) }
+    func emit(_ text: String) -> Bool { printInterruptibly { writeAll(1, Array(text.utf8)) } }
     if !done {
         var text = ""
         switch claim {
         case .runner:
+            // First whether the runner is gone, then one more look under the lock. A runner
+            // publishes its exit status before it ends, so what is seen after it was gone
+            // is final: a result (it finished), no run (another result took it), or neither
+            // (it was interrupted). In the other order a runner that finished in between
+            // would be reported as interrupted.
             var gone = false
-
-            // A runner publishes its exit status and then ends: one that is gone may have
-            // finished after the look above, and another result may have removed the run
-            // since. One more look under the lock tells these apart; a run is reported as
-            // interrupted only when it is still there without a result.
-            do {
+            if let p = pidBytes, let pid = parsePID(p), kill(pid, 0) != 0, errno == ESRCH {
+                gone = true
                 let (seen, rc) = look()
                 guard let s = seen else { return rc }
-                // Whether the runner is still there is judged from the process id read in
-                // this same look.
-                pidBytes = s.pidBytes
-                if let p = pidBytes, let pid = parsePID(p), kill(pid, 0) != 0, errno == ESRCH {
-                    gone = true
-                }
                 switch judge(s, waited: waited) {
                 case .finished: done = true
                 case .end(let code): return code
@@ -234,10 +229,6 @@ public func result(_ id: String, wait: Int) -> Int32 {
     case .ok(let c, let o, let m)?:
         (code, output, messages) = (c, o, m)
     }
-    // The last point at which an interruption leaves the run untouched and prints nothing:
-    // standard output is waited for here, so a reader that is not reading (a full pipe)
-    // does not hold the command where a signal cannot reach it before the first byte.
-    if let s = waitWritable(1) { return 128 + s }
     // Both files were read to their end before anything is printed. They are written piece
     // by piece: joining them would hold every byte of a large result twice.
     var head = "started=yes\nfinished=yes\nexit_code=\(code)\n"
@@ -245,8 +236,13 @@ public func result(_ id: String, wait: Int) -> Int32 {
     head += "--- download output ---\n"
     var tail = "--- download messages ---\n"
     if !output.isEmpty && output.last != 10 { tail = "\n" + tail }
-    guard writeAll(1, Array(head.utf8)), writeAll(1, output),
-          writeAll(1, Array(tail.utf8)), writeAll(1, messages) else {
+    // A signal ends the process anywhere in here. The run is not touched until everything
+    // has been written, so it can be read again.
+    let printed = printInterruptibly {
+        writeAll(1, Array(head.utf8)) && writeAll(1, output)
+            && writeAll(1, Array(tail.utf8)) && writeAll(1, messages)
+    }
+    guard printed else {
         warn("could not write the result of run \(id)\(keep)")
         return 1
     }

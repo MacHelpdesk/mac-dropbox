@@ -96,6 +96,12 @@ public enum Locked<T> {
 /// looking for a handled signal between tries: a holder that keeps the lock cannot make the
 /// caller wait without end, and a signal ends the wait.
 public func withRunLock<T>(_ run: Run, waitMillis: Int, _ body: () -> T) -> Locked<T> {
+    lockRunTimed(run, waitMillis: waitMillis, beforeSleep: {}, body)
+}
+
+/// withRunLock with a point for tests: `beforeSleep` runs after a try that failed, when the
+/// limit has not passed, right before the sleep that precedes the next try.
+func lockRunTimed<T>(_ run: Run, waitMillis: Int, beforeSleep: () -> Void, _ body: () -> T) -> Locked<T> {
     // The limit is measured on the clock, not counted in sleeps.
     let start = monotonicNanos()
     let limit = UInt64(waitMillis) * 1_000_000
@@ -104,20 +110,22 @@ public func withRunLock<T>(_ run: Run, waitMillis: Int, _ body: () -> T) -> Lock
         if errno != EWOULDBLOCK && errno != EINTR { return .failed }
         if let s = takePendingSignal() { return .interrupted(s) }
         if monotonicNanos() - start >= limit { return .busy }
+        beforeSleep()
         sleepMillis(50)
         waitedOnce = true
+    }
+    // A signal that arrived during the last sleep, just before a try that took the lock, is
+    // not lost to that try: the lock is given back and nothing is done under it. This is
+    // looked at before the limit, so that an interruption is never reported as a busy lock.
+    if let s = takePendingSignal() {
+        flock(run.dir.fd, LOCK_UN)
+        return .interrupted(s)
     }
     // A try that took the lock only after the limit had passed (this process was not run
     // for a while) is still past the limit: the lock is given back.
     if waitedOnce && monotonicNanos() - start >= limit {
         flock(run.dir.fd, LOCK_UN)
         return .busy
-    }
-    // A signal that arrived during the last sleep, just before a try that took the lock, is
-    // not lost to that try: the lock is given back and nothing is done under it.
-    if let s = takePendingSignal() {
-        flock(run.dir.fd, LOCK_UN)
-        return .interrupted(s)
     }
     defer { flock(run.dir.fd, LOCK_UN) }
     return .done(body())

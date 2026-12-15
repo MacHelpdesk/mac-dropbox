@@ -43,17 +43,16 @@ public func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
     return true
 }
 
-/// Waits until a descriptor can be written to, looking for a handled signal every 100 ms.
-/// Returns the signal when one arrives first, nil when the descriptor is ready (or when
-/// poll cannot say: the write itself then reports what is wrong).
-func waitWritable(_ fd: Int32) -> Int32? {
-    while true {
-        if let s = takePendingSignal() { return s }
-        var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-        let r = poll(&p, 1, 100)
-        if r > 0 { return nil }
-        if r < 0 && errno != EINTR { return nil }
-    }
+/// Prints with the handled signals let through with their default action, so that a signal
+/// ends the process at once wherever it is in the printing, a write into a pipe nobody reads
+/// included. One that is already waiting ends it before the first byte. The private copy of
+/// this tool is removed first, because a process ended that way removes nothing. The signals
+/// are held again afterwards.
+func printInterruptibly(_ body: () -> Bool) -> Bool {
+    removeOwnCopy()
+    unblockHandledSignals()
+    defer { blockHandledSignals() }
+    return body()
 }
 
 /// Reads a descriptor to its end, up to `limit` bytes. Returns nil on error or when longer.

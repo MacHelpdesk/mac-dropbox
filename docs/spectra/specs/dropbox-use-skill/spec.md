@@ -230,8 +230,14 @@ Step 3 of `plugin/skills/dropbox-use/SKILL.md` SHALL tell Claude, when `download
 ##### Example: outcomes of round 6 have a next step
 
 - **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
-- **WHEN** a test reads the tables of `download`, `download-via-terminal`, `terminal-result` and `terminal-cancel`, the line that introduces `terminal-result`, and the verification-table row that names `#36` and `第 2 到 6 輪`
-- **THEN** the `| 0 |` row of `download` names `回 Step 2`; `download` has one row starting `| 1，stderr 有 \`could not write the result\`` that names `local-status`, `scan_errors=`, `Step 4` and `回 Step 2`; the launcher's row starting `| 1，沒有印 \`run_id=\` | 路徑錯誤` names `反斜線` and `停下回報`; the line starting `讀結果，` names `最多取三次鎖`, `30 秒`, `每次查看各取一次鎖` and `; ask again`, and the file does not contain `十幾秒`; the next step of the leftover row of `terminal-result` after `見下表）。` is the third cell of the leftover row of `terminal-cancel`, and it names `was removed`, `could not be removed`, `回 Step 2` and `重新徵求同意`; both leftover rows name `移除沒做完` and `記不下自己的程序編號`; the `| 其他 |` row of `terminal-result` names `只再讀這一次`, `兩次的結束碼` and `不走 Finder`; that of `terminal-cancel` names `視為已取消`, `local-status` and `回 Step 2`; and the verification row names `準備複本失敗`, `不在此限`, `捷徑`, `結尾有斜線`, `xpg_echo`, `\`pace\` 子命令不擋訊號`, `反斜線` and `分不出`
+- **WHEN** a test reads the tables of `download`, `download-via-terminal`, `terminal-result` and `terminal-cancel`, the line that introduces `terminal-result`, and the verification-table row that names `#36` and `第 2 到 7 輪`
+- **THEN** the `| 0 |` row of `download` names `回 Step 2`; `download` has one row starting `| 1，stderr 有 \`could not write the result\`` that names `local-status`, `scan_errors=`, `Step 4` and `回 Step 2`; the launcher's row starting `| 1，沒有印 \`run_id=\` | 路徑錯誤` names `反斜線` and `停下回報`; the line starting `讀結果，` names `最多取四次鎖`, `40 秒`, `每次查看各取一次鎖` and `; ask again`, and the file does not contain `十幾秒`; the next step of the leftover row of `terminal-result` after `見下表）。` is the third cell of the leftover row of `terminal-cancel`, and it names `was removed`, `could not be removed`, `回 Step 2` and `重新徵求同意`; both leftover rows name `移除沒做完` and `記不下自己的程序編號`; the `| 其他 |` row of `terminal-result` names `只再讀這一次`, `兩次的結束碼` and `不走 Finder`; that of `terminal-cancel` names `視為已取消`, `local-status` and `回 Step 2`; and the verification row names `準備複本失敗`, `不在此限`, `捷徑`, `結尾有斜線`, `xpg_echo`, `\`pace\` 子命令不擋訊號`, `反斜線` and `分不出`
+
+##### Example: outcomes of round 7 have a next step
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the tables of `download` and `terminal-result`
+- **THEN** `download` has one row starting `| 1，stderr 有 \`a read could not be stopped\`` that names `停下` and `也不回 Step 2`, above the row for a summary that could not be written; `terminal-result` has one row starting `| 1，stderr 有 \`could not write the result of run\`` that names `不完整` and `再讀一次`; and its row starting `| 129、130 或 143 |` names `不照已經印出來的部分做事`
 
 ---
 ### Requirement: the verification table records the Terminal.app route as measured
@@ -258,5 +264,5 @@ The verification table of `plugin/skills/dropbox-use/SKILL.md` SHALL have one ro
 ##### Example: the round 2 row
 
 - **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
-- **WHEN** a test reads the verification-table row that names `#36` and `第 2 到 6 輪`
+- **WHEN** a test reads the verification-table row that names `#36` and `第 2 到 7 輪`
 - **THEN** there is exactly one such row, it contains `只在測試裡用替身`, `exec`, `tool.XXXXXX`, `DEBUG trap`, `sandbox`, `長度不限`, `最多 10 秒`, `超過一天`, `載入完成之前`, `通過核對的執行`, `DROPBOX_FIX_TOOL`, `bash 的限制` and `沒有在真的 Terminal 與 Dropbox 上跑過`, and it does not contain `282.3.8974`; the file does not contain `不轉送`; and the row that names the installed `dropbox-run` contains `安裝檔旁邊` and `不在防護範圍`

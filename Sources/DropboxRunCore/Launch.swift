@@ -89,12 +89,6 @@ public func launch(_ o: LaunchOptions) -> Int32 {
         if code > 128 { warn(interruptedText(removed)) } else if let message { warn(message) }
         return code
     }
-    // The run folder's path is put into the command Terminal runs, quoted for a POSIX shell.
-    // Terminal runs it with the user's own shell, and a shell such as fish reads a backslash
-    // inside single quotes differently: a path with one is not handed over.
-    if run.path.utf8.contains(0x5C) {
-        return giveUp(1, "the home folder's path holds a backslash, which the shell Terminal uses may read differently; Terminal was not asked")
-    }
     guard let me = selfExecutable() else { return giveUp(1, "cannot find the dropbox-run executable to copy; Terminal was not asked") }
     guard createFileAt(run.dir.fd, runMarker, [], mode: 0o400),
           copyInto(run, from: o.script, as: "dropbox-fix.sh", mode: 0o400),
@@ -136,6 +130,15 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     case .stop(let code, let message): return giveUp(code, message)
     }
 
+    // The run folder's path is put into the command Terminal runs, quoted for a POSIX shell.
+    // Terminal runs it with the user's own shell, and not every shell leaves everything
+    // inside single quotes alone (fish reads a backslash, an interactive tcsh an exclamation
+    // mark): a path with one of these, or with a control character, is not handed over.
+    // Checked here, when there is something to hand over.
+    if !shellNeutral(run.path) {
+        return giveUp(1, "the home folder's path holds a backslash, an exclamation mark or a control character, which the shell Terminal uses may read differently; Terminal was not asked")
+    }
+
     var pathFile = o.path
     pathFile.append(0)
     guard createFileAt(run.dir.fd, "path", pathFile, mode: 0o400),
@@ -156,6 +159,11 @@ public func launch(_ o: LaunchOptions) -> Int32 {
 func osascriptPath() -> String {
     if let p = getenv("DROPBOX_FIX_OSASCRIPT").map({ String(cString: $0) }), p.hasPrefix("/") { return p }
     return "/usr/bin/osascript"
+}
+
+/// Whether every common shell reads a path inside single quotes as it is written.
+func shellNeutral(_ path: String) -> Bool {
+    !path.utf8.contains { $0 == 0x5C || $0 == 0x21 || $0 < 0x20 || $0 == 0x7F }
 }
 
 /// Removes a run under its run lock; says so when the lock cannot be taken (the run stays).
