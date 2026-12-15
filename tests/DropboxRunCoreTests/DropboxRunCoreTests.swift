@@ -368,6 +368,37 @@ struct RunTests {
         #expect(ran)
     }
 
+    // spec-example: dropbox-local-files / a try that takes the run lock after the limit gives it back
+    @Test("a try that takes the run lock after the limit has passed runs nothing")
+    func aTryThatTakesTheRunLockAfterTheLimitRunsNothing() throws {
+        let (tmp, runs) = try makeRuns()
+        defer { withExtendedLifetime(tmp) {} }
+        let run = try createRun(in: runs)
+        // Another descriptor holds the lock and lets go after 20 ms. The limit is 30 ms: the
+        // first try (at once) fails within it, the next one comes 50 ms later, finds the lock
+        // free and the limit passed. Before, that try ran the body.
+        let holder = FD(open(run.path, O_RDONLY))
+        #expect(flock(holder.fd, LOCK_EX | LOCK_NB) == 0)
+        var thread: pthread_t? = nil
+        let made = pthread_create(&thread, nil, { raw in
+            usleep(20_000)
+            flock(Int32(Int(bitPattern: raw)) - 1, LOCK_UN)
+            return nil
+        }, UnsafeMutableRawPointer(bitPattern: Int(holder.fd) + 1)!)
+        #expect(made == 0)
+        var ran = false
+        let got = withRunLock(run, waitMillis: 30) { ran = true }
+        if let thread { pthread_join(thread, nil) }
+        if case .busy = got {} else { Issue.record("a lock taken after the limit was not reported as busy") }
+        #expect(!ran)
+        // The lock was given back.
+        #expect(flock(holder.fd, LOCK_EX | LOCK_NB) == 0)
+        flock(holder.fd, LOCK_UN)
+        // A lock that is free at the first try is taken whatever the limit.
+        if case .done = withRunLock(run, waitMillis: 0, { ran = true }) {} else { Issue.record("a free lock was not taken") }
+        #expect(ran)
+    }
+
     // spec-example: dropbox-local-files / the result is removed last
     @Test("a removal that fails before the result files keeps the result, the claim and the marker")
     func aRemovalThatFailsBeforeTheResultKeepsIt() throws {

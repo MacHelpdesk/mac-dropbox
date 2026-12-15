@@ -3279,10 +3279,18 @@ assert_eq "TERM before curl's pid is recorded: nothing printed" "" "$(cat "$T/st
 teardown
 
 # spec-example: dropbox-local-files / a scan whose leader has ended leaves nothing behind
-# The preflight starts a child that keeps the pipe open without writing, and ends. The
-# child stops the launcher (SIGSTOP), waits until the leader is a zombie, that is, ended and
-# not yet reaped, sends TERM to the launcher and lets it go on: the launcher then reaps the
-# leader with the signal already waiting, which is the path after the leader was reaped.
+# The preflight starts a child that keeps the pipe open without writing. The child stops
+# the launcher (SIGSTOP) and says so; only then does the leader end. The child waits until
+# the leader is a zombie (ended and not yet reaped), sends TERM to the launcher and lets it
+# go on.
+#
+# What a pass shows: with TERM waiting and the leader ended but not reaped, nothing the scan
+# started is left. It does not show which of the launcher's two branches did it. The
+# launcher sleeps 50 ms in each turn of its loop and is between "the leader is still
+# running" and "is a signal waiting" for a few instructions; when SIGSTOP lands exactly
+# there, the older branch (stop the group of a leader taken for running) handles the signal,
+# and the test passes without the branch after the reap. On the tree before the branch
+# after the reap existed this test failed every time it was run.
 setup
 mkfile a.pdf 1000 dataless
 cat > "$T/leave.sh" <<'EOF'
@@ -3291,6 +3299,7 @@ case "${1:-}" in
   preflight)
     /bin/sh -c 'echo $$ > "$STUB_STATE/left_pid"
       kill -STOP "$1"
+      : > "$STUB_STATE/launcher_stopped"
       n=0
       while [ "$n" -lt 200 ]; do
         case "$(/bin/ps -o stat= -p "$2" 2>/dev/null)" in Z*) break ;; esac
@@ -3300,6 +3309,8 @@ case "${1:-}" in
       kill -TERM "$1"
       kill -CONT "$1"
       exec /bin/sleep 60' sh "$PPID" "$$" &
+    # Not before the launcher is stopped: it must not reap this shell first.
+    n=0; while [ ! -e "$STUB_STATE/launcher_stopped" ] && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n + 1)); done
     exit 0 ;;
 esac
 EOF
@@ -3403,11 +3414,12 @@ teardown
 
 # --- verify round 5 of #36 ---
 
-# spec-example: dropbox-local-files / a signal just before the lock is free still interrupts
+# spec-example: dropbox-local-files / a signal while waiting for a lock that is then let go leaves the result unread
 # Another process holds the run lock of a finished run and lets go as soon as a marker file
 # appears. terminal-result waits for the lock, gets TERM, and the marker is made right
-# after: its next try for the lock succeeds with the signal already waiting. It must not
-# print and remove the result.
+# after. Whichever try notices the signal (one that still finds the lock held, or the one
+# that takes it), the result is not printed and the run is not removed. This does not show
+# that a try that took the lock looked for the signal: the Swift test of the run lock does.
 setup
 finished_run
 rm -f "$T/run_locked" "$T/let_go"
@@ -3419,15 +3431,15 @@ n=0; while [ ! -e "$T/run_locked" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1
 /bin/bash "$SCRIPT" terminal-result test0001 >"$T/stdout" 2>"$T/stderr" &
 WP=$!
 sleep 1
-kill -0 "$WP" 2>/dev/null && ok "signal, then the lock is free: it was waiting for the lock" || bad "signal, then the lock is free: it was waiting for the lock" "it has ended"
+kill -0 "$WP" 2>/dev/null && ok "signal while waiting, then the lock is let go: it was waiting for the lock" || bad "signal while waiting, then the lock is let go: it was waiting for the lock" "it has ended"
 kill -TERM "$WP"; : > "$T/let_go"
 wait "$WP"; rc=$?
 wait "$HP" 2>/dev/null
-assert_eq "signal, then the lock is free: exit status" 143 "$rc"
-assert_eq "signal, then the lock is free: nothing printed" "" "$(cat "$T/stdout")"
-assert_eq "signal, then the lock is free: the run is whole" "claim exit_code mac-dropbox-run messages output" "$(ls -A "$RUN" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "signal while waiting, then the lock is let go: exit status" 143 "$rc"
+assert_eq "signal while waiting, then the lock is let go: nothing printed" "" "$(cat "$T/stdout")"
+assert_eq "signal while waiting, then the lock is let go: the run is whole" "claim exit_code mac-dropbox-run messages output" "$(ls -A "$RUN" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
-assert_eq "signal, then the lock is free: the result can still be read" "0 yes 2" "$rc $(sig finished) $(sig exit_code)"
+assert_eq "signal while waiting, then the lock is let go: the result can still be read" "0 yes 2" "$rc $(sig finished) $(sig exit_code)"
 teardown
 
 # spec-example: dropbox-local-files / a runner that can write neither its pid nor a refusal takes its claim back
@@ -3557,16 +3569,18 @@ teardown
 
 # spec-example: dropbox-local-files / an interrupted launch with nothing to download says what happened to the run
 # Every file is local, so the scan answers online_only=0 and launch removes the run. The
-# scan's find starts a process that holds the run lock, so launch waits there; TERM arrives
-# while it waits, then the lock is let go.
+# scan's find starts a process that holds the run lock, so launch waits there. TERM is sent
+# only once the scan's shell has ended (launch reaps it before it goes on), so it is not
+# the scan that is interrupted; then the lock is let go.
 setup
 mkfile a.pdf 1000 ""
 cat > "$T/bin/find" <<'EOF'
 #!/bin/bash
 if [ ! -e "$STUB_STATE/run_locked" ]; then
+  echo "$PPID" > "$STUB_STATE/scan_shell"
   perl -MFcntl=:flock -e 'open(my $d, "<", $ARGV[0]) or die; flock($d, LOCK_EX) or die;
     open(my $r, ">", $ARGV[1]); close($r);
-    my $n = 0; while (!-e $ARGV[2] && $n++ < 20000) { select(undef, undef, undef, 0.002) }' \
+    my $n = 0; while (!-e $ARGV[2] && $n++ < 60000) { select(undef, undef, undef, 0.002) }' \
     "$DROPBOX_FIX_RUN_DIR" "$STUB_STATE/run_locked" "$STUB_STATE/let_go" </dev/null >/dev/null 2>&1 &
   n=0; while [ ! -e "$STUB_STATE/run_locked" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 fi
@@ -3577,7 +3591,11 @@ chmod +x "$T/bin/find"
 LP=$!
 n=0; while [ ! -e "$STUB_STATE/run_locked" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 [ -e "$STUB_STATE/run_locked" ] && ok "nothing online, interrupted: the run lock was held during the scan" || bad "nothing online, interrupted: the run lock was held during the scan" "no holder"
-sleep 2
+SS="$(cat "$STUB_STATE/scan_shell" 2>/dev/null)"
+n=0; while [ -n "$SS" ] && kill -0 "$SS" 2>/dev/null && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
+if [ -n "$SS" ] && ! kill -0 "$SS" 2>/dev/null; then ok "nothing online, interrupted: the scan had ended before TERM was sent"
+else bad "nothing online, interrupted: the scan had ended before TERM was sent" "scan shell [$SS]"; fi
+sleep 1
 kill -0 "$LP" 2>/dev/null && ok "nothing online, interrupted: launch is waiting to remove the run" || bad "nothing online, interrupted: launch is waiting to remove the run" "it has ended: [$(cat "$T/stdout")] [$(cat "$T/stderr")]"
 kill -TERM "$LP"; sleep 0.2; : > "$STUB_STATE/let_go"
 wait "$LP"; rc=$?
@@ -3586,6 +3604,100 @@ assert_eq  "nothing online, interrupted: online_only=0 is not printed" "" "$(cat
 assert_has "nothing online, interrupted: says what happened to the run" "interrupted; the run was removed" "$(cat "$T/stderr")"
 assert_eq  "nothing online, interrupted: no run left" "" "$(runs_left)"
 assert_eq  "nothing online, interrupted: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# --- verify round 6 of #36 ---
+
+# spec-example: dropbox-local-files / a result is not written into a pipe nobody reads
+# terminal-result of a finished run, with a full pipe that nobody reads as its standard
+# output: TERM ends it before a byte of the result is written, and the run can be read after.
+setup
+finished_run
+perl -MFcntl -MPOSIX=:sys_wait_h -e '
+  pipe(my $r, my $w) or die;
+  my $fl = fcntl($w, F_GETFL, 0); fcntl($w, F_SETFL, $fl | O_NONBLOCK);
+  my $filled = 0; while (defined(my $n = syswrite($w, "x" x 4096))) { $filled += $n }
+  fcntl($w, F_SETFL, $fl);
+  my $pid = fork();
+  if (!$pid) { open(STDOUT, ">&", $w) or die; exec @ARGV or die }
+  close($w);
+  sleep 1;
+  exit 4 if waitpid($pid, WNOHANG) > 0;          # it did not wait for the pipe
+  kill "TERM", $pid;
+  my $status;
+  for (1 .. 30) { if (waitpid($pid, WNOHANG) > 0) { $status = $?; last } select(undef, undef, undef, 0.1) }
+  if (!defined $status) { kill "KILL", $pid; waitpid($pid, 0); exit 1 }
+  exit 3 unless ($status >> 8) == 143;
+  # Everything in the pipe is what was put there before: no byte of a result.
+  my $rf = fcntl($r, F_GETFL, 0); fcntl($r, F_SETFL, $rf | O_NONBLOCK);
+  my ($got, $buf) = (0, "");
+  while ((my $n = sysread($r, $buf, 65536)) > 0) { exit 5 if $buf =~ /[^x]/; $got += $n }
+  exit($got == $filled ? 0 : 5)' \
+  "$DROPBOX_FIX_TOOL" result test0001 2>/dev/null; rc=$?
+case "$rc" in
+  0) ok "result into a full pipe: TERM ends it with 143 and nothing of the result is written" ;;
+  1) bad "result into a full pipe: TERM ends it with 143 and nothing of the result is written" "still running three seconds after TERM" ;;
+  3) bad "result into a full pipe: TERM ends it with 143 and nothing of the result is written" "it ended with another status" ;;
+  4) bad "result into a full pipe: TERM ends it with 143 and nothing of the result is written" "it did not wait for the pipe; the fixture does not test this" ;;
+  *) bad "result into a full pipe: TERM ends it with 143 and nothing of the result is written" "bytes of the result were written ($rc)" ;;
+esac
+assert_eq "result into a full pipe: the run is whole" "claim exit_code mac-dropbox-run messages output" "$(ls -A "$RUN" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq "result into a full pipe: the result is read afterwards" "0 yes 2" "$rc $(sig finished) $(sig exit_code)"
+assert_has "result into a full pipe: with its messages" "pass 1, file 1/1: b.pdf" "$OUT"
+teardown
+
+# spec-example: dropbox-local-files / the runner takes back only what it made
+# pid is taken by a folder and output is a file that was already there: the refusal cannot
+# be written, the claim is taken back, and the file that was there is left as it was.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+ID="$(run_id_of)"
+RUN="$(runs_dir)/$ID"
+mkdir "$RUN/pid"
+echo "a note that was here before" > "$RUN/output"
+echo "another one" > "$RUN/messages"
+( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1; rc=$?
+assert_eq "runner, output already there: exit status" 8 "$rc"
+assert_eq "runner, output already there: the file is as it was" "a note that was here before" "$(cat "$RUN/output" 2>/dev/null)"
+assert_eq "runner, output already there: messages is as it was" "another one" "$(cat "$RUN/messages" 2>/dev/null)"
+[ -e "$RUN/claim" ] || [ -L "$RUN/claim" ] && bad "runner, output already there: the claim is taken back" "$(readlink "$RUN/claim" 2>&1)" || ok "runner, output already there: the claim is taken back"
+[ -e "$RUN/exit_code" ] && bad "runner, output already there: no exit status is published" "exit_code written" || ok "runner, output already there: no exit status is published"
+assert_eq "runner, output already there: no read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / a home folder whose path holds a backslash is not handed to Terminal
+setup
+BSHOME="$T/ho\\me"
+mkdir -p "$BSHOME/Library/CloudStorage/Dropbox"
+head -c 100 /dev/zero > "$BSHOME/Library/CloudStorage/Dropbox/a.pdf"
+printf '%s\t%s\n' "a.pdf" dataless >> "$STUB_STATE/flags"
+OUT="$(HOME="$BSHOME" /bin/bash "$SCRIPT" download-via-terminal "$BSHOME/Library/CloudStorage/Dropbox" 2>"$T/stderr")"; rc=$?
+assert_eq  "backslash in the home path: exit status" 1 "$rc"
+assert_has "backslash in the home path: says so" "the home folder's path holds a backslash" "$(cat "$T/stderr")"
+assert_has "backslash in the home path: Terminal was not asked" "Terminal was not asked" "$(cat "$T/stderr")"
+assert_eq  "backslash in the home path: nothing printed" "" "$OUT"
+assert_eq  "backslash in the home path: no Terminal call" 0 "$(terminal_calls)"
+assert_eq  "backslash in the home path: no run left" "" "$(ls -A "$BSHOME/.local/state/mac-dropbox/runs" 2>/dev/null | grep -vx lock)"
+# The same folder under a home path without one is handed over: the fixture is otherwise fine.
+mkfile a.pdf 100 ""
+printf '%s\t%s\n' "b.pdf" dataless >> "$STUB_STATE/flags"
+head -c 100 /dev/zero > "$DBX/b.pdf"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq  "backslash in the home path: without one the run is handed over" "0 1" "$rc $(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / a refusal stays one line with xpg_echo
+# bash is started with xpg_echo set (through BASH_ENV), where echo turns a backslash and an
+# n into a line break; the path that does not exist holds exactly those two characters.
+setup
+echo 'shopt -s xpg_echo' > "$T/xpg.sh"
+ERR="$(BASH_ENV="$T/xpg.sh" /bin/bash "$SCRIPT" local-status "$DBX/no\\nstopped=timeouts" 2>&1 >/dev/null)"; rc=$?
+assert_eq  "xpg_echo: exit status" 1 "$rc"
+assert_eq  "xpg_echo: one line on stderr" 1 "$(printf '%s\n' "$ERR" | grep -c '')"
+assert_has "xpg_echo: the two characters are printed as they are" 'no\nstopped=timeouts' "$ERR"
 teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
