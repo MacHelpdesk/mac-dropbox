@@ -165,7 +165,9 @@ struct ModeTests {
     }
 }
 
-@Suite("runs, claims and removal")
+// One test at a time: two of them hold a SIGTERM on a thread of their own, and run at the same
+// time one could take the signal that waits on the other's thread (the tool has one thread).
+@Suite("runs, claims and removal", .serialized)
 struct RunTests {
     func makeRuns() throws -> (TempFolder, OpenFolder) {
         let t = try TempFolder()
