@@ -18,6 +18,15 @@ public func blockHandledSignals(resetIgnored: Bool = false) {
     signal(SIGPIPE, SIG_IGN)
 }
 
+/// Lets the handled signals through again, with their default action: for a subcommand
+/// that never looks for them (`pace`), so that TERM ends it as it would any short command.
+public func unblockHandledSignals() {
+    var set = sigset_t()
+    sigemptyset(&set)
+    for s in handledSignals { sigaddset(&set, s) }
+    sigprocmask(SIG_UNBLOCK, &set, nil)
+}
+
 /// A handled signal that is pending, taken off the pending set; nil when there is none.
 public func takePendingSignal() -> Int32? {
     var pending = sigset_t()

@@ -465,36 +465,39 @@ physical_dir() { # folder: sets PHYS_DIR, keeping trailing newlines
   PHYS_DIR="${PHYS_DIR%$'\n'}"
 }
 
+# A path as it is printed in a message: control characters replaced, so that a name with a
+# line break stays on one line (the runner's messages are printed by terminal-result as
+# they are).
+one_line() { printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' '?'; }
+
 dropbox_path() { # path
-  local p="$1" dir name root rest
+  local p="$1" dir name root rest shown
+  shown="$(one_line "$1")"
   DBX_PHYS=""
   if [ -d "$p" ]; then
-    physical_dir "$p" || { echo "cannot enter $p" >&2; return 1; }
+    physical_dir "$p" || { echo "cannot enter $shown" >&2; return 1; }
     DBX_PHYS="$PHYS_DIR"
   elif [ -f "$p" ] && [ ! -L "$p" ]; then
     case "$p" in */*) dir="${p%/*}"; [ -n "$dir" ] || dir=/ ;; *) dir=. ;; esac
     name="${p##*/}"
-    physical_dir "$dir" || { echo "cannot enter the folder of $p" >&2; return 1; }
+    physical_dir "$dir" || { echo "cannot enter the folder of $shown" >&2; return 1; }
     DBX_PHYS="${PHYS_DIR%/}/$name"
   elif [ -L "$p" ]; then
-    echo "refusing a symlink to a file: $p" >&2; return 1
+    echo "refusing a symlink to a file: $shown" >&2; return 1
   else
-    # The name goes into one line of a message: control characters in it are replaced, so a
-    # file name with a line break cannot add a line (the runner's messages are printed by
-    # terminal-result as they are).
-    echo "no such file or folder: $(printf '%s' "$p" | LC_ALL=C tr '\001-\037\177' '?')" >&2; return 1
+    echo "no such file or folder: $shown" >&2; return 1
   fi
   physical_dir "$HOME/Library/CloudStorage" \
     || { echo "there is no ~/Library/CloudStorage on this Mac" >&2; return 1; }
   root="$PHYS_DIR"
   case "$DBX_PHYS" in
     "$root"/*) ;;
-    *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $p" >&2; return 1 ;;
+    *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $shown" >&2; return 1 ;;
   esac
   rest="${DBX_PHYS#"$root"/}"
   case "${rest%%/*}" in
     Dropbox*) ;;
-    *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $p" >&2; return 1 ;;
+    *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $shown" >&2; return 1 ;;
   esac
   return 0
 }
@@ -568,8 +571,10 @@ stop_read() {
 # not in $(...): it sets READ_PID.
 read_one() { # file
   local waited=0 status
+  HOLD=yes
   dd if="$1" of=/dev/null bs=1048576 </dev/null >/dev/null 2>&1 &
   READ_PID=$!
+  release_hold
   while kill -0 "$READ_PID" 2>/dev/null; do
     if [ "$waited" -ge "$READ_WAIT" ]; then
       stop_read
@@ -903,10 +908,6 @@ find_tool() {
     no_tool "dropbox-run $PIN_VERSION is not installed" install
     return 1
   fi
-  # A copy folder whose tool was ended before it could remove it (KILL, or a signal while
-  # the executable was being loaded) is removed here once it is more than a day old: no
-  # subcommand runs that long from its copy (the runner runs from the run folder's own).
-  /usr/bin/find "$base" -maxdepth 1 -type d -name 'tool.*' -user "$ME" -mtime +1 -exec /bin/rm -rf {} + 2>/dev/null
   TOOL_COPY_DIR="$(umask 077; mktemp -d "$base/tool.XXXXXX")" || {
     TOOL_COPY_DIR=""
     echo "dropbox-run $PIN_VERSION is installed, but a private folder for its checked copy could not be created under $base; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
@@ -973,6 +974,13 @@ find_tool() {
   /bin/chmod 500 "$copy" || {
     echo "dropbox-run $PIN_VERSION is installed, but its checked copy could not be made runnable; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
     return 2; }
+  # Only now, with a tool that matched the pin: a copy folder whose tool was ended before it
+  # could remove it (KILL, or a signal while the executable was being loaded) is removed
+  # once it is more than a day old. No subcommand runs that long from its copy (the runner
+  # runs from the run folder's own). An invocation that ends with exit 10 or 1 removes
+  # nothing but its own copy folder. The trailing slash lets find enter a base that is a
+  # link to a folder.
+  /usr/bin/find "$base/" -maxdepth 1 -type d -name 'tool.*' -user "$ME" -mtime +1 ! -path "$TOOL_COPY_DIR" -exec /bin/rm -rf {} + 2>/dev/null
   TOOL="$copy"
   return 0
 }

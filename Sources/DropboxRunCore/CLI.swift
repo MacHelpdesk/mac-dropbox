@@ -60,6 +60,8 @@ public func dropboxRunMain(_ rawArgs: [[UInt8]]) -> Int32 {
         guard args.count == 3, isRunID(args[2]) else { return usage() }
         return cancel(args[2])
     case "pace":
+        // pace looks for no signal: the hold that main set is lifted, so a signal ends it.
+        unblockHandledSignals()
         guard args.count == 4 else { return usage() }
         switch args[2] {
         case "wait":

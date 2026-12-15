@@ -3077,7 +3077,12 @@ OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - t0))
 assert_eq  "run lock held, result: exit status" 1 "$rc"
 [ "$took" -ge 9 ] && [ "$took" -le 14 ] && ok "run lock held, result: gives up after about ten seconds ($took)" || bad "run lock held, result: gives up after about ten seconds" "took $took"
-assert_has "run lock held, result: says to ask again" "is locked by another terminal-result or terminal-cancel; ask again" "$(cat "$T/stderr")"
+assert_has "run lock held, result: says who holds the lock" "is locked by another terminal-result or terminal-cancel" "$(cat "$T/stderr")"
+# The skill picks its row by how stderr ends, so the ending itself is checked.
+case "$(tail -n 1 "$T/stderr")" in
+  *"; ask again") ok "run lock held, result: stderr ends with ask again" ;;
+  *) bad "run lock held, result: stderr ends with ask again" "$(tail -n 1 "$T/stderr")" ;;
+esac
 assert_eq  "run lock held, result: nothing printed" "" "$OUT"
 stop_run_lock
 [ -f "$RUN/mac-dropbox-run" ] && [ "$(readlink "$RUN/claim")" = runner ] && ok "run lock held, result: the run is as it was" || bad "run lock held, result: the run is as it was" "$(ls -A "$RUN" 2>&1)"

@@ -121,8 +121,11 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     switch preflight(run, o) {
     case .proceed: break
     case .nothingOnline:
-        _ = removeUnderLock(run)
-        if let s = takePendingSignal() { return 128 + s }
+        let removed = removeUnderLock(run)
+        if let s = takePendingSignal() {
+            warn(interruptedText(removed))
+            return 128 + s
+        }
         return writeAll(1, Array("online_only=0\n".utf8)) ? 0 : 1
     case .stop(let code, let message): return giveUp(code, message)
     }

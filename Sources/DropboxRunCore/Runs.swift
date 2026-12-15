@@ -96,13 +96,19 @@ public enum Locked<T> {
 /// looking for a handled signal between tries: a holder that keeps the lock cannot make the
 /// caller wait without end, and a signal ends the wait.
 public func withRunLock<T>(_ run: Run, waitMillis: Int, _ body: () -> T) -> Locked<T> {
-    var waited = 0
+    // The limit is measured on the clock, not counted in sleeps.
+    let start = monotonicNanos()
     while flock(run.dir.fd, LOCK_EX | LOCK_NB) != 0 {
         if errno != EWOULDBLOCK && errno != EINTR { return .failed }
         if let s = takePendingSignal() { return .interrupted(s) }
-        if waited >= waitMillis { return .busy }
+        if monotonicNanos() - start >= UInt64(waitMillis) * 1_000_000 { return .busy }
         sleepMillis(50)
-        waited += 50
+    }
+    // A signal that arrived during the last sleep, just before a try that took the lock, is
+    // not lost to that try: the lock is given back and nothing is done under it.
+    if let s = takePendingSignal() {
+        flock(run.dir.fd, LOCK_UN)
+        return .interrupted(s)
     }
     defer { flock(run.dir.fd, LOCK_UN) }
     return .done(body())

@@ -47,13 +47,27 @@ public func runner(_ folder: String) -> Int32 {
     let id = String(folder.split(separator: "/").last ?? "")
     let runsFolder = OpenFolder(fd: runsFD, path: "the runs folder")
     let runHandle = Run(runs: runsFolder, id: id, dir: dir)
-    enum ClaimOutcome { case notMine, noPid, mine }
+    enum ClaimOutcome { case notMine, refused, mine }
     let claimed: ClaimOutcome? = withRunLock(runHandle) { () -> ClaimOutcome in
         guard let m = lstatAt(dir.fd, runMarker), isReg(m) else { return .notMine }
         if readClaim(dir.fd) != .none { return .notMine }
         if symlinkat("runner", dir.fd, "claim") != 0 { return .notMine }
         if readClaim(dir.fd) != .runner { return .notMine }
-        guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else { return .noPid }
+        guard replaceFileAt(dir.fd, "pid", Array("\(getpid())\n".utf8)) else {
+            // Still under the run lock, so that nobody sees a claim without a process id
+            // while this is being settled: the refusal is published as a result, or, when
+            // that cannot be written either, the claim is taken back and the run is as it
+            // was before this runner came (a cancel can then remove it).
+            let line = Array("the runner did not start the download: could not record the runner's process id\n".utf8)
+            if createFileAt(dir.fd, "output", line, mode: 0o600), createFileAt(dir.fd, "messages", [], mode: 0o600),
+               replaceFileAt(dir.fd, "exit_code", Array("8\n".utf8)) {
+                return .refused
+            }
+            unlinkat(dir.fd, "messages", 0)
+            unlinkat(dir.fd, "output", 0)
+            unlinkat(dir.fd, "claim", 0)
+            return .refused
+        }
         return .mine
     }
     // Without the run lock nothing is claimed or written: a cancel could be removing the run.
@@ -76,9 +90,7 @@ public func runner(_ folder: String) -> Int32 {
         return code
     }
 
-    // A run that is claimed but whose pid could not be written is refused like any other:
-    // with a result when one can be written, so that it is not left as started for ever.
-    if outcome == .noPid { return refuse(8, "could not record the runner's process id") }
+    if outcome == .refused { return 8 }
 
     let lock: FD
     do { lock = try openLock(runsFolder, inheritable: true) } catch let e as ToolError {

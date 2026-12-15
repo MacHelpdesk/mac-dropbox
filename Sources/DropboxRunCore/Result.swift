@@ -67,7 +67,7 @@ public func result(_ id: String, wait: Int) -> Int32 {
             warn("the run \(id) could not be locked for reading\(keep)")
             return (nil, 1)
         case .busy:
-            warn("the run \(id) is locked by another terminal-result or terminal-cancel; ask again\(keep)")
+            warn("the run \(id) is locked by another terminal-result or terminal-cancel\(keep); ask again")
             return (nil, 1)
         case .interrupted(let s): return (nil, 128 + s)
         }
@@ -79,11 +79,13 @@ public func result(_ id: String, wait: Int) -> Int32 {
         let exit: Lookup
         let claim: Claim?
         let pid: Lookup
+        let pidBytes: [UInt8]?
         let folder: Lookup
     }
     func look() -> (Seen?, Int32) {
         under { Seen(exit: lookupAt(d, "exit_code"), claim: readClaimChecked(d),
-                     pid: lookupAt(d, "pid"), folder: lookupAt(run.runs.fd.fd, run.id)) }
+                     pid: lookupAt(d, "pid"), pidBytes: readFileAt(d, "pid", limit: 32),
+                     folder: lookupAt(run.runs.fd.fd, run.id)) }
     }
     enum Step { case finished, unfinished(Claim), end(Int32) }
     // What one look says. `waited` only chooses the wording for a run that is gone.
@@ -119,9 +121,13 @@ public func result(_ id: String, wait: Int) -> Int32 {
     var waited = 0
     var done = false
     var claim = Claim.none
+    // The process id as it was read under the lock in the last look: read later, outside the
+    // lock, it could be missing because another result had removed the run meanwhile.
+    var pidBytes: [UInt8]? = nil
     waiting: while true {
         let (seen, rc) = look()
         guard let s = seen else { return rc }
+        pidBytes = s.pidBytes
         switch judge(s, waited: waited) {
         case .finished: done = true; break waiting
         case .end(let code): return code
@@ -142,15 +148,14 @@ public func result(_ id: String, wait: Int) -> Int32 {
         switch claim {
         case .runner:
             var gone = false
-            if let p = readFileAt(d, "pid", limit: 32), let pid = parsePID(p),
-               kill(pid, 0) != 0, errno == ESRCH {
+            if let p = pidBytes, let pid = parsePID(p), kill(pid, 0) != 0, errno == ESRCH {
                 gone = true
             }
             // A runner publishes its exit status and then ends: one that is gone may have
             // finished after the look above, and another result may have removed the run
             // since. One more look under the lock tells these apart; a run is reported as
             // interrupted only when it is still there without a result.
-            if gone {
+            do {
                 let (seen, rc) = look()
                 guard let s = seen else { return rc }
                 switch judge(s, waited: waited) {
@@ -225,6 +230,8 @@ public func result(_ id: String, wait: Int) -> Int32 {
     case .ok(let c, let o, let m)?:
         (code, output, messages) = (c, o, m)
     }
+    // The last point at which an interruption leaves the run untouched and prints nothing.
+    if let s = takePendingSignal() { return 128 + s }
     // Both files were read to their end before anything is printed. They are written piece
     // by piece: joining them would hold every byte of a large result twice.
     var head = "started=yes\nfinished=yes\nexit_code=\(code)\n"

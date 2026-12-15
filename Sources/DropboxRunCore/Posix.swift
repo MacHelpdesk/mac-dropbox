@@ -191,7 +191,9 @@ public func parsePID(_ bytes: [UInt8]) -> pid_t? {
 /// names the folder that holds this very executable and that folder is a `tool.` folder.
 /// Anything else is left alone. A tool that is killed leaves its copy behind.
 public func removeOwnCopy() {
+    // No trailing slash: with one, lstat would look through a link to the folder behind it.
     guard let d = getenv("DROPBOX_FIX_TOOL_COPY_DIR").map({ String(cString: $0) }), d.hasPrefix("/"),
+          !d.hasSuffix("/"),
           let name = d.split(separator: "/").last, name.hasPrefix("tool."),
           let realDir = realpath(d, nil) else { return }
     let dir = String(cString: realDir)
@@ -199,7 +201,7 @@ public func removeOwnCopy() {
     // The folder itself, not a link to it, is a `tool.` folder: a link named tool.x to a
     // build folder is not a private copy.
     guard let realName = dir.split(separator: "/").last, realName.hasPrefix("tool."),
-          Array(d.utf8) == Array(dir.utf8) || lstatIsDir(d) else { return }
+          lstatIsDir(d) else { return }
     guard let me = selfExecutable(), me == dir + "/dropbox-run" else { return }
     let fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else { return }
