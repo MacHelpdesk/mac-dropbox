@@ -125,6 +125,7 @@ struct ModeTests {
         _ = try openRunsFolder(create: false, home: home)
     }
 
+    // spec-example: dropbox-local-files / a name that starts with a combining mark is a level of its own
     @Test("a name that starts with a combining mark is a level of its own")
     func combiningMarkLevel() throws {
         let t = try TempFolder()
@@ -207,6 +208,7 @@ struct RunTests {
         flock(other.fd, LOCK_UN)
     }
 
+    // spec-example: dropbox-local-files / a run lock that cannot be taken runs nothing
     @Test("a run lock that cannot be taken runs nothing")
     func aRunLockThatCannotBeTakenRunsNothing() throws {
         let (tmp, runs) = try makeRuns()
@@ -281,6 +283,7 @@ struct RunTests {
         #expect(removeRun(run))
     }
 
+    // spec-example: dropbox-local-files / a script is not sent when nobody can read it
     @Test("a script is not sent when nobody can read it")
     func aScriptIsNotSentWhenNobodyCanReadIt() {
         signal(SIGPIPE, SIG_IGN)
@@ -300,6 +303,7 @@ struct RunTests {
         withExtendedLifetime(childEnd) {}
     }
 
+    // spec-example: dropbox-local-files / a name that cannot be looked up is not absent
     @Test("a name that cannot be looked up is not absent")
     func aNameThatCannotBeLookedUpIsNotAbsent() throws {
         let (tmp, runs) = try makeRuns()

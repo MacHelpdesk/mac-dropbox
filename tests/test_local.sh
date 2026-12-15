@@ -1094,6 +1094,10 @@ assert_eq    "lock held: accepted once it ends" 0 "$rc"
 teardown
 
 # spec-example: dropbox-local-files / a read left behind keeps the lock
+# The dd stub records its own pid and its parent's (the download's shell) once it is
+# blocking. The runner and the download's shell are then ended, and so is everything else
+# the shell started (the sleep of its polling loop holds the lock as well): the refusal is
+# tested only once the read is the one holder left (round 2, item 14).
 setup
 mkfile a.pdf 1000 dataless
 echo on > "$STUB_STATE/policy"
@@ -1102,14 +1106,40 @@ OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
 RUN="$(runs_dir)/$(run_id_of)"
 ( cd / && exec "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1 &
 RP=$!
-n=0; while [ "$(reads a.pdf)" -lt 1 ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-kill -9 "$RP"; wait "$RP" 2>/dev/null
-# Kill the download's shell as well, so that only the read itself is left holding the lock.
-while read -r pp; do [ -n "$pp" ] && kill -9 "$pp" 2>/dev/null; done < "$STUB_STATE/dd_parents"
-sleep 0.5
+# Ready when the stub has written both pids as whole lines (read fails on a partial line).
+dp=""; pp=""; n=0
+while [ "$n" -lt 100 ]; do
+  if [ -s "$STUB_STATE/dd_parents" ] && IFS= read -r pp < "$STUB_STATE/dd_parents" && IFS= read -r dp < "$STUB_STATE/hang_pids"; then break; fi
+  dp=""; pp=""
+  sleep 0.1; n=$((n + 1))
+done
+case "$dp$pp" in ''|*[!0-9]*) bad "read left behind: the read and its shell are known" "read [$dp] shell [$pp]" ;; *) ok "read left behind: the read and its shell are known" ;; esac
+# End the runner and the download's shell, then everything else in the download's process
+# group (its leader is that shell) that is neither the read nor a child of the read. The
+# shell is not stopped first: a stopped member of a group that loses its parent gets HUP,
+# and so would the read.
+kill -9 "$RP" 2>/dev/null; wait "$RP" 2>/dev/null
+kill -9 "$pp" 2>/dev/null
+n=0
+while [ "$n" -lt 50 ]; do
+  alive=""
+  kill -0 "$RP" 2>/dev/null && alive="$alive $RP"
+  for o in $(/usr/bin/pgrep -g "$pp"); do
+    [ "$o" = "$dp" ] && continue
+    [ "$(ps -o ppid= -p "$o" 2>/dev/null | tr -d ' ')" = "$dp" ] && continue
+    alive="$alive $o"
+    kill -9 "$o" 2>/dev/null
+  done
+  [ -z "$alive" ] && break
+  sleep 0.1; n=$((n + 1))
+done
+assert_eq "read left behind: the runner, the download's shell and what else it started are gone" "" "$alive"
+kill -0 "$dp" 2>/dev/null && ok "read left behind: the read is still running" || bad "read left behind: the read is still running" "pid $dp is gone"
 mkfile b.pdf 1000 dataless
 OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX/b.pdf" 2>"$T/stderr")"; rc=$?
 assert_eq "read left behind: refused while only the read lives" 9 "$rc"
+kill -0 "$dp" 2>/dev/null && ok "read left behind: the read was running when it was refused" || bad "read left behind: the read was running when it was refused" "pid $dp is gone"
+assert_eq "read left behind: no Terminal call for the refused one" 1 "$(terminal_calls)"
 touch "$STUB_STATE/release"
 rc=9; n=0
 while [ "$rc" -eq 9 ] && [ "$n" -lt 30 ]; do
@@ -1118,6 +1148,7 @@ while [ "$rc" -eq 9 ] && [ "$n" -lt 30 ]; do
   n=$((n + 1))
 done
 assert_eq "read left behind: accepted once it ends" 0 "$rc"
+kill -0 "$dp" 2>/dev/null && { bad "read left behind: the read had ended when it was accepted" "pid $dp alive"; kill -9 "$dp"; } || ok "read left behind: the read had ended when it was accepted"
 teardown
 
 # spec-example: dropbox-local-files / an interrupt reaches the download
@@ -1596,6 +1627,9 @@ plugin_copy() {
   PSCRIPT="$T/plugin/scripts/dropbox-fix.sh"
 }
 digest() { shasum -a 256 "$1" | awk '{ print $1 }'; }
+# The private copies of an installed tool that are left under the install folder
+# (~/.local/share/mac-dropbox/tool.XXXXXX; before round 2 of #36 they were in TMPDIR).
+tool_copies() { ls -A "$HOME/.local/share/mac-dropbox" 2>/dev/null | grep '^tool\.'; }
 
 # spec-example: dropbox-local-files / no pin, exit 10
 setup
@@ -1729,13 +1763,13 @@ chmod 777 "$HOME/.local/share/mac-dropbox"
 OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
 assert_eq "checked copy: a non-executable installed file still runs, as a copy" 0 "$rc"
 assert_eq "checked copy: output" "online_only=0" "$OUT"
-assert_eq "checked copy: the private copy is removed" "" "$(ls -A "$TMPDIR" | grep '^mac-dropbox-tool' )"
+assert_eq "checked copy: the private copy is removed" "" "$(tool_copies)"
 # The same file with one byte changed is refused, wherever it was changed from.
 printf 'x' >> "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
 OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "checked copy: changed bytes are refused" 10 "$rc"
 assert_has "checked copy: says it does not match" "does not match" "$(cat "$T/stderr")"
-assert_eq  "checked copy: no copy left after a refusal" "" "$(ls -A "$TMPDIR" | grep '^mac-dropbox-tool' )"
+assert_eq  "checked copy: no copy left after a refusal" "" "$(tool_copies)"
 teardown
 
 # DROPBOX_FIX_TOOL set but empty, or not an absolute path, is no tool (exit 10).
@@ -1768,7 +1802,8 @@ assert_eq "install onto a folder: the folder stays empty" "" "$(ls -A "$BIN/drop
 assert_eq "install onto a folder: no temporary file left" "dropbox-run-1.0.0" "$(ls -A "$BIN")"
 teardown
 
-# A broken pipe on standard output: the run id goes to stderr and the exit status is 1.
+# spec-example: dropbox-local-files / a broken pipe on standard output
+# The run id goes to stderr and the exit status is 1.
 setup
 mkfile a.pdf 1000 dataless
 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr" | { exec 0<&-; sleep 2; }
@@ -1777,6 +1812,7 @@ assert_eq  "broken pipe: exit status" 1 "$rc"
 assert_has "broken pipe: run id on stderr" "run_id=" "$(cat "$T/stderr")"
 teardown
 
+# spec-example: dropbox-local-files / the tool shortens the wait after a recent record
 # pace wait, run as the tool is run, gives less than the pause after a recent done record.
 setup
 mkdir -p "$(runs_dir)/abcd1234"
@@ -1788,6 +1824,7 @@ case "$left" in 2[6789]|30) [ "$left" -lt 30 ] && ok "pace wait: shorter than th
 assert_eq "pace wait: a pending record waits the whole pause" 30 "$(DROPBOX_FIX_RUN_DIR="$(runs_dir)/abcd1234" "$DROPBOX_FIX_TOOL" pace mark pending; DROPBOX_FIX_RUN_DIR="$(runs_dir)/abcd1234" "$DROPBOX_FIX_TOOL" pace wait 30)"
 teardown
 
+# spec-example: dropbox-local-files / a restrictive umask
 # A restrictive umask does not change the mode of the folders the tool creates.
 setup
 mkfile a.pdf 1000 dataless
@@ -1799,6 +1836,7 @@ assert_eq "umask 0177: the run folder is 700" 700 "$(mode_of "$(runs_dir)/$(run_
 teardown
 
 
+# spec-example: dropbox-local-files / a FIFO or an oversized file at the install path
 # The installed path is a FIFO: refused at once, nothing hangs.
 setup
 plugin_copy
@@ -1822,8 +1860,596 @@ mkdir -p "$HOME/.local/share/mac-dropbox/bin"
 OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "oversized tool: exit 10" 10 "$rc"
 assert_has "oversized tool: says it is too large" "larger than" "$(cat "$T/stderr")"
-assert_eq  "oversized tool: no copy left" "" "$(ls -A "$TMPDIR" | grep '^mac-dropbox-tool')"
+assert_eq  "oversized tool: no copy left" "" "$(tool_copies)"
 assert_eq  "oversized tool: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# --- verify round 2 of #36 ---
+
+# A pin for the built tool, and that tool installed for it.
+install_pinned() {
+  printf 'version=1.0.0\nsha256=%s\n' "$(digest "$TOOL_BIN")" > "$T/plugin/data/dropbox-run.pin"
+  mkdir -p "$HOME/.local/share/mac-dropbox/bin"
+  cp "$TOOL_BIN" "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+}
+
+# spec-example: dropbox-local-files / the checked copy is made next to the installed file
+# (round 2, item 1). TMPDIR is a folder of the test's; the find stub of the scan, which runs
+# while the copy is in use, records what is in both places.
+setup
+plugin_copy
+install_pinned
+mkfile a.pdf 1000 dataless
+cat > "$T/bin/find" <<'EOF'
+#!/bin/bash
+if [ ! -e "$STUB_STATE/copy_during" ]; then
+  ls -A "$TMPDIR" > "$STUB_STATE/tmpdir_during"
+  for d in "$HOME/.local/share/mac-dropbox"/tool.*; do
+    [ -d "$d" ] && printf '%s %s\n' "$d" "$(/usr/bin/stat -f %Lp "$d")"
+  done > "$STUB_STATE/copy_during"
+fi
+exec /usr/bin/find "$@"
+EOF
+chmod +x "$T/bin/find"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "copy location: exit status" 0 "$rc"
+case "$(run_id_of)" in ????????) ok "copy location: run_id printed" ;; *) bad "copy location: run_id printed" "[$OUT]" ;; esac
+assert_eq "copy location: nothing in TMPDIR while the tool runs" "" "$(cat "$STUB_STATE/tmpdir_during" 2>/dev/null)"
+assert_eq "copy location: one private folder under the install folder while the tool runs" 1 "$(grep -c . "$STUB_STATE/copy_during" 2>/dev/null)"
+case "$(cat "$STUB_STATE/copy_during" 2>/dev/null)" in
+  "$HOME/.local/share/mac-dropbox/tool."??????" 700") ok "copy location: it is tool.XXXXXX, mode 700" ;;
+  *) bad "copy location: it is tool.XXXXXX, mode 700" "[$(cat "$STUB_STATE/copy_during" 2>/dev/null)]" ;;
+esac
+assert_eq "copy location: removed afterwards" "" "$(tool_copies)"
+assert_eq "copy location: nothing in TMPDIR afterwards" "" "$(ls -A "$TMPDIR")"
+teardown
+
+# spec-example: dropbox-local-files / an installed tool that cannot be prepared is exit 1
+# (round 2, item 11).
+setup
+plugin_copy
+install_pinned
+mkfile a.pdf 1000 dataless
+chmod 555 "$HOME/.local/share/mac-dropbox"
+for sub in "download-via-terminal $DBX" "terminal-result abcd1234" "terminal-cancel abcd1234"; do
+  # shellcheck disable=SC2086
+  OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" $sub 2>"$T/stderr")"; rc=$?
+  assert_eq  "tool not prepared, ${sub%% *}: exit status" 1 "$rc"
+  assert_has "tool not prepared, ${sub%% *}: says it is installed" "is installed, but" "$(cat "$T/stderr")"
+  assert_has "tool not prepared, ${sub%% *}: not install-tool, not Finder" "not a case for install-tool or for the Finder route" "$(cat "$T/stderr")"
+  assert_eq  "tool not prepared, ${sub%% *}: nothing on stdout" "" "$OUT"
+done
+assert_eq "tool not prepared: no Terminal call" 0 "$(terminal_calls)"
+chmod 755 "$HOME/.local/share/mac-dropbox"
+# The installed file cannot be read: the same exit 1.
+chmod 000 "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "tool not readable: exit status" 1 "$rc"
+assert_has "tool not readable: not install-tool, not Finder" "not a case for install-tool or for the Finder route" "$(cat "$T/stderr")"
+assert_eq  "tool not readable: no copy left" "" "$(tool_copies)"
+chmod 755 "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+# Not installed, and installed with other bytes: exit 10, and stderr names install-tool.
+rm -f "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "tool not installed: exit status" 10 "$rc"
+assert_has "tool not installed: names install-tool" "run install-tool" "$(cat "$T/stderr")"
+printf 'other' > "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "tool with other bytes: exit status" 10 "$rc"
+assert_has "tool with other bytes: names install-tool" "run install-tool" "$(cat "$T/stderr")"
+assert_eq  "tool with other bytes: no Terminal call" 0 "$(terminal_calls)"
+teardown
+
+# spec-example: dropbox-local-files / a signal reaches the tool whenever it arrives
+# (round 2, item 3). The tool here is a script that records the TERM it gets.
+#
+# The moment between starting the tool and knowing its pid cannot be hit from outside, so
+# the wrapper is run with BASH_ENV naming a file that sets a DEBUG trap: bash runs it before
+# every simple command, and the file sends TERM to the wrapper itself right before the
+# command named in HOOK_AT. The script is run as it is; nothing in it is changed.
+fake_tool() {
+  cat > "$T/fake-tool" <<'EOF'
+#!/bin/bash
+trap 'echo TERM >> "$STUB_STATE/tool_signals"; exit 7' TERM
+echo $$ > "$STUB_STATE/tool_pid"
+n=0; while [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+echo "not signalled" >> "$STUB_STATE/tool_signals"
+exit 0
+EOF
+  cat > "$T/hook.sh" <<'EOF'
+set -T
+hook_at() {
+  case "$0" in */dropbox-fix.sh) ;; *) return 0 ;; esac
+  [ -e "$STUB_STATE/hooked" ] && return 0
+  case "$1" in
+    "$HOOK_AT"*) : > "$STUB_STATE/hooked"; kill -TERM $$ ;;
+  esac
+  return 0
+}
+trap 'hook_at "$BASH_COMMAND"' DEBUG
+EOF
+  chmod +x "$T/fake-tool"
+}
+# The processes still running the fake tool.
+fake_tool_left() { /usr/bin/pgrep -f "$T/fake-tool" | tr '\n' ' '; }
+
+setup
+fake_tool
+mkdir -p "$(runs_dir)"
+DROPBOX_FIX_TOOL="$T/fake-tool" /bin/bash "$SCRIPT" terminal-cancel abcd1234 >/dev/null 2>&1 &
+WP=$!
+n=0; while [ ! -s "$STUB_STATE/tool_pid" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+kill -TERM "$WP"
+wait "$WP"; rc=$?
+assert_eq "signal after the tool started: the wrapper ends with the tool's status" 7 "$rc"
+assert_eq "signal after the tool started: the tool got TERM" TERM "$(cat "$STUB_STATE/tool_signals" 2>/dev/null)"
+assert_eq "signal after the tool started: no tool left" "" "$(fake_tool_left)"
+teardown
+
+for at in 'TOOL_PID=$!' '"$TOOL" "$@"'; do
+  case "$at" in TOOL_PID*) label="signal before the tool's pid is known" ;; *) label="signal before the tool is started" ;; esac
+  setup
+  fake_tool
+  t0=$SECONDS
+  DROPBOX_FIX_TOOL="$T/fake-tool" BASH_ENV="$T/hook.sh" HOOK_AT="$at" /bin/bash "$SCRIPT" terminal-cancel abcd1234 >/dev/null 2>&1; rc=$?
+  [ -e "$STUB_STATE/hooked" ] && ok "$label: the signal was sent at that point" || bad "$label: the signal was sent at that point" "the hook never ran"
+  # The tool is told, and the wrapper waits for it: its trap gives 7; a tool that got TERM
+  # before it could set its trap ends by it, 143.
+  case "$rc" in 7|143) ok "$label: the wrapper ends with the tool's status ($rc)" ;; *) bad "$label: the wrapper ends with the tool's status" "$rc" ;; esac
+  left="$(fake_tool_left)"
+  assert_eq "$label: no tool left running without having been told" "" "$left"
+  [ -z "$left" ] || kill -9 $left 2>/dev/null
+  [ $((SECONDS - t0)) -le 5 ] && ok "$label: ends at once" || bad "$label: ends at once" "took $((SECONDS - t0))s"
+  assert_lacks "$label: the tool did not run to its end" "not signalled" "$(cat "$STUB_STATE/tool_signals" 2>/dev/null)"
+  teardown
+done
+
+# spec-example: dropbox-local-files / a signal that is waiting outranks a held lock
+# (round 2, item 3). launch is started with TERM blocked and already pending.
+setup
+mkfile a.pdf 1000 dataless
+hold_lock "held0001 123"
+perl -MPOSIX -e 'my $s = POSIX::SigSet->new(SIGTERM); sigprocmask(SIG_BLOCK, $s) or die; kill "TERM", $$; exec @ARGV or die' \
+  "$DROPBOX_FIX_TOOL" launch --script "$SCRIPT" --iopolicy "$REPO_ROOT/plugin/scripts/iopolicy.js" --pause 0 --osa-wait 5 -- "$DBX" >/dev/null 2>"$T/stderr"; rc=$?
+assert_eq "pending signal and a held lock: exit status" 143 "$rc"
+assert_eq "pending signal and a held lock: no Terminal call" 0 "$(terminal_calls)"
+assert_eq "pending signal and a held lock: only the lock" "lock" "$(ls -A "$(runs_dir)")"
+stop_lock
+teardown
+
+# spec-example: dropbox-local-files / an entry that is not the run's keeps the whole run
+# (round 2, items 5 and 6). terminal-cancel: the run stays cancelled and can be found.
+setup
+mkrun
+: > "$RUN/path"
+: > "$RUN/someone-elses"
+OUT="$(/bin/bash "$SCRIPT" terminal-cancel test0001 2>"$T/stderr")"; rc=$?
+assert_eq  "cancel, foreign entry: exit status" 0 "$rc"
+assert_eq  "cancel, foreign entry: cancelled" yes "$(sig cancelled)"
+assert_has "cancel, foreign entry: says nothing was removed" "nothing of the run was removed" "$(cat "$T/stderr")"
+assert_eq  "cancel, foreign entry: claim kept" cancel "$(readlink "$RUN/claim" 2>/dev/null)"
+[ -f "$RUN/mac-dropbox-run" ] && ok "cancel, foreign entry: marker kept" || bad "cancel, foreign entry: marker kept" "removed"
+[ -f "$RUN/path" ] && ok "cancel, foreign entry: the run's own file kept" || bad "cancel, foreign entry: the run's own file kept" "removed"
+[ -f "$RUN/someone-elses" ] && ok "cancel, foreign entry: the other file kept" || bad "cancel, foreign entry: the other file kept" "removed"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq  "cancel, foreign entry: the run is still found" 0 "$rc"
+assert_eq  "cancel, foreign entry: and reported as cancelled" yes "$(sig cancelled)"
+# A runner that Terminal starts later does nothing.
+( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1; rc=$?
+assert_eq  "cancel, foreign entry: a late runner exit status" 0 "$rc"
+[ -e "$RUN/pid" ] && bad "cancel, foreign entry: a late runner writes nothing" "pid written" || ok "cancel, foreign entry: a late runner writes nothing"
+teardown
+
+# spec-example: dropbox-local-files / a result whose run cannot be removed can be read again
+# terminal-result: the result is printed, the run stays whole and can be read again.
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 0 > "$RUN/exit_code"
+echo downloaded=1 > "$RUN/output"
+echo "pass 1, file 1/1: a.pdf" > "$RUN/messages"
+: > "$RUN/someone-elses"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>"$T/stderr")"; rc=$?
+assert_eq  "result, foreign entry: exit status" 0 "$rc"
+assert_eq  "result, foreign entry: finished" yes "$(sig finished)"
+assert_has "result, foreign entry: says nothing was removed" "nothing of the run was removed" "$(cat "$T/stderr")"
+assert_eq  "result, foreign entry: claim kept" runner "$(readlink "$RUN/claim" 2>/dev/null)"
+assert_eq  "result, foreign entry: every entry kept" "claim exit_code mac-dropbox-run messages output someone-elses" "$(ls -A "$RUN" | tr '\n' ' ' | sed 's/ $//')"
+OUT2="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq  "result, foreign entry: read again, exit status" 0 "$rc"
+assert_eq  "result, foreign entry: read again, the same result" "$OUT" "$OUT2"
+teardown
+
+# spec-example: dropbox-local-files / a marker that cannot be removed keeps the claim
+# (round 2, item 5).
+setup
+mkrun
+: > "$RUN/path"
+chflags uchg "$RUN/mac-dropbox-run"
+OUT="$(/bin/bash "$SCRIPT" terminal-cancel test0001 2>/dev/null)"; rc=$?
+assert_eq "cancel, marker locked: exit status" 0 "$rc"
+assert_eq "cancel, marker locked: cancelled" yes "$(sig cancelled)"
+assert_eq "cancel, marker locked: claim kept" cancel "$(readlink "$RUN/claim" 2>/dev/null)"
+[ -f "$RUN/path" ] && ok "cancel, marker locked: nothing removed" || bad "cancel, marker locked: nothing removed" "path removed"
+( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1
+assert_eq "cancel, marker locked: a late runner does not claim it" cancel "$(readlink "$RUN/claim" 2>/dev/null)"
+[ -e "$RUN/pid" ] && bad "cancel, marker locked: a late runner writes nothing" "pid written" || ok "cancel, marker locked: a late runner writes nothing"
+chflags nouchg "$RUN/mac-dropbox-run"
+teardown
+
+# spec-example: dropbox-local-files / a link where a file of the run belongs is not removed
+# (round 2, item 5).
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 0 > "$RUN/exit_code"
+echo downloaded=1 > "$RUN/output"
+echo kept > "$T/elsewhere"
+ln -s "$T/elsewhere" "$RUN/path"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq "result, linked file: exit status" 0 "$rc"
+assert_eq "result, linked file: finished" yes "$(sig finished)"
+[ -L "$RUN/path" ] && ok "result, linked file: the link is left" || bad "result, linked file: the link is left" "removed"
+[ -f "$RUN/mac-dropbox-run" ] && [ -f "$RUN/exit_code" ] && ok "result, linked file: the run is kept whole" || bad "result, linked file: the run is kept whole" "$(ls -A "$RUN")"
+teardown
+
+# spec-example: dropbox-local-files / an exit status of any length is reported
+# (round 2, item 12)
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 123456 > "$RUN/exit_code"
+echo downloaded=0 > "$RUN/output"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq "long exit status: exit status" 0 "$rc"
+assert_eq "long exit status: reported as written" 123456 "$(sig exit_code)"
+teardown
+setup
+mkrun
+ln -s runner "$RUN/claim"
+printf '%0100d\n' 7 > "$RUN/exit_code"
+echo downloaded=0 > "$RUN/output"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq "100-digit exit status: exit status" 0 "$rc"
+assert_eq "100-digit exit status: reported as written" "$(printf '%0100d' 7)" "$(sig exit_code)"
+teardown
+# A pid file that is not a pid is not taken for a runner that ended.
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 99999999999 > "$RUN/pid"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"
+assert_eq "pid out of range: not reported as interrupted" "" "$(sig interrupted)"
+assert_eq "pid out of range: finished" no "$(sig finished)"
+teardown
+
+# spec-example: dropbox-local-files / a large result is printed byte for byte
+# (round 2, item 16)
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 2 > "$RUN/exit_code"
+{ printf 'downloaded=0\nstill_online_only=1\n'; /usr/bin/head -c 3000000 /dev/zero | tr '\0' 'x'; printf 'stopped=timeouts'; } > "$RUN/output"
+{ /usr/bin/head -c 2000000 /dev/zero | tr '\0' 'm'; printf '\n'; } > "$RUN/messages"
+{ printf 'started=yes\nfinished=yes\nexit_code=2\n--- download output ---\n'; cat "$RUN/output"; printf '\n--- download messages ---\n'; cat "$RUN/messages"; } > "$T/want"
+/bin/bash "$SCRIPT" terminal-result test0001 > "$T/got" 2>/dev/null; rc=$?
+assert_eq "large result: exit status" 0 "$rc"
+cmp -s "$T/want" "$T/got" && ok "large result: byte for byte, a stop line that starts no line is not one" || bad "large result: byte for byte" "differs ($(wc -c < "$T/got" | tr -d ' ') bytes, want $(wc -c < "$T/want" | tr -d ' '))"
+[ -e "$RUN" ] && bad "large result: run removed" "still there" || ok "large result: run removed"
+teardown
+
+# spec-example: dropbox-local-files / a umask that takes the owner's bits away
+# (round 2, item 7)
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$( umask 0700; /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+ID="$(run_id_of)"
+RUN="$(runs_dir)/$ID"
+assert_eq "umask 0700: exit status" 0 "$rc"
+for d in "$HOME/.local" "$HOME/.local/state" "$HOME/.local/state/mac-dropbox" "$(runs_dir)" "$RUN"; do
+  assert_eq "umask 0700: ${d#"$HOME"/} is 700" 700 "$(mode_of "$d")"
+done
+( umask 0700; cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1
+assert_eq "umask 0700: the lock is 600" 600 "$(mode_of "$(runs_dir)/lock")"
+assert_eq "umask 0700: the output is 600" 600 "$(mode_of "$RUN/output")"
+assert_eq "umask 0700: the messages are 600" 600 "$(mode_of "$RUN/messages")"
+OUT="$( umask 0700; /bin/bash "$SCRIPT" terminal-result "$ID" 2>/dev/null)"; rc=$?
+assert_eq  "umask 0700: the result is read back" 0 "$rc"
+assert_eq  "umask 0700: exit_code" 0 "$(sig exit_code)"
+assert_has "umask 0700: the output is read back" "downloaded=1" "$OUT"
+assert_has "umask 0700: the messages are read back" "pass 1, file 1/1" "$OUT"
+chmod -R u+rwx "$HOME/.local" 2>/dev/null
+teardown
+# A lock made under umask 0200 can be opened again.
+setup
+mkfile a.pdf 1000 dataless
+OUT="$( umask 0200; /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "umask 0200: first launch" 0 "$rc"
+assert_eq "umask 0200: the lock is 600" 600 "$(mode_of "$(runs_dir)/lock")"
+OUT="$( umask 0200; /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq "umask 0200: the lock opens again for a second launch" 0 "$rc"
+chmod -R u+rwx "$HOME/.local" 2>/dev/null
+teardown
+
+# install-tool (round 2, items 8 and 9).
+install_fixture() {
+  plugin_copy
+  printf 'good' > "$T/good"
+  printf 'version=1.0.0\nsha256=%s\n' "$(digest "$T/good")" > "$T/plugin/data/dropbox-run.pin"
+  BIN="$HOME/.local/share/mac-dropbox/bin"
+}
+
+# spec-example: dropbox-local-files / install-tool leaves one regular file and no download
+setup
+install_fixture
+cat > "$T/bin/curl" <<'EOF'
+#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done
+printf 'good' > "$out"
+EOF
+chmod +x "$T/bin/curl"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" install-tool 2>/dev/null)"; rc=$?
+assert_eq "install: exit status" 0 "$rc"
+assert_eq "install: prints the path" "installed=$BIN/dropbox-run-1.0.0" "$OUT"
+[ -f "$BIN/dropbox-run-1.0.0" ] && [ ! -L "$BIN/dropbox-run-1.0.0" ] && ok "install: the destination is a regular file" || bad "install: the destination is a regular file" "$(ls -la "$BIN")"
+assert_eq "install: content is the download" good "$(cat "$BIN/dropbox-run-1.0.0" 2>/dev/null)"
+assert_eq "install: no download left beside it" "dropbox-run-1.0.0" "$(ls -A "$BIN")"
+# Installing again over the installed file replaces it.
+printf 'old' > "$BIN/dropbox-run-1.0.0"
+OUT="$(env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" install-tool 2>/dev/null)"; rc=$?
+assert_eq "install over a file: exit status" 0 "$rc"
+assert_eq "install over a file: content replaced" good "$(cat "$BIN/dropbox-run-1.0.0" 2>/dev/null)"
+assert_eq "install over a file: no download left beside it" "dropbox-run-1.0.0" "$(ls -A "$BIN")"
+teardown
+
+# spec-example: dropbox-local-files / a folder that appears at the destination after the check
+# (round 2, item 8). The DEBUG hook (see fake_tool above) makes the folder right before the
+# download is made executable, which is after the check of the destination.
+setup
+install_fixture
+cat > "$T/bin/curl" <<'EOF'
+#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done
+printf 'good' > "$out"
+EOF
+chmod +x "$T/bin/curl"
+cat > "$T/hook.sh" <<'EOF'
+set -T
+hook_at() {
+  case "$0" in */dropbox-fix.sh) ;; *) return 0 ;; esac
+  [ -e "$STUB_STATE/hooked" ] && return 0
+  case "$1" in
+    "/bin/chmod 755 "*) : > "$STUB_STATE/hooked"; /bin/mkdir "$HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" ;;
+  esac
+  return 0
+}
+trap 'hook_at "$BASH_COMMAND"' DEBUG
+EOF
+OUT="$(env -u DROPBOX_FIX_TOOL BASH_ENV="$T/hook.sh" /bin/bash "$PSCRIPT" install-tool 2>"$T/stderr")"; rc=$?
+[ -e "$STUB_STATE/hooked" ] && ok "folder after the check: the folder was made after the check" || bad "folder after the check: the folder was made after the check" "the hook never ran"
+assert_eq  "folder after the check: exit status" 1 "$rc"
+assert_eq  "folder after the check: no installed= line" "" "$OUT"
+assert_has "folder after the check: says so" "could not install" "$(cat "$T/stderr")"
+assert_eq  "folder after the check: the folder stays empty" "" "$(ls -A "$BIN/dropbox-run-1.0.0" 2>/dev/null)"
+assert_eq  "folder after the check: no download left beside it" "dropbox-run-1.0.0" "$(ls -A "$BIN")"
+teardown
+
+# spec-example: dropbox-local-files / install-tool interrupted during the download
+# (round 2, item 9)
+# The curl stub ends on its own after two seconds: bash runs a trap only once the command
+# it waits for has ended.
+setup
+install_fixture
+cat > "$T/bin/curl" <<'EOF'
+#!/bin/bash
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done
+printf 'go' > "$out"
+echo "$out" > "$STUB_STATE/curl_out"
+sleep 2
+printf 'od' >> "$out"
+EOF
+chmod +x "$T/bin/curl"
+env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" install-tool >"$T/stdout" 2>/dev/null &
+IP=$!
+n=0; while [ ! -s "$STUB_STATE/curl_out" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+[ -f "$(cat "$STUB_STATE/curl_out" 2>/dev/null)" ] && ok "install interrupted: the download was in the bin folder" || bad "install interrupted: the download was in the bin folder" "[$(cat "$STUB_STATE/curl_out" 2>/dev/null)]"
+kill -TERM "$IP"
+wait "$IP"; rc=$?
+assert_eq "install interrupted: exit status" 143 "$rc"
+assert_eq "install interrupted: nothing printed" "" "$(cat "$T/stdout")"
+assert_eq "install interrupted: nothing left in the bin folder" "" "$(ls -A "$BIN")"
+teardown
+
+# The script itself: install_tool has no mv, and run_tool sets its traps before the tool starts.
+body_of() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
+assert_eq "install_tool: no mv" "" "$(body_of install_tool | grep -v '^ *#' | grep -E '(^|[^a-z_])mv ')"
+tl="$(body_of run_tool | grep -n "trap 'pass_on TERM' TERM" | cut -d: -f1)"
+sl="$(body_of run_tool | grep -n '"\$TOOL" "\$@" &' | cut -d: -f1)"
+if [ -n "$tl" ] && [ -n "$sl" ] && [ "$tl" -lt "$sl" ]; then ok "run_tool: the traps are set before the tool is started"
+else bad "run_tool: the traps are set before the tool is started" "trap at [$tl], start at [$sl]"; fi
+
+# spec-example: dropbox-local-files / a pause cut short is exit 1
+# (round 2, item 10)
+# Before the first read: no record, so the runner's download waits the whole pause.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(DROPBOX_FIX_PAUSE=20 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+t0=$SECONDS
+( cd / && exec "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1 &
+RP=$!
+n=0; while ! grep -q 'pausing 20s since the last read of an earlier run' "$RUN/messages" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+sleep 0.5
+kill -TERM "$RP"
+wait "$RP"
+[ $((SECONDS - t0)) -le 15 ] && ok "pause cut short, first read: the runner ends at once" || bad "pause cut short, first read: the runner ends at once" "took $((SECONDS - t0))s"
+assert_eq  "pause cut short, first read: exit_code" 1 "$(cat "$RUN/exit_code" 2>/dev/null)"
+assert_has "pause cut short, first read: says so" "the pause was cut short" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_eq  "pause cut short, first read: no read" 0 "$(reads)"
+assert_eq  "pause cut short, first read: no summary" "" "$(cat "$RUN/output" 2>/dev/null)"
+teardown
+
+# Between two files: a done record of this boot from long ago, so the first read does not wait.
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(DROPBOX_FIX_PAUSE=20 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+printf 'mac-dropbox-pace 1 %s 1 done\n' "$(sysctl -n kern.bootsessionuuid)" > "$(runs_dir)/last-read"
+t0=$SECONDS
+( cd / && exec "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1 &
+RP=$!
+n=0; while ! grep -qx '  pausing 20s' "$RUN/messages" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+sleep 0.5
+kill -TERM "$RP"
+wait "$RP"
+[ $((SECONDS - t0)) -le 15 ] && ok "pause cut short, between files: the runner ends at once" || bad "pause cut short, between files: the runner ends at once" "took $((SECONDS - t0))s"
+assert_eq    "pause cut short, between files: exit_code" 1 "$(cat "$RUN/exit_code" 2>/dev/null)"
+assert_has   "pause cut short, between files: says so" "the pause was cut short" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_lacks "pause cut short, between files: the first read did not wait" "since the last read" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_eq    "pause cut short, between files: one read" 1 "$(reads)"
+assert_eq    "pause cut short, between files: the second file was not read" 0 "$(reads b.pdf)"
+teardown
+
+# A download run directly: TERM to the shell alone is handled when the sleep ends, as a
+# pause cut short.
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+DROPBOX_FIX_PAUSE=3 /bin/bash "$SCRIPT" download "$DBX" >"$T/stdout" 2>"$T/stderr" &
+DP=$!
+n=0; while ! grep -qx '  pausing 3s' "$T/stderr" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+kill -TERM "$DP"
+wait "$DP"; rc=$?
+assert_eq  "pause cut short, direct download: exit status" 1 "$rc"
+assert_has "pause cut short, direct download: says so" "the pause was cut short" "$(cat "$T/stderr")"
+assert_eq  "pause cut short, direct download: one read" 1 "$(reads)"
+assert_eq  "pause cut short, direct download: no summary" "" "$(cat "$T/stdout")"
+assert_no_reads_left "pause cut short, direct download"
+teardown
+# Outside a pause a signal is still 128 plus its number.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+echo a.pdf > "$STUB_STATE/hang"
+/bin/bash "$SCRIPT" download "$DBX" >/dev/null 2>&1 &
+DP=$!
+n=0; while [ ! -s "$STUB_STATE/hang_pids" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+kill -TERM "$DP"
+wait "$DP"; rc=$?
+assert_eq "signal during a read: exit status" 143 "$rc"
+assert_no_reads_left "signal during a read"
+teardown
+
+# spec-example: dropbox-local-files / a paced download with a pause of 0 still asks
+# (round 2, item 10). The tool is a script that records how it is called.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+cat > "$T/fake-tool" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$STUB_STATE/tool_calls"
+case "$1 $2" in "pace wait") echo 0 ;; esac
+exit 0
+EOF
+chmod +x "$T/fake-tool"
+mkdir -p "$T/rundir"
+OUT="$(DROPBOX_FIX_RUN_DIR="$T/rundir" DROPBOX_FIX_TOOL="$T/fake-tool" DROPBOX_FIX_PAUSE=0 /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq    "paced, pause 0: exit status" 0 "$rc"
+assert_eq    "paced, pause 0: downloaded" 1 "$(sig downloaded)"
+assert_eq    "paced, pause 0: pace wait 0 asked once" 1 "$(grep -cx 'pace wait 0' "$STUB_STATE/tool_calls" 2>/dev/null)"
+assert_eq    "paced, pause 0: asked before the first mark" "pace wait 0" "$(head -1 "$STUB_STATE/tool_calls" 2>/dev/null)"
+assert_lacks "paced, pause 0: nothing waited" "pausing" "$(cat "$T/stderr")"
+teardown
+
+# spec-example: dropbox-local-files / an interrupted scan leaves no process behind
+# (round 2, item 13)
+setup
+mkfile a.pdf 1000 dataless
+cat > "$T/bin/find" <<'EOF'
+#!/bin/bash
+echo $$ > "$STUB_STATE/find_pid"
+exec /bin/sleep 60
+EOF
+chmod +x "$T/bin/find"
+t0=$SECONDS
+/bin/bash "$SCRIPT" download-via-terminal "$DBX" >"$T/stdout" 2>"$T/stderr" &
+LP=$!
+n=0; while [ ! -s "$STUB_STATE/find_pid" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+FP="$(cat "$STUB_STATE/find_pid" 2>/dev/null)"
+[ -n "$FP" ] && kill -0 "$FP" 2>/dev/null && ok "interrupted scan: the scan's find was running" || bad "interrupted scan: the scan's find was running" "pid [$FP]"
+kill -TERM "$LP"
+wait "$LP"; rc=$?
+took=$((SECONDS - t0))
+assert_eq "interrupted scan: exit status" 143 "$rc"
+[ "$took" -le 10 ] && ok "interrupted scan: ends within 10 seconds ($took)" || bad "interrupted scan: ends within 10 seconds" "took $took"
+if [ -n "$FP" ] && kill -0 "$FP" 2>/dev/null; then bad "interrupted scan: no find left running" "pid $FP alive"; kill -9 "$FP"
+else ok "interrupted scan: no find left running"; fi
+assert_eq "interrupted scan: no Terminal call" 0 "$(terminal_calls)"
+assert_eq "interrupted scan: no run left" "" "$(runs_left)"
+assert_eq "interrupted scan: nothing printed" "" "$(cat "$T/stdout")"
+teardown
+
+# --- pace, run as the tool is run (round 2, items 14 and 17) ---
+pace_fixture() {
+  mkdir -p "$(runs_dir)/abcd1234"
+  chmod 700 "$HOME/.local" "$HOME/.local/state" "$HOME/.local/state/mac-dropbox" "$(runs_dir)" "$(runs_dir)/abcd1234"
+  PACE_RUN="$(runs_dir)/abcd1234"
+  BOOT="$(sysctl -n kern.bootsessionuuid)"
+}
+pace() { DROPBOX_FIX_RUN_DIR="$PACE_RUN" "$DROPBOX_FIX_TOOL" pace "$@"; }
+
+# spec-example: dropbox-local-files / the tool answers the whole pause for a record it cannot trust
+setup
+pace_fixture
+assert_eq "pace wait: no record" 30 "$(pace wait 30)"
+printf 'mac-dropbox-pace 1 %s 1 done\n' "$BOOT" > "$(runs_dir)/last-read"
+assert_eq "pace wait: a done record of this boot from long ago" 0 "$(pace wait 30)"
+printf 'mac-dropbox-pace 1 00000000-0000-0000-0000-000000000000 1 done\n' > "$(runs_dir)/last-read"
+assert_eq "pace wait: a record of another boot" 30 "$(pace wait 30)"
+printf 'mac-dropbox-pace 1 %s 1 done\nmac-dropbox-pace 1 %s 1 done\n' "$BOOT" "$BOOT" > "$(runs_dir)/last-read"
+assert_eq "pace wait: a record with a second line" 30 "$(pace wait 30)"
+printf 'mac-dropbox-pace 1 %s 1 done' "$BOOT" > "$(runs_dir)/last-read"
+assert_eq "pace wait: a record without its newline" 30 "$(pace wait 30)"
+printf 'mac-dropbox-pace 1 %s 1 pending\n' "$BOOT" > "$(runs_dir)/last-read"
+assert_eq "pace wait: a pending record" 30 "$(pace wait 30)"
+rm -f "$(runs_dir)/last-read"
+mkdir "$(runs_dir)/last-read"
+assert_eq "pace wait: a folder in place of the record" 30 "$(pace wait 30)"
+assert_eq "pace wait: the folder is left alone" "" "$(ls -A "$(runs_dir)/last-read")"
+rmdir "$(runs_dir)/last-read"
+assert_eq "pace wait: a pause of 0" 0 "$(pace wait 0)"
+# Outside a run folder that meets the contract the answer is the whole pause.
+chmod 755 "$PACE_RUN"
+assert_eq "pace wait: a run folder outside the contract" 30 "$(pace wait 30)"
+teardown
+
+# spec-example: dropbox-local-files / a FIFO in place of the record is removed, a folder is not
+setup
+pace_fixture
+mkfifo "$(runs_dir)/last-read"
+ERR="$(pace mark done 2>&1 >/dev/null)"; rc=$?
+assert_eq  "pace mark, FIFO record: exit status" 0 "$rc"
+assert_has "pace mark, FIFO record: the next run waits the full pause" "the next run will wait the full pause" "$ERR"
+[ -e "$(runs_dir)/last-read" ] || [ -L "$(runs_dir)/last-read" ] && bad "pace mark, FIFO record: removed" "still there" || ok "pace mark, FIFO record: removed"
+assert_eq  "pace mark, FIFO record: the next wait is the whole pause" 30 "$(pace wait 30)"
+pace mark done 2>/dev/null; rc=$?
+assert_eq  "pace mark, FIFO record: the next mark is written" 0 "$rc"
+rec=""; [ -f "$(runs_dir)/last-read" ] && rec="$(cat "$(runs_dir)/last-read")"
+case "$rec" in "mac-dropbox-pace 1 $BOOT "*" done") ok "pace mark, FIFO record: a record again" ;; *) bad "pace mark, FIFO record: a record again" "[$rec]" ;; esac
+rm -f "$(runs_dir)/last-read"
+mkdir "$(runs_dir)/last-read"
+ERR="$(pace mark done 2>&1 >/dev/null)"; rc=$?
+assert_eq  "pace mark, folder record: exit status" 1 "$rc"
+assert_has "pace mark, folder record: says so" "could not be recorded nor the old record" "$ERR"
+[ -d "$(runs_dir)/last-read" ] && ok "pace mark, folder record: the folder is left" || bad "pace mark, folder record: the folder is left" "gone"
 teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
