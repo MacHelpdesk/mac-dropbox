@@ -45,6 +45,16 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
   - `terminal-result` 對 `exit_code` 與 `claim` 的查看也放進執行目錄的鎖裡，查完再確認執行目錄還在：另一個 `terminal-result` 或 `terminal-cancel` 正在移除同一個 run 時，這一個等它做完，然後結束碼 1、不印任何結果，不會把刪到一半的執行報成還沒跑完。
   - `terminal-result`、`terminal-cancel` 沒有核對過的工具時（結束碼 10），stderr 不再說改走 Finder：那次執行可能還會開始或正在讀檔，訊息改成不要在 Finder 下載同一批檔，結尾是「跑 `install-tool` 再問一次」或「回報這段訊息」。`download-via-terminal` 的訊息不變。
   - 文件不再把權限 777 的安裝資料夾寫成受保護：安裝資料夾與 plugin 同等信任，別的帳號寫得進去時不在防護範圍。
+- verify 第 4 輪之後的修正：
+  - `terminal-result` 與 `terminal-cancel` 取執行目錄的鎖改成每 50 毫秒試一次、中間看訊號、最多 10 秒：逾時回 1（stderr 說稍後再問一次），被中斷回 128 加訊號編號。`terminal-cancel` 在取鎖前、等鎖時、拿到鎖後都先看訊號，被中斷就什麼都不改。
+  - `terminal-result` 在鎖內一次看 `exit_code`、`claim`、`pid` 與執行目錄；runner 已不在時先在鎖內再看一次才報 `interrupted=yes`（結果已公布就報完成，執行目錄不在就回 1）。已經跑完的執行 `claim` 讀不到時也回 1。
+  - 只剩 runner 的 `claim`、沒有 `pid` 也沒有 `exit_code` 的執行不算進行中：`terminal-result` 回 1 並說沒有東西在跑它，`terminal-cancel` 在鎖內把殘留清掉並回 1（說清掉了或清不掉）。原本這種執行會一直被報成「已開始」，也取消不了。
+  - `dropbox-run` 從第一行就擋住 INT、TERM、HUP；`find_tool` 建新的核對複本資料夾之前，刪掉屬於本人、超過一天的 `tool.*` 資料夾。exec 之後、執行檔載入完成之前收到的訊號仍會留下複本。
+  - 啟動背景的 `head`（讀安裝檔）與 `curl` 時收到的訊號，等 pid 記下來之後才處理，包裝結束時一定停得掉它們。
+  - 掃描的 leader 已經結束、它啟動的程序還在時被中斷，launcher 也會結束那一組。
+  - 設了 `DROPBOX_FIX_TOOL` 時包裝不把 `DROPBOX_FIX_TOOL_COPY_DIR` 傳給工具；工具不把名為 `tool.x` 的捷徑當成自己的複本資料夾。
+  - launcher 被中斷時，執行目錄真的移除了才說「the run was removed」，否則說沒有叫 Terminal、執行目錄移除不了。
+  - 「no such file or folder」訊息裡的路徑，控制字元換成 `?`。
 - Swift tools 版本是 6.0；測試名稱不用反引號識別字。
 
 ### Scripts
@@ -61,12 +71,12 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 ### Skill
 
-- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被中斷（關視窗或 Ctrl-C）；驗證表多一列這一輪的修正與沒測到的部分。verify 第 3 輪：`terminal-result` 與 `terminal-cancel` 各有一張封閉的結束碼表（0、1、10、64、被中斷），其中結束碼 10（run id 發出之後工具不見了）不是 Finder 的情況；`terminal-result`、`terminal-cancel` 的結束碼 10 依 stderr 的結尾分兩種（跑 `install-tool` 再問一次／回報）；`download-via-terminal` 的表補上被中斷的一列，結束碼 10 分成「stderr 只說改走 Finder」（沒有指定工具，或 `DROPBOX_FIX_TOOL` 被設成不能用的值）與「stderr 說要跑 `install-tool`」兩種，退回 Finder 的第 5 種跟著改；說明清理沒做完時什麼情況可以再讀；複本準備不了從四種改成六種。
+- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被中斷（關視窗或 Ctrl-C）；驗證表多一列這一輪的修正與沒測到的部分。verify 第 3 輪：`terminal-result` 與 `terminal-cancel` 各有一張封閉的結束碼表（0、1、10、64、被中斷），其中結束碼 10（run id 發出之後工具不見了）不是 Finder 的情況；`terminal-result`、`terminal-cancel` 的結束碼 10 依 stderr 的結尾分兩種（跑 `install-tool` 再問一次／回報）；`download-via-terminal` 的表補上被中斷的一列，結束碼 10 分成「stderr 只說改走 Finder」（沒有指定工具，或 `DROPBOX_FIX_TOOL` 被設成不能用的值）與「stderr 說要跑 `install-tool`」兩種，退回 Finder 的第 5 種跟著改；說明清理沒做完時什麼情況可以再讀；複本準備不了從四種改成六種。verify 第 4 輪：直接 `download` 的表補上停頓中被打斷、讀取中被中斷、用法錯誤與其他結束碼；`local-status` 補上 64 與其他結束碼；`download-via-terminal` 補上其他結束碼（例如掃描被外力結束的 137）；`terminal-result`、`terminal-cancel` 的結束碼 1 分出「鎖被佔住，稍後再問」與「殘留的執行」兩列；`interrupted=yes` 優先於繼續等；`install-tool` 寫明 300 秒上限與家目錄路徑含換行。
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_local.sh` 802 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 192 項、`swift test` 32 項。
-- verify 第 2、3 輪的修正都只在測試裡用替身驗過。只有 `swift test` 的：取不到執行目錄的鎖就什麼都不做、查不到不當成不存在（含 `claim`）、腳本送不進 `osascript` 算失敗。用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序：包裝在啟動工具前收到訊號、安裝目的地在檢查之後才變成資料夾、安裝檔在檢查之後才變成 FIFO。「PATH 上的 `osascript` 不會被執行」與「複本的大小或 SHA-256 取不到是結束碼 1」是在禁止執行 `/usr/bin/osascript`、`/usr/bin/stat`、`/usr/bin/shasum` 的 sandbox 底下驗的。沒涵蓋：工具被強制結束（KILL）時 `tool.XXXXXX` 留在安裝資料夾；launch 各個檢查點的訊號處理只測了「一開始就有訊號在等、鎖又被別人持有」一種；取不到執行目錄的鎖時 launch 印的訊息；視窗裡的程式剛公布結果就結束、`terminal-result` 剛好在兩次查看之間的情況；刪結果檔途中失敗。「讀取留下來仍持有鎖」的測試等 pid 寫完整、確認 process group 的列舉看得到讀取、其他持有者都結束而讀取還在，才測拒絕與放行。
+- 只在測試裡驗過：`tests/test_local.sh` 898 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 224 項、`swift test` 32 項。
+- verify 第 2、3、4 輪的修正都只在測試裡用替身驗過。只有 `swift test` 的：取不到執行目錄的鎖就什麼都不做、查不到不當成不存在（含 `claim`）、腳本送不進 `osascript` 算失敗。用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序：包裝在啟動工具前收到訊號、安裝目的地在檢查之後才變成資料夾、安裝檔在檢查之後才變成 FIFO、背景的讀取與 `curl` 的 pid 記下來之前收到訊號。「PATH 上的 `osascript` 不會被執行」與「複本的大小或 SHA-256 取不到是結束碼 1」是在禁止執行 `/usr/bin/osascript`、`/usr/bin/stat`、`/usr/bin/shasum` 的 sandbox 底下驗的。沒涵蓋：工具被強制結束（KILL），或 exec 之後、執行檔載入完成之前收到訊號時，`tool.XXXXXX` 留在安裝資料夾（超過一天後由下一次執行清掉，這個清理有測；工具「第一行就擋住訊號」做不出確定的時序來測）；`terminal-result` 讀完程序編號之後 run 才被另一個讀取移除的時序；已經跑完的 run 的 `claim` 讀不到時回 1；launch 各個檢查點的訊號處理只測了「一開始就有訊號在等、鎖又被別人持有」一種；取不到執行目錄的鎖時 launch 印的訊息；視窗裡的程式剛公布結果就結束、`terminal-result` 剛好在兩次查看之間的情況；刪結果檔途中失敗。「讀取留下來仍持有鎖」的測試等 pid 寫完整、確認 process group 的列舉看得到讀取、其他持有者都結束而讀取還在，才測拒絕與放行。
 - hook 的判斷與提醒文字只在測試裡驗過（`tests/test_hooks.sh` 199 項）。兩則提醒改過的文字沒有在真的 Claude Code 重跑。
 - bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版在真的 Terminal 與 Dropbox 上未驗證。
 - 預建二進位的簽章、公證與 Release 還沒做，`dropbox-run.pin` 還不存在。

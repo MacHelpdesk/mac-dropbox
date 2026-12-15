@@ -206,7 +206,7 @@ assert_has "step 0: a launcher that opened nothing" "不需要下載" "$step0"
 # spec-example: dropbox-use-skill / an installed tool that cannot be prepared stops the flow
 prep="$(printf '%s\n' "$termsec0" | grep '^| 1，' | grep '準備不了')"
 assert_eq  "tool not prepared: exactly one exit 1 row names it" 1 "$(printf '%s\n' "$prep" | grep -c .)"
-assert_eq  "tool not prepared: three exit 1 rows in the launcher table" 3 "$(printf '%s\n' "$termsec0" | grep -c '^| 1，')"
+assert_eq  "tool not prepared: three exit 1 rows in the launcher table" 3 "$(printf '%s\n' "$termsec0" | sed -n '/結束碼：$/,/^讀結果/p' | grep -c '^| 1，')"
 for k in "停下" "不問 \`install-tool\`" "不走 Finder" "沒開 Terminal" "只有這六種"; do assert_has "tool not prepared: the row says $k" "$k" "$prep"; done
 assert_lacks "tool not prepared: the row does not send it to the fall-back list" "第 5 種" "$prep"
 assert_lacks "tool not prepared: fall-back row 5 is exit 10 only" "準備不了" "$fbrows"
@@ -240,6 +240,32 @@ for k in "不是 Finder 的情況" "install-tool" "Run install-tool, then ask ag
 assert_lacks "exit codes: no result is said to report a run being removed as unfinished" "可能印一次" "$whole"
 assert_has "exit codes: a failed terminal-cancel does not go to Finder" "不走 Finder" "$(printf '%s\n' "$ctab" | grep '^| 1 |')"
 assert_has "exit codes: install-tool may be asked after any of the three" "terminal-cancel\` 結束碼 10" "$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh install-tool')"
+# spec-example: dropbox-use-skill / outcomes of round 4 have a next step
+dtab="$(rows "$(section "### 在 Claude 的程序裡下載")")"
+empty="$(printf '%s\n' "$dtab" | awk -F'|' 'NF < 5 || $4 ~ /^ *$/ { print }')"
+assert_eq  "round 4: every row of the download table has a next step" "" "$empty"
+cut_row="$(printf '%s\n' "$dtab" | grep '^| 1，stderr 有 `the pause was cut short`')"
+for k in "HUP" "local-status" "scan_errors=" "不自己重跑"; do assert_has "round 4: the pause-cut-short row of download names $k" "$k" "$cut_row"; done
+assert_eq  "round 4: download has a row for an interrupted read" 1 "$(printf '%s\n' "$dtab" | grep -c '^| 129、130 或 143 |')"
+assert_eq  "round 4: download has a row for a usage error" 1 "$(printf '%s\n' "$dtab" | grep -c '^| 64 |')"
+assert_eq  "round 4: download has a default row" 1 "$(printf '%s\n' "$dtab" | grep -c '^| 其他 |')"
+assert_has "round 4: local-status names its usage error" "結束碼 64" "$(section "## Step 1")"
+lother="$(printf '%s\n' "$ltab" | grep '^| 其他 |')"
+for k in "137" "停下" "local-status" "不是 Finder 的情況"; do assert_has "round 4: the launcher's default row names $k" "$k" "$lother"; done
+assert_has "round 4: an interrupted launch may leave the run folder" "the run folder could not be removed" "$(printf '%s\n' "$ltab" | grep '^| 129、130 或 143 |')"
+wait_line="$(printf '%s\n' "$termsec0" | grep '^- `started=yes`、`finished=no`')"
+assert_has "round 4: interrupted=yes comes before waiting on" "沒有 \`interrupted=yes\`" "$wait_line"
+for t in "$rtab" "$ctab"; do
+  assert_eq  "round 4: a table has a row for a busy run lock" 1 "$(printf '%s\n' "$t" | grep -c '^| 1，stderr 結尾是 `ask again` |')"
+done
+left_r="$(printf '%s\n' "$rtab" | grep '^| 1，stderr 有 `nothing is running it` |')"
+for k in "不繼續等" "terminal-cancel RUN_ID" "local-status" "scan_errors="; do assert_has "round 4: terminal-result's leftover row names $k" "$k" "$left_r"; done
+left_c="$(printf '%s\n' "$ctab" | grep '^| 1，stderr 有 `nothing was running it`')"
+for k in "was removed" "could not be removed" "local-status" "不印 \`cancelled=\`"; do assert_has "round 4: terminal-cancel's leftover row names $k" "$k" "$left_c"; done
+assert_has "round 4: an interrupted cancel changes nothing" "interrupted; nothing was changed" "$(printf '%s\n' "$ctab" | grep '^| 129、130 或 143 |')"
+irow="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh install-tool')"
+for k in "300 秒" "換行"; do assert_has "round 4: the install-tool entry names $k" "$k" "$irow"; done
+assert_has "round 4: exit_code=8 covers a pid that cannot be recorded" "程序編號記不下來" "$termsec0"
 # spec-example: dropbox-use-skill / what can be read again after an incomplete removal
 keepline="$(printf '%s\n' "$termsec0" | grep '結果的三個檔最後刪')"
 for k in "可以再讀一次" "不保證能再讀"; do assert_has "read again: the paragraph says $k" "$k" "$keepline"; done
@@ -276,9 +302,9 @@ trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | 
 for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / the round 2 row
-r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2、3 輪')"
-assert_eq "verification: exactly one row for rounds 2 and 3 of #36" 1 "$(printf '%s\n' "$r2" | grep -c .)"
-for k in "只在測試裡用替身" "exec" "tool.XXXXXX" "DEBUG trap" "sandbox" "沒有在真的 Terminal 與 Dropbox 上跑過" "長度不限"; do assert_has "verification: the round 2 row names $k" "$k" "$r2"; done
+r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2、3、4 輪')"
+assert_eq "verification: exactly one row for rounds 2, 3 and 4 of #36" 1 "$(printf '%s\n' "$r2" | grep -c .)"
+for k in "只在測試裡用替身" "exec" "tool.XXXXXX" "DEBUG trap" "sandbox" "沒有在真的 Terminal 與 Dropbox 上跑過" "長度不限" "最多 10 秒" "超過一天" "載入完成之前"; do assert_has "verification: the round 2 row names $k" "$k" "$r2"; done
 assert_lacks "verification: the round 2 row is not the Terminal measurement" "282.3.8974" "$r2"
 assert_lacks "verification: nothing says a signal is not passed on" "不轉送" "$whole"
 assert_has   "verification: the trust row leaves a writable install folder out" "不在防護範圍" "$trustrow"
