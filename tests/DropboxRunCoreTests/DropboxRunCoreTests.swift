@@ -435,8 +435,8 @@ struct RunTests {
 
     // spec-example: dropbox-local-files / a home folder whose path a shell may read differently is not handed to Terminal
     @Test("paths a shell may read differently inside single quotes", arguments: [
-        ("/Users/me/.local", true), ("/Users/m e's/新", true), ("/Users/m\\e", false),
-        ("/Users/me!x", false), ("/Users/m\ne", false), ("/Users/m\u{7F}e", false),
+        ("/h/me/.local", true), ("/h/m e's/新", true), ("/h/m\\e", false),
+        ("/h/me!x", false), ("/h/m\ne", false), ("/h/m\u{7F}e", false),
     ])
     func pathsAShellMayReadDifferently(path: String, neutral: Bool) {
         #expect(shellNeutral(path) == neutral)
