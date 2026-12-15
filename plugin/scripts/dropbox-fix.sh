@@ -132,13 +132,15 @@ DUMP_RESULT=""
 READ_PID=""
 
 # DUMP_PID, READ_PID and TMPD are set in this shell, never in a subshell, so this sees them.
-cleanup() {
+# With keep-copy the private copy of the tool stays: run_tool is about to start the tool
+# from it.
+cleanup() { # [keep-copy]
   if [ -n "$DUMP_PID" ]; then kill "$DUMP_PID" 2>/dev/null; fi
   if [ -n "$READ_PID" ]; then kill -9 "$READ_PID" 2>/dev/null; fi
   if [ -n "$TMPD" ]; then rm -rf "$TMPD"; fi
   if [ -n "$COPY_PID" ]; then kill -9 "$COPY_PID" 2>/dev/null; fi
   if [ -n "$CURL_PID" ]; then kill "$CURL_PID" 2>/dev/null; fi
-  if [ -n "$TOOL_COPY_DIR" ]; then rm -rf "$TOOL_COPY_DIR"; fi
+  if [ -n "$TOOL_COPY_DIR" ] && [ "${1:-}" != keep-copy ]; then rm -rf "$TOOL_COPY_DIR"; fi
   if [ -n "$INSTALL_TMP" ]; then rm -f "$INSTALL_TMP"; fi
 }
 # INT, TERM or HUP (a closed Terminal window, passed on by the runner) that arrives while
@@ -951,14 +953,17 @@ need_tool() {
 # after the fork was lost more often than not), so it does not stay. The private copy of an
 # installed tool is removed by the tool when it ends (DROPBOX_FIX_TOOL_COPY_DIR tells it
 # which folder); a tool that is killed leaves that folder behind.
+#
+# Until the exec itself this shell keeps its traps and still knows the copy: a signal that
+# arrives before the tool is started ends the shell through on_signal, the tool is not
+# started, and the EXIT trap removes the copy. What else this shell holds (temporary files,
+# children) is cleaned up first, because after a successful exec no trap of it runs. With
+# execfail an exec that fails comes back here instead of ending the shell without a word.
 run_tool() {
-  local copy="$TOOL_COPY_DIR"
-  TOOL_COPY_DIR=""
-  cleanup
-  trap - EXIT INT TERM HUP
-  if [ -n "$copy" ]; then
-    DROPBOX_FIX_TOOL_COPY_DIR="$copy" exec "$TOOL" "$@"
-    rm -rf "$copy"
+  cleanup keep-copy
+  shopt -s execfail
+  if [ -n "$TOOL_COPY_DIR" ]; then
+    DROPBOX_FIX_TOOL_COPY_DIR="$TOOL_COPY_DIR" exec "$TOOL" "$@"
   else
     exec "$TOOL" "$@"
   fi
