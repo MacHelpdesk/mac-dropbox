@@ -137,7 +137,8 @@ cleanup() {
   if [ -n "$TOOL_COPY_DIR" ]; then rm -rf "$TOOL_COPY_DIR"; fi
   if [ -n "$INSTALL_TMP" ]; then rm -f "$INSTALL_TMP"; fi
 }
-# A signal that arrives while download is pausing ends it as a pause cut short (exit 1),
+# INT, TERM or HUP (a closed Terminal window, passed on by the runner) that arrives while
+# download is pausing ends it as a pause cut short (exit 1),
 # whether the shell runs this trap first or sees the sleep fail first; anywhere else it is
 # the usual 128 plus the signal.
 on_signal() { # exit code
@@ -150,6 +151,7 @@ on_signal() { # exit code
 trap cleanup EXIT
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 
 need_tmpd() {
   [ -n "$TMPD" ] && return 0

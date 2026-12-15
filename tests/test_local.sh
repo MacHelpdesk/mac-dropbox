@@ -2453,5 +2453,60 @@ assert_has "pace mark, folder record: says so" "could not be recorded nor the ol
 [ -d "$(runs_dir)/last-read" ] && ok "pace mark, folder record: the folder is left" || bad "pace mark, folder record: the folder is left" "gone"
 teardown
 
+# spec-example: dropbox-local-files / a closed window during a pause is exit 1
+# Closing the Terminal window sends HUP to the runner, which passes it on to the download.
+# Before the first read (no record, the whole pause), then between two files.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(DROPBOX_FIX_PAUSE=20 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+t0=$SECONDS
+( cd / && exec "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1 &
+RP=$!
+n=0; while ! grep -q 'pausing 20s since the last read of an earlier run' "$RUN/messages" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+sleep 0.5
+kill -HUP "$RP"
+wait "$RP"
+[ $((SECONDS - t0)) -le 15 ] && ok "HUP during the pause, first read: the runner ends at once" || bad "HUP during the pause, first read: the runner ends at once" "took $((SECONDS - t0))s"
+assert_eq  "HUP during the pause, first read: exit_code" 1 "$(cat "$RUN/exit_code" 2>/dev/null)"
+assert_has "HUP during the pause, first read: says so" "the pause was cut short" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_eq  "HUP during the pause, first read: no read" 0 "$(reads)"
+[ -e "$RUN/work" ] && bad "HUP during the pause, first read: the work folder is removed" "still there" || ok "HUP during the pause, first read: the work folder is removed"
+teardown
+
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(DROPBOX_FIX_PAUSE=20 /bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+RUN="$(runs_dir)/$(run_id_of)"
+printf 'mac-dropbox-pace 1 %s 1 done\n' "$(sysctl -n kern.bootsessionuuid)" > "$(runs_dir)/last-read"
+( cd / && exec "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1 &
+RP=$!
+n=0; while ! grep -qx '  pausing 20s' "$RUN/messages" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+sleep 0.5
+kill -HUP "$RP"
+wait "$RP"
+assert_eq  "HUP during the pause, between files: exit_code" 1 "$(cat "$RUN/exit_code" 2>/dev/null)"
+assert_has "HUP during the pause, between files: says so" "the pause was cut short" "$(cat "$RUN/messages" 2>/dev/null)"
+assert_eq  "HUP during the pause, between files: one read" 1 "$(reads)"
+teardown
+
+# Outside a pause HUP is still 128 plus its number, and the cleanup runs.
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+echo a.pdf > "$STUB_STATE/hang"
+/bin/bash "$SCRIPT" download "$DBX" >/dev/null 2>"$T/stderr" &
+DP=$!
+n=0; while [ ! -s "$STUB_STATE/hang_pids" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+kill -HUP "$DP"
+wait "$DP"; rc=$?
+assert_eq    "HUP during a read: exit status" 129 "$rc"
+assert_lacks "HUP during a read: not a pause cut short" "the pause was cut short" "$(cat "$T/stderr")"
+assert_no_reads_left "HUP during a read"
+teardown
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

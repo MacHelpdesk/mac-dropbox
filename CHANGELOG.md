@@ -28,7 +28,7 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
   - `terminal-result` 每次查找分成找到、不存在、查不到三種，查不到時結束碼 1 並留下執行目錄；`exit_code` 不限位數（檔案上限 4096 位元組），pid 另外解析；結果一段一段寫出，不再多留一份。
   - `dropbox-run` 一開始就把自己的 umask 設成 077：`umask 0700` 下新建的資料夾、`umask 0200` 下新建的鎖檔之後都還開得了。
   - `install-tool` 以 `rename(2)` 換上新檔（經 `/usr/bin/osascript`），不用 `mv`；下載到一半被中斷也不留暫存檔。
-  - 停頓中被 INT 或 TERM 打斷一律是結束碼 1（原本可能是 130 或 143）；HUP 沒有改，仍是 129；runner 啟動的下載在停頓是 0 時也會問一次 `pace wait`。
+  - 停頓中被 INT、TERM 或 HUP（關掉 Terminal 視窗）打斷一律是結束碼 1（原本可能是 130、143，HUP 是 129）；不在停頓中仍是 128 加訊號編號；runner 啟動的下載在停頓是 0 時也會問一次 `pace wait`。
   - 掃描在自己的 process group 裡跑，launch 被中斷或掃描輸出過多時整組停掉，不留掃描啟動的子程序。
   - `runs/last-read` 是 FIFO 這類可以移除的東西時移除它、下次等滿停頓；是資料夾時仍然停下。
 - Swift tools 版本是 6.0；測試名稱不用反引號識別字。
@@ -47,11 +47,11 @@ Terminal 路線的檢查、鎖與計時改由 Swift 小工具 `dropbox-run` 做�
 
 ### Skill
 
-- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被 INT 或 TERM 中斷；驗證表多一列這一輪的修正與沒測到的部分。
+- `dropbox-use`：〈只說明步驟，由使用者自己做〉剩兩件（拿掉清鎖）；`install-tool` 進「先問」；結束碼 9 改成「另一個下載或它的讀取還在，系統會釋放鎖」；結束碼 1 分成有沒有印 `run_id=`；新增結束碼 10 與退回 Finder 的第 5 種情況；驗證表補上 2026-12-06 的實跑。verify 第 2 輪：`download-via-terminal` 的結束碼表多一列「結束碼 1、沒有 `run_id=`、stderr 說工具已安裝但準備不了」，處置是停下回報，不問安裝、不走 Finder（`terminal-result`、`terminal-cancel` 相同）；`interrupted=yes` 重新量測時先照 Step 2 看 `scan_errors=`；`exit_code=1` 的說明加上停頓中被中斷（關視窗或 Ctrl-C）；驗證表多一列這一輪的修正與沒測到的部分。
 
 ### 實測範圍
 
-- 只在測試裡驗過：`tests/test_local.sh` 623 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 149 項、`swift test` 27 項。
+- 只在測試裡驗過：`tests/test_local.sh` 635 項（含讀取還活著時第二個下載被拒、讀完才放行，與 Ctrl-C 傳到下載）、`tests/test_skill_use.sh` 149 項、`swift test` 27 項。
 - verify 第 2 輪的修正都只在測試裡用替身驗過。「訊號在工具的 pid 還不知道時送到」與「安裝目的地在檢查之後才變成資料夾」是用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序；取不到執行目錄的鎖、查找失敗、腳本送不進 `osascript` 只有 `swift test`。沒涵蓋：包裝啟動時就被忽略的訊號（例如背景指令的 INT）不轉送；包裝被強制結束時 `tool.XXXXXX` 留在安裝資料夾；launch 各檢查點的訊號處理只測了「一開始就有訊號在等、鎖又被別人持有」一種。「讀取留下來仍持有鎖」的測試改成等 pid 寫完整、確認其他持有者都結束而讀取還在，才測拒絕與放行。
 - hook 的判斷與提醒文字只在測試裡驗過（`tests/test_hooks.sh` 199 項）。兩則提醒改過的文字沒有在真的 Claude Code 重跑。
 - bash 版的 `download-via-terminal` 實跑一次（macOS 27.3、Dropbox 282.3.8974，2026-12-06，停頓 10 秒）：約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。`dropbox-run` 版在真的 Terminal 與 Dropbox 上未驗證。
