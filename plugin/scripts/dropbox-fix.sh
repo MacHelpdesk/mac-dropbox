@@ -978,9 +978,11 @@ find_tool() {
   # Only now, with a tool that matched the pin: a copy folder whose tool was ended before it
   # could remove it (KILL, or a signal while the executable was being loaded) is removed
   # once it is more than a day old. No subcommand runs that long from its copy (the runner
-  # runs from the run folder's own). An invocation that ends with exit 10 or 1 removes
-  # nothing but its own copy folder. The trailing slash lets find enter a base that is a
-  # link to a folder.
+  # runs from the run folder's own). An invocation whose tool is not there or does not match
+  # (exit 10), or whose copy could not be prepared (exit 1 from find_tool), never gets here
+  # and removes nothing but its own copy folder; one whose tool matched has removed the old
+  # folders by now, whatever the tool then exits with. The trailing slash lets find enter a
+  # base that is a link to a folder.
   /usr/bin/find "$base/" -maxdepth 1 -type d -name 'tool.*' -user "$ME" -mtime +1 ! -path "$TOOL_COPY_DIR" -exec /bin/rm -rf {} + 2>/dev/null
   TOOL="$copy"
   return 0

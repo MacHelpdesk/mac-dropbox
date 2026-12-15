@@ -234,6 +234,7 @@ for code in "1 " "10 " "64 "; do
   assert_eq "exit codes: terminal-cancel has a row for $code" 1 "$(printf '%s\n' "$ctab" | grep -c "^| $code|")"
 done
 assert_eq "exit codes: terminal-cancel has two rows for an interruption" 2 "$(printf '%s\n' "$ctab" | grep -c '^| 129、130 或 143，')"
+assert_eq "exit codes: terminal-cancel has no interruption row without a condition" 0 "$(printf '%s\n' "$ctab" | grep -c '^| 129、130 或 143 |')"
 r10="$(printf '%s\n' "$rtab" | grep '^| 10 |')"
 for k in "不是 Finder 的情況" "不要同時在 Finder 下載" "install-tool" "同一個 run id" "Run install-tool, then ask again" "Report this message" "結尾只有兩種"; do assert_has "exit codes: terminal-result's exit 10 row names $k" "$k" "$r10"; done
 c10="$(printf '%s\n' "$ctab" | grep '^| 10 |')"
@@ -280,6 +281,28 @@ assert_has "round 5: a declined install after terminal-result's exit 10 stops" "
 assert_has "round 5: an interruption after the result was printed is exit 0" "結束碼是 0" "$(printf '%s\n' "$rtab" | grep '^| 129、130 或 143 |')"
 sec_line="$(printf '%s\n' "$termsec0" | grep '^讀結果，')"
 for k in "SECONDS" "10 秒" "不算在 SECONDS 裡"; do assert_has "round 5: how the two limits add up names $k" "$k" "$sec_line"; done
+# spec-example: dropbox-use-skill / outcomes of round 6 have a next step
+d0="$(printf '%s\n' "$dtab" | grep '^| 0 |')"
+assert_has "round 6: download exit 0, online-only again, goes back to Step 2" "回 Step 2" "$d0"
+dw="$(printf '%s\n' "$dtab" | grep '^| 1，stderr 有 `could not write the result`')"
+assert_eq  "round 6: download has a row for a summary that could not be written" 1 "$(printf '%s\n' "$dw" | grep -c .)"
+for k in "local-status" "scan_errors=" "Step 4" "回 Step 2"; do assert_has "round 6: that row names $k" "$k" "$dw"; done
+l1="$(printf '%s\n' "$ltab" | grep '^| 1，沒有印 `run_id=` | 路徑錯誤')"
+for k in "反斜線" "停下回報"; do assert_has "round 6: the launcher's exit 1 row names $k" "$k" "$l1"; done
+for k in "最多取三次鎖" "30 秒" "每次查看各取一次鎖" "; ask again"; do assert_has "round 6: how the limits add up names $k" "$k" "$sec_line"; done
+assert_lacks "round 6: no advice to leave ten-odd seconds" "十幾秒" "$whole"
+left_step="$(printf '%s\n' "$left_r" | sed 's/.*見下表）。//; s/ |$//')"
+assert_eq  "round 6: the leftover run has the same next step in both tables" "$left_step" "$(printf '%s\n' "$left_c" | awk -F' [|] ' '{ print $3 }' | sed 's/ |$//')"
+for k in "was removed" "could not be removed" "回 Step 2" "重新徵求同意"; do assert_has "round 6: the leftover step names $k" "$k" "$left_step"; done
+for r in "$left_r" "$left_c"; do
+  for k in "移除沒做完" "記不下自己的程序編號"; do assert_has "round 6: both causes of a leftover run are named ($k)" "$k" "$r"; done
+done
+ro="$(printf '%s\n' "$rtab" | grep '^| 其他 |')"
+for k in "只再讀這一次" "兩次的結束碼" "不走 Finder"; do assert_has "round 6: terminal-result's default row ends ($k)" "$k" "$ro"; done
+co="$(printf '%s\n' "$ctab" | grep '^| 其他 |')"
+for k in "視為已取消" "local-status" "回 Step 2"; do assert_has "round 6: terminal-cancel's default row ends ($k)" "$k" "$co"; done
+vrow6="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 6 輪')"
+for k in "準備複本失敗" "不在此限" "捷徑" "結尾有斜線" "xpg_echo" "\`pace\` 子命令不擋訊號" "反斜線" "分不出"; do assert_has "round 6: the verification row names $k" "$k" "$vrow6"; done
 # spec-example: dropbox-use-skill / what can be read again after an incomplete removal
 keepline="$(printf '%s\n' "$termsec0" | grep '結果的三個檔最後刪')"
 for k in "可以再讀一次" "不保證能再讀"; do assert_has "read again: the paragraph says $k" "$k" "$keepline"; done
@@ -316,8 +339,8 @@ trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | 
 for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / the round 2 row
-r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 5 輪')"
-assert_eq "verification: exactly one row for rounds 2 to 5 of #36" 1 "$(printf '%s\n' "$r2" | grep -c .)"
+r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 6 輪')"
+assert_eq "verification: exactly one row for rounds 2 to 6 of #36" 1 "$(printf '%s\n' "$r2" | grep -c .)"
 for k in "只在測試裡用替身" "exec" "tool.XXXXXX" "DEBUG trap" "sandbox" "沒有在真的 Terminal 與 Dropbox 上跑過" "長度不限" "最多 10 秒" "超過一天" "載入完成之前" "通過核對的執行" "DROPBOX_FIX_TOOL" "bash 的限制"; do assert_has "verification: the round 2 row names $k" "$k" "$r2"; done
 assert_lacks "verification: the round 2 row is not the Terminal measurement" "282.3.8974" "$r2"
 assert_lacks "verification: nothing says a signal is not passed on" "不轉送" "$whole"
