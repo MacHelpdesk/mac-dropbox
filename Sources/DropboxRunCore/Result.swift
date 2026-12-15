@@ -58,36 +58,74 @@ public func result(_ id: String, wait: Int) -> Int32 {
         warn("cannot check \(name) of run \(id)\(keep)")
         return 1
     }
-    func finished() -> Lookup { lookupAt(d, "exit_code") }
-    // The exit status and the claim are looked at together, under the run lock that removal
-    // takes: a run that another result is removing is never seen half removed (its exit
-    // status gone, its claim still there) and reported as unfinished.
-    func look() -> (Lookup, Claim?)? { withRunLock(run) { (finished(), readClaimChecked(d)) } }
-    func cannotLock() -> Int32 {
-        warn("the run \(id) could not be locked for reading\(keep)")
-        return 1
+    // Everything under the run lock goes through here: the lock is tried for a bounded
+    // time and a signal ends the wait. Returns the value, or the exit code to end with.
+    func under<T>(_ body: () -> T) -> (T?, Int32) {
+        switch withRunLock(run, waitMillis: runLockWaitMillis, body) {
+        case .done(let v): return (v, 0)
+        case .failed:
+            warn("the run \(id) could not be locked for reading\(keep)")
+            return (nil, 1)
+        case .busy:
+            warn("the run \(id) is locked by another terminal-result or terminal-cancel; ask again\(keep)")
+            return (nil, 1)
+        case .interrupted(let s): return (nil, 128 + s)
+        }
+    }
+    // The exit status, the claim, the process id and the folder are looked at together,
+    // under the run lock that removal takes: a run that another result is removing is never
+    // seen half removed and reported as unfinished or interrupted.
+    struct Seen {
+        let exit: Lookup
+        let claim: Claim?
+        let pid: Lookup
+        let folder: Lookup
+    }
+    func look() -> (Seen?, Int32) {
+        under { Seen(exit: lookupAt(d, "exit_code"), claim: readClaimChecked(d),
+                     pid: lookupAt(d, "pid"), folder: lookupAt(run.runs.fd.fd, run.id)) }
+    }
+    enum Step { case finished, unfinished(Claim), end(Int32) }
+    // What one look says. `waited` only chooses the wording for a run that is gone.
+    func judge(_ s: Seen, waited: Int) -> Step {
+        switch s.folder {
+        case .found: break
+        case .absent:
+            warn(waited > 0 ? "run \(id) was removed while waiting for it"
+                 : "run \(id) was removed by another result or a cancel while this one was reading it")
+            return .end(1)
+        case .failed: return .end(cannotCheck("the folder"))
+        }
+        guard let claim = s.claim else { return .end(cannotCheck("the claim")) }
+        switch s.exit {
+        case .found: return .finished
+        case .failed: return .end(cannotCheck("the exit status"))
+        case .absent: break
+        }
+        // A runner writes its claim and its process id in one step under the run lock, and
+        // only removal takes the process id away. A runner's claim without a process id and
+        // without a result is therefore not a run in progress.
+        if claim == .runner {
+            switch s.pid {
+            case .found: break
+            case .failed: return .end(cannotCheck("the process id"))
+            case .absent:
+                warn("run \(id) has a runner's claim but no process id and no result: nothing is running it. Either its process id could not be written, or it finished and its removal was not completed; terminal-cancel removes what is left")
+                return .end(1)
+            }
+        }
+        return .unfinished(claim)
     }
     var waited = 0
     var done = false
     var claim = Claim.none
     waiting: while true {
-        guard let (fin, cl) = look() else { return cannotLock() }
-        switch fin {
-        case .found: done = true; break waiting
-        case .failed: return cannotCheck("the exit status")
-        case .absent: break
-        }
-        guard let c = cl else { return cannotCheck("the claim") }
-        claim = c
-        // A run whose folder is gone was removed (by another result, or by a cancel) before
-        // this look: there is nothing to report about it.
-        switch lookupAt(run.runs.fd.fd, run.id) {
-        case .found: break
-        case .absent:
-            warn(waited > 0 ? "run \(id) was removed while waiting for it"
-                 : "run \(id) was removed by another result or a cancel while this one was reading it")
-            return 1
-        case .failed: return cannotCheck("the folder")
+        let (seen, rc) = look()
+        guard let s = seen else { return rc }
+        switch judge(s, waited: waited) {
+        case .finished: done = true; break waiting
+        case .end(let code): return code
+        case .unfinished(let c): claim = c
         }
         if waited >= wait || claim == .cancel { break }
         // One second, looking for a signal every 100 ms.
@@ -109,13 +147,16 @@ public func result(_ id: String, wait: Int) -> Int32 {
                 gone = true
             }
             // A runner publishes its exit status and then ends: one that is gone may have
-            // finished between the look above and this one. A finished run is reported as
-            // finished, never as interrupted.
+            // finished after the look above, and another result may have removed the run
+            // since. One more look under the lock tells these apart; a run is reported as
+            // interrupted only when it is still there without a result.
             if gone {
-                switch finished() {
-                case .found: done = true
-                case .failed: return cannotCheck("the exit status")
-                case .absent: break
+                let (seen, rc) = look()
+                guard let s = seen else { return rc }
+                switch judge(s, waited: waited) {
+                case .finished: done = true
+                case .end(let code): return code
+                case .unfinished: break
                 }
             }
             if !done {
@@ -139,7 +180,7 @@ public func result(_ id: String, wait: Int) -> Int32 {
         case ok(String, [UInt8], [UInt8])
         case bad(String)
     }
-    let snap: Snapshot? = withRunLock(run) { () -> Snapshot in
+    let (snapped, snapRC): (Snapshot?, Int32) = under { () -> Snapshot in
         switch lookupAt(d, "exit_code") {
         case .failed: return .bad("cannot check the exit status of run \(id)")
         case .absent: return .bad("run \(id) was removed by another result while this one was reading it")
@@ -175,10 +216,9 @@ public func result(_ id: String, wait: Int) -> Int32 {
         return .ok(code, output, messages)
     }
     let code: String, output: [UInt8], messages: [UInt8]
-    switch snap {
+    switch snapped {
     case nil:
-        warn("the run \(id) could not be locked for reading\(keep)")
-        return 1
+        return snapRC
     case .bad(let why)?:
         warn(why + keep)
         return 1
@@ -197,7 +237,9 @@ public func result(_ id: String, wait: Int) -> Int32 {
         warn("could not write the result of run \(id)\(keep)")
         return 1
     }
-    if withRunLock(run, { removeRun(run) }) == nil {
+    // The result is printed; a removal that cannot take the lock in time leaves the run,
+    // which can be read again.
+    if case .done = withRunLock(run, waitMillis: runLockWaitMillis, { removeRun(run) }) {} else {
         warn("the run folder could not be locked for removal and was left in place: \(run.path)")
     }
     return 0
@@ -213,9 +255,47 @@ public func cancel(_ id: String) -> Int32 {
         warn(e.message)
         return e.code
     } catch { return 1 }
-    guard let claim = cancelAndRemove(run) else {
+    // A signal that arrived before anything was changed ends the cancel without a change:
+    // before the lock is waited for, while it is waited for, and once it is held.
+    if let s = takePendingSignal() {
+        warn("interrupted; nothing was changed")
+        return 128 + s
+    }
+    enum Outcome { case interrupted, leftover(Bool), claim(Claim) }
+    let d = run.dir.fd
+    let locked = withRunLock(run, waitMillis: runLockWaitMillis) { () -> Outcome in
+        if takePendingSignalPeek() { return .interrupted }
+        // A runner's claim without a process id and without a result is not a run in
+        // progress (see result): what is left of it is removed.
+        if readClaimChecked(d) == .runner, case .absent = lookupAt(d, "pid"),
+           case .absent = lookupAt(d, "exit_code") {
+            return .leftover(removeRun(run))
+        }
+        let c = makeClaim(d, "cancel")
+        if c == .cancel { removeRun(run) }
+        return .claim(c)
+    }
+    let claim: Claim
+    switch locked {
+    case .failed:
         warn("the run \(id) could not be locked; nothing was changed")
         return 1
+    case .busy:
+        warn("the run \(id) is locked by another terminal-result or terminal-cancel; nothing was changed, ask again")
+        return 1
+    case .interrupted(let s):
+        warn("interrupted; nothing was changed")
+        return 128 + s
+    case .done(.interrupted):
+        warn("interrupted; nothing was changed")
+        return 128 + (takePendingSignal() ?? SIGTERM)
+    case .done(.leftover(let removed)):
+        warn(removed
+             ? "run \(id) had a runner's claim but no process id and no result: nothing was running it; what was left of it was removed"
+             : "run \(id) has a runner's claim but no process id and no result: nothing is running it, and what is left of it could not be removed")
+        return 1
+    case .done(.claim(let c)):
+        claim = c
     }
     switch claim {
     case .cancel:

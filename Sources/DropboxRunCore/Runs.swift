@@ -84,6 +84,34 @@ public func withRunLock<T>(_ run: Run, _ body: () -> T) -> T? {
     return body()
 }
 
+/// What taking the run lock within a time gave.
+public enum Locked<T> {
+    case done(T)
+    case failed               // the lock could not be taken at all
+    case busy                 // another holder kept it for the whole wait
+    case interrupted(Int32)   // a handled signal arrived while waiting
+}
+
+/// Runs `body` under the run lock, trying for it every 50 ms for at most `waitMillis` and
+/// looking for a handled signal between tries: a holder that keeps the lock cannot make the
+/// caller wait without end, and a signal ends the wait.
+public func withRunLock<T>(_ run: Run, waitMillis: Int, _ body: () -> T) -> Locked<T> {
+    var waited = 0
+    while flock(run.dir.fd, LOCK_EX | LOCK_NB) != 0 {
+        if errno != EWOULDBLOCK && errno != EINTR { return .failed }
+        if let s = takePendingSignal() { return .interrupted(s) }
+        if waited >= waitMillis { return .busy }
+        sleepMillis(50)
+        waited += 50
+    }
+    defer { flock(run.dir.fd, LOCK_UN) }
+    return .done(body())
+}
+
+/// How long result and cancel wait for the run lock. Its holders keep it only while they
+/// read three files or remove a run.
+public let runLockWaitMillis = 10_000
+
 /// Claims a run for cancelling and, when the claim is cancel, removes it, both under the
 /// run lock. Returns the claim, or nil when the run lock could not be taken (then nothing
 /// was written or removed).

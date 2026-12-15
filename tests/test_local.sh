@@ -535,6 +535,13 @@ hold_lock() { # content
 stop_lock() { kill "$LOCKER" 2>/dev/null; wait "$LOCKER" 2>/dev/null; }
 
 # A run folder made by hand, as download-via-terminal leaves it: marker only, mode 700.
+# A run a runner has claimed, as a real runner leaves it: the claim and its process id are
+# written together. The pid is this test shell's own, which is alive for the whole test; a
+# run with a runner's claim and no pid is what is left of an incomplete removal.
+runner_claim() {
+  ln -s runner "$RUN/claim"
+  echo "$$" > "$RUN/pid"
+}
 mkrun() {
   local r
   r="$(runs_dir)"
@@ -777,7 +784,7 @@ teardown
 # spec-example: dropbox-local-files / started, not finished
 setup
 mkrun
-ln -s runner "$RUN/claim"
+runner_claim
 t0=$SECONDS
 OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 1 2>/dev/null)"; rc=$?
 assert_eq "result running: exit status" 0 "$rc"
@@ -847,7 +854,7 @@ teardown
 # A run that finishes while terminal-result waits is reported in that call.
 setup
 mkrun
-ln -s runner "$RUN/claim"
+runner_claim
 ( sleep 1; : > "$RUN/output"; echo 0 > "$RUN/exit_code.tmp"; mv "$RUN/exit_code.tmp" "$RUN/exit_code" ) &
 OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 5 2>/dev/null)"
 assert_eq "result waits: finished" yes "$(sig finished)"
@@ -897,7 +904,7 @@ teardown
 # spec-example: dropbox-local-files / cancel after the runner started
 setup
 mkrun
-ln -s runner "$RUN/claim"
+runner_claim
 OUT="$(/bin/bash "$SCRIPT" terminal-cancel test0001 2>/dev/null)"; rc=$?
 assert_eq "cancel started: exit status" 0 "$rc"
 assert_eq "cancel started: cancelled" no "$(sig cancelled)"
@@ -1382,7 +1389,7 @@ teardown
 # spec-example: dropbox-local-files / a run removed while waiting
 setup
 mkrun
-ln -s runner "$RUN/claim"
+runner_claim
 # The folder goes three seconds in, so that terminal-result has found it before it goes.
 ( sleep 3; rm -rf "$RUN" ) &
 OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 8 2>"$T/stderr")"; rc=$?
@@ -1988,7 +1995,7 @@ for sg in INT TERM HUP; do
   case "$sg" in INT) want=130 ;; TERM) want=143 ;; *) want=129 ;; esac
   setup
   mkrun
-  ln -s runner "$RUN/claim"
+  runner_claim
   t0=$SECONDS
   /bin/bash "$SCRIPT" terminal-result test0001 30 >"$T/stdout" 2>/dev/null &
   WP=$!
@@ -2009,7 +2016,7 @@ setup
 plugin_copy
 install_pinned
 mkrun
-ln -s runner "$RUN/claim"
+runner_claim
 env -u DROPBOX_FIX_TOOL /bin/bash "$PSCRIPT" terminal-result test0001 30 >/dev/null 2>&1 &
 WP=$!
 n=0; while [ -z "$(tool_copies)" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done

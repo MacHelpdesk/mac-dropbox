@@ -147,7 +147,21 @@ cleanup() { # [keep-copy]
 # download is pausing ends it as a pause cut short (exit 1),
 # whether the shell runs this trap first or sees the sleep fail first; anywhere else it is
 # the usual 128 plus the signal.
+#
+# While a background helper is being started (HOLD=yes), a signal is kept and handled once
+# the helper's pid is known to cleanup (release_hold): between `helper &` and `PID=$!` the
+# shell would otherwise end without anything to stop.
+HOLD=no
+HELD=""
+release_hold() {
+  HOLD=no
+  if [ -n "$HELD" ]; then on_signal "$HELD"; fi
+}
 on_signal() { # exit code
+  if [ "$HOLD" = yes ]; then
+    HELD="$1"
+    return 0
+  fi
   if [ "$PAUSING" = yes ]; then
     echo "the pause was cut short; nothing more was read" >&2
     exit 1
@@ -465,7 +479,10 @@ dropbox_path() { # path
   elif [ -L "$p" ]; then
     echo "refusing a symlink to a file: $p" >&2; return 1
   else
-    echo "no such file or folder: $p" >&2; return 1
+    # The name goes into one line of a message: control characters in it are replaced, so a
+    # file name with a line break cannot add a line (the runner's messages are printed by
+    # terminal-result as they are).
+    echo "no such file or folder: $(printf '%s' "$p" | LC_ALL=C tr '\001-\037\177' '?')" >&2; return 1
   fi
   physical_dir "$HOME/Library/CloudStorage" \
     || { echo "there is no ~/Library/CloudStorage on this Mac" >&2; return 1; }
@@ -886,6 +903,10 @@ find_tool() {
     no_tool "dropbox-run $PIN_VERSION is not installed" install
     return 1
   fi
+  # A copy folder whose tool was ended before it could remove it (KILL, or a signal while
+  # the executable was being loaded) is removed here once it is more than a day old: no
+  # subcommand runs that long from its copy (the runner runs from the run folder's own).
+  /usr/bin/find "$base" -maxdepth 1 -type d -name 'tool.*' -user "$ME" -mtime +1 -exec /bin/rm -rf {} + 2>/dev/null
   TOOL_COPY_DIR="$(umask 077; mktemp -d "$base/tool.XXXXXX")" || {
     TOOL_COPY_DIR=""
     echo "dropbox-run $PIN_VERSION is installed, but a private folder for its checked copy could not be created under $base; nothing was run. This is not a case for install-tool or for the Finder route: report this message" >&2
@@ -906,8 +927,10 @@ find_tool() {
   # than TOOL_MAX_BYTES, runs in the background and is stopped after TOOL_READ_WAIT seconds.
   # The copy is created with noclobber, so it is a new file of this user. COPY_PID is known
   # to cleanup: a wrapper that ends while the read is blocked takes the read with it.
+  HOLD=yes
   ( umask 077; set -C; exec /usr/bin/head -c "$((TOOL_MAX_BYTES + 1))" -- "$bin" > "$copy" ) 2>/dev/null &
   COPY_PID=$!
+  release_hold
   local waited=0 rrc size
   while kill -0 "$COPY_PID" 2>/dev/null && [ "$waited" -lt "$((TOOL_READ_WAIT * 5))" ]; do
     sleep 0.2
@@ -984,6 +1007,9 @@ run_tool() {
   if [ -n "$TOOL_COPY_DIR" ]; then
     DROPBOX_FIX_TOOL_COPY_DIR="$TOOL_COPY_DIR" exec "$TOOL" "$@"
   else
+    # DROPBOX_FIX_TOOL: nothing was copied, so the tool is told of no copy to remove,
+    # whatever the caller's environment holds.
+    unset DROPBOX_FIX_TOOL_COPY_DIR
     exec "$TOOL" "$@"
   fi
   echo "could not start dropbox-run" >&2
@@ -1019,8 +1045,10 @@ install_tool() {
   # In the background and waited for: a signal to this shell is handled at once (bash holds
   # a trap back while a foreground command runs), and cleanup stops curl and removes the
   # partial file. --max-time bounds a transfer that stalls.
+  HOLD=yes
   curl -fsSL --proto '=https' --max-time 300 -o "$INSTALL_TMP" "$url" &
   CURL_PID=$!
+  release_hold
   if ! wait "$CURL_PID"; then
     CURL_PID=""
     echo "could not download $url" >&2

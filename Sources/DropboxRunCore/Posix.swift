@@ -88,6 +88,12 @@ func lookupAt(_ dir: Int32, _ name: String) -> Lookup {
     return errno == ENOENT ? .absent : .failed(errno)
 }
 
+/// Whether a path names a folder itself (not a link to one).
+func lstatIsDir(_ path: String) -> Bool {
+    var st = stat()
+    return lstat(path, &st) == 0 && isDir(st)
+}
+
 func isDir(_ st: stat) -> Bool { (st.st_mode & S_IFMT) == S_IFDIR }
 func isReg(_ st: stat) -> Bool { (st.st_mode & S_IFMT) == S_IFREG }
 func isLink(_ st: stat) -> Bool { (st.st_mode & S_IFMT) == S_IFLNK }
@@ -190,6 +196,10 @@ public func removeOwnCopy() {
           let realDir = realpath(d, nil) else { return }
     let dir = String(cString: realDir)
     free(realDir)
+    // The folder itself, not a link to it, is a `tool.` folder: a link named tool.x to a
+    // build folder is not a private copy.
+    guard let realName = dir.split(separator: "/").last, realName.hasPrefix("tool."),
+          Array(d.utf8) == Array(dir.utf8) || lstatIsDir(d) else { return }
     guard let me = selfExecutable(), me == dir + "/dropbox-run" else { return }
     let fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else { return }

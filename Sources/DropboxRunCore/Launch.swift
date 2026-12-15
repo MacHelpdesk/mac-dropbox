@@ -79,12 +79,14 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     // From here until Terminal is asked, every way out removes the run.
     // A signal that is waiting decides the exit code on every one of these ways out.
     func giveUp(_ code: Int32, _ message: String? = nil) -> Int32 {
-        removeUnderLock(run)
+        let removed = removeUnderLock(run)
         if let s = takePendingSignal() {
-            warn("interrupted; the run was removed")
+            warn(interruptedText(removed))
             return 128 + s
         }
-        if let message { warn(message) }
+        // A code above 128 is an interruption already taken by the caller: what is said
+        // about the run is what happened to it.
+        if code > 128 { warn(interruptedText(removed)) } else if let message { warn(message) }
         return code
     }
     guard let me = selfExecutable() else { return giveUp(1, "cannot find the dropbox-run executable to copy; Terminal was not asked") }
@@ -93,7 +95,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
           copyInto(run, from: o.iopolicy, as: "iopolicy.js", mode: 0o400),
           copyInto(run, from: me, as: "dropbox-run", mode: 0o500)
     else { return giveUp(1, "could not write the run folder \(run.path); Terminal was not asked") }
-    if let s = takePendingSignal() { return giveUp(128 + s, "interrupted; the run was removed") }
+    if let s = takePendingSignal() { return giveUp(128 + s) }
 
     // A copy taken while the plugin was being rewritten may be cut short.
     do {
@@ -101,7 +103,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
         let parsed = waitChild(pid)
         // A signal that arrived while the check was ending is handled before its result.
         if case .exited = parsed, let s = takePendingSignal() {
-            return giveUp(128 + s, "interrupted; the run was removed")
+            return giveUp(128 + s)
         }
         switch parsed {
         case .exited(0): break
@@ -109,7 +111,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
             return giveUp(1, "the copy of dropbox-fix.sh does not parse (was the plugin being updated?); Terminal was not asked")
         case .signal(let s):
             _ = stopChild(pid)
-            return giveUp(128 + s, "interrupted; the run was removed")
+            return giveUp(128 + s)
         case .timedOut: return giveUp(1)
         }
     } catch let e as ToolError { return giveUp(1, e.message) } catch { return giveUp(1) }
@@ -119,7 +121,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     switch preflight(run, o) {
     case .proceed: break
     case .nothingOnline:
-        removeUnderLock(run)
+        _ = removeUnderLock(run)
         if let s = takePendingSignal() { return 128 + s }
         return writeAll(1, Array("online_only=0\n".utf8)) ? 0 : 1
     case .stop(let code, let message): return giveUp(code, message)
@@ -135,7 +137,7 @@ public func launch(_ o: LaunchOptions) -> Int32 {
     do {
         if let held = try lockHeldMessage(runs) { return giveUp(9, held) }
     } catch let e as ToolError { return giveUp(e.code, e.message) } catch { return giveUp(1) }
-    if let s = takePendingSignal() { return giveUp(128 + s, "interrupted; the run was removed") }
+    if let s = takePendingSignal() { return giveUp(128 + s) }
     return askTerminal(run, o)
 }
 
@@ -148,10 +150,20 @@ func osascriptPath() -> String {
 }
 
 /// Removes a run under its run lock; says so when the lock cannot be taken (the run stays).
-func removeUnderLock(_ run: Run) {
-    if withRunLock(run, { removeRun(run) }) == nil {
+@discardableResult
+func removeUnderLock(_ run: Run) -> Bool {
+    guard let removed = withRunLock(run, { removeRun(run) }) else {
         warn("the run folder could not be locked for removal and was left in place: \(run.path)")
+        return false
     }
+    return removed
+}
+
+/// What an interrupted launch says: Terminal was not asked either way, and the run folder
+/// is reported as removed only when it was.
+func interruptedText(_ removed: Bool) -> String {
+    removed ? "interrupted; the run was removed"
+        : "interrupted; Terminal was not asked, and the run folder could not be removed (see above)"
 }
 
 /// Sends a script to a child through a pipe. This process closes its own copy of the read
@@ -223,8 +235,12 @@ func preflight(_ run: Run, _ o: LaunchOptions) -> PreflightResult {
         if out.count > limit { return tooMuch() }
     }
     guard let code = status else { return tooMuch() }
-    // A signal that arrived while the scan was ending is handled, not lost.
-    if let s = takePendingSignal() { return .stop(128 + s, "interrupted; the run was removed") }
+    // A signal that arrived while the scan was ending is handled, not lost. The scan's
+    // leader is gone by now; whatever it started and left in its group is ended with it.
+    if let s = takePendingSignal() {
+        kill(-pid, SIGKILL)
+        return .stop(128 + s, "interrupted; the run was removed")
+    }
     if code != 0 { return .stop(code, nil) }
     let text = String(decoding: out, as: UTF8.self)
     if text == "online_only=0\n" { return .nothingOnline }
@@ -239,9 +255,9 @@ func preflight(_ run: Run, _ o: LaunchOptions) -> PreflightResult {
 func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
     // Until osascript is started, a way out removes the run; a signal that is waiting wins.
     func notAsked(_ code: Int32, _ message: String?) -> Int32 {
-        removeUnderLock(run)
+        let removed = removeUnderLock(run)
         if let s = takePendingSignal() {
-            warn("interrupted; the run was removed")
+            warn(interruptedText(removed))
             return 128 + s
         }
         if let message { warn(message) }
