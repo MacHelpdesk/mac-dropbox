@@ -150,6 +150,7 @@ dropbox-fix.sh download-via-terminal PATH
 | 9 | 另一個 Terminal 下載正在跑，或它啟動的讀取還沒結束（stderr 說是哪個 run id），沒開 Terminal | 不要再開一個，告訴使用者；是這次對話開的就用 `terminal-result` 讀它。系統會在它們都結束時釋放鎖，之後再問一次；不需要也不要去刪 `runs/lock` |
 | 1，沒有印 `run_id=` | 路徑錯誤，或 `runs` 資料夾不符合契約（不是使用者自己的、不是 700、有 ACL），沒開 Terminal；既有資料夾的權限不會被改 | 把 stderr 的原因告訴使用者 |
 | 1，有印 `run_id=`（在 stderr） | 已經交給 Terminal，但 `run_id=` 寫不到標準輸出：那次執行可能會開始 | 不是 Finder 的情況：用 stderr 裡的 run id 跑 `terminal-result` |
+| 1，沒有印 `run_id=`，stderr 說 `dropbox-run` 已安裝但準備不了 | 指定的 `dropbox-run` 裝好了，但執行前要用的核對複本準備不了，只有這四種：`~/.local/share/mac-dropbox` 底下建不了私有資料夾、建出來的資料夾不是使用者自己的、安裝檔讀不進複本、複本設不成可執行；沒開 Terminal，什麼都沒跑 | 停下，把 stderr 原樣告訴使用者。不問 `install-tool`（工具已經裝好，重裝不會改變結果），也不走 Finder（不在那五種情況裡） |
 | 10 | 沒有核對過的 `dropbox-run`（這個 plugin 版本沒有指定，或沒裝、對不上），沒開 Terminal | stderr 說這個版本沒有指定工具：直接是〈交給使用者在 Finder 下載〉第 5 種。stderr 說要跑 `install-tool`：照〈行為界線〉先問第 3 列；`install-tool` 回 0 就用同一個同意再跑一次 `download-via-terminal`，不裝或裝不成就是第 5 種 |
 | 64 | 用法錯誤 | 檢查指令 |
 
@@ -159,20 +160,20 @@ dropbox-fix.sh download-via-terminal PATH
 dropbox-fix.sh terminal-result RUN_ID 120
 ```
 
-還沒跑完時印 `started=yes|no`、`finished=no`，另外可能有 `cancelled=yes`（已取消）或 `interrupted=yes`（視窗在跑完之前結束了）。跑完時印 `started=yes`、`finished=yes`、`exit_code=<n>`，有停止原因時另印 `stopped=<原因>`，接著是 `--- download output ---` 與 `download` 的輸出、`--- download messages ---` 與它的進度訊息，並刪掉執行目錄。停止原因只看這個 `stopped=` 行，不從輸出內文找。`exit_code=8` 是視窗裡的程式發現交接檔的內容不對而拒絕執行，`exit_code=9` 是另一個 Terminal 下載或它啟動的讀取還在；兩者都一個檔都沒讀。執行目錄本身不符合契約時，視窗裡的程式什麼都不寫就結束，`terminal-result` 會找不到這個 run（結束碼 1）。結束碼 1 是 run id 找不到、等待途中執行目錄被刪了、或結果讀不到（目錄留著），把 stderr 告訴使用者。
+還沒跑完時印 `started=yes|no`、`finished=no`，另外可能有 `cancelled=yes`（已取消）或 `interrupted=yes`（視窗在跑完之前結束了）。跑完時印 `started=yes`、`finished=yes`、`exit_code=<n>`，有停止原因時另印 `stopped=<原因>`，接著是 `--- download output ---` 與 `download` 的輸出、`--- download messages ---` 與它的進度訊息，並刪掉執行目錄。停止原因只看這個 `stopped=` 行，不從輸出內文找。`exit_code=8` 是視窗裡的程式發現交接檔的內容不對而拒絕執行，`exit_code=9` 是另一個 Terminal 下載或它啟動的讀取還在；兩者都一個檔都沒讀。執行目錄本身不符合契約時，視窗裡的程式什麼都不寫就結束，`terminal-result` 會找不到這個 run（結束碼 1）。結束碼 1 是 run id 找不到、等待途中執行目錄被刪了、結果讀不到或查不到（目錄留著），或 stderr 說 `dropbox-run` 已安裝但準備不了（同上表那一列：停下回報，不問 `install-tool`、不走 Finder；`terminal-cancel` 遇到也一樣），把 stderr 告訴使用者。跑完的結果印出來之後，執行目錄裡若有不是這次執行的東西、或有刪不掉的檔，目錄整個留著（stderr 會說），同一個 run id 可以再讀一次。
 
 還沒跑完就再呼叫一次，有兩個上限。這兩個上限限的是 Claude 在對話裡等多久，不是下載本身：停止等待之後，Terminal 那邊照樣會跑完，之後隨時可以用同一個 run id 再呼叫 `terminal-result` 讀結果。
 
 - `started=no`：最多等 2 分鐘（呼叫一次 `terminal-result RUN_ID 120`）。仍是 `started=no`，就跑 `terminal-cancel RUN_ID`：印 `cancelled=yes` 才是〈交給使用者在 Finder 下載〉第 2 種；印 `cancelled=no`、`started=yes` 表示剛好開始了，回到下一點繼續等；結束碼 1 時停下，把原因告訴使用者。
 - `started=yes`、`finished=no`：最多等「僅線上檔數 × (300 + 180) 秒，再加 5 分鐘」。超過就停止等待，告訴使用者 Terminal 那個視窗還沒跑完、run id 是什麼，請他之後再叫 Claude 讀結果；這時不建議同時在 Finder 下載同一批檔，Claude 也不自己開始 Finder 那一步。
-- `interrupted=yes`：視窗裡的程式在跑完之前就不在了（例如視窗被關掉）；它啟動的讀取可能還在收尾，狀態不明；鎖會在那些讀取結束時由系統釋放。不自己重跑、不建議另開下載；跑 `local-status` 把結果給使用者看，由他決定。
+- `interrupted=yes`：視窗裡的程式在跑完之前就不在了（例如視窗被關掉）；它啟動的讀取可能還在收尾，狀態不明；鎖會在那些讀取結束時由系統釋放。不自己重跑、不建議另開下載；跑 `local-status`，照 Step 2 的規則先看有沒有 `scan_errors=`（有就照那一點停下，不把 `online_only=0` 當成都下載完了），再把結果給使用者看，由他決定。
 
 跑完之後照下表處理。由上往下找第一個符合的列，這張表是封閉列舉，不得依性質相似類推：
 
 | 順序 | 結果 | 接下來 |
 |---|---|---|
 | 1 | `stopped=fileproviderd_restarted`、`stopped=read_not_stopped` 或 `stopped=unknown` | 停下，告訴使用者原因（`fileproviderd` 重啟見 #34），請他確認 Dropbox 正常之後再決定；不跑第二次，也不交給 Finder |
-| 2 | `exit_code` 是 1、4、7、8 或 9 | 停下，把原因告訴使用者（4、7 同上一節的結束碼表；1 是路徑錯誤或下載中的檔案清單、結果寫不進去；8、9 見上面）；不跑第二次 |
+| 2 | `exit_code` 是 1、4、7、8 或 9 | 停下，把原因告訴使用者（4、7 同上一節的結束碼表；1 是路徑錯誤、下載中的檔案清單或結果寫不進去，或下載在停頓中被中斷（視窗在兩個檔之間被關掉或按了 Ctrl-C，訊息裡有 `the pause was cut short`）；8、9 見上面）；不跑第二次 |
 | 3 | `exit_code=5` | 那個視窗的 policy 也是 `off` 或 `default`：〈交給使用者在 Finder 下載〉第 3 種 |
 | 4 | `exit_code` 是 0 或 2 | 跑 `local-status`。有 `scan_errors=` 就照 Step 2 停下；`online_only=0` 就進 Step 4；仍有僅線上的檔時，這是第一次就用同一個同意再跑第二次 `download-via-terminal`（讀取逾時或失敗之後檔案仍可能自己下載完：2026-12-05 看過一次，2026-11-14 也看過一次大檔第二輪 1 秒就讀完），這是第二次就是〈交給使用者在 Finder 下載〉第 4 種。`stopped=timeouts`、`stopped=fast_failures` 只當作告訴使用者的診斷；第二次之後仍有 `stopped=fast_failures` 時，另外請使用者看 Dropbox 本身（選單列圖示、暫停、重新登入、重開 Dropbox） |
 | 5 | 其他 `exit_code` | 停下，把輸出告訴使用者 |
@@ -215,7 +216,8 @@ dropbox-fix.sh terminal-result RUN_ID 120
 | 讀取檔案內容會讓 File Provider 下載它 | 已實測一次（2026-11-14）：117 個檔、約 117 MB、約 18 分鐘；當時是四個檔平行讀取，不是 `download` 子命令；當時還沒有 `materialize_policy`，那個程序的 policy 沒量 |
 | `local-status` 與 `download` 的輸出、結束碼、空間檢查、逾時、連續逾時就停 | 只在測試裡用替身指令驗過（`tests/test_local.sh`） |
 | `download-via-terminal`、`terminal-result`、`terminal-cancel`、`install-tool` 的輸出與結束碼、AppleScript 不含路徑、執行目錄的建立、契約檢查與刪除、取消與開始互斥、兩個 Terminal 下載的鎖（讀取還活著時鎖不放）、檔與檔之間與兩次執行之間的停頓、`fileproviderd` 重啟就停 | 只在測試裡用替身 `osascript`、`pgrep`、`curl` 驗過（`tests/test_local.sh`），`dropbox-run` 的 ACL、權限、計時紀錄另有 `swift test`；測試不開真的 Terminal |
-| 裝好的 `dropbox-run` 能不能信任 | 信任等同 plugin 本身的腳本（維護者 2026-12-06 決定）：兩者都放在使用者自己的資料夾裡，所在的各層資料夾都不逐層檢查。執行前會先把裝好的檔複製到新建的私有資料夾，對複本核對 SHA-256，對上才執行複本 |
+| #36 verify 第 2 輪的修正：核對複本改放安裝檔旁邊（`~/.local/share/mac-dropbox/tool.XXXXXX`，不放 `$TMPDIR`）；工具已安裝但複本準備不了是結束碼 1；訊號在工具啟動前後送到都會轉給工具；掃描被中斷時連它啟動的程序一起停；執行目錄先全部看過才刪、有不認得的東西就整個留著；`exit_code` 不限位數；工具自己設 umask；`install-tool` 用 rename、被中斷不留暫存檔；停頓中被中斷是結束碼 1；`last-read` 是 FIFO 時移除 | 只在測試裡用替身驗過（`tests/test_local.sh`、`swift test`），沒有在真的 Terminal 與 Dropbox 上跑過。其中「取不到執行目錄的鎖就什麼都不做」「查不到不當成不存在」「腳本送不進 `osascript` 算失敗」只有 `swift test`；「訊號在工具的 pid 還不知道時送到」與「目的地在檢查之後才變成資料夾」是用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序。測試沒涵蓋的：包裝啟動時就被忽略的訊號（例如放在背景跑的指令的 INT）不轉送給工具，這是呼叫端的設定；包裝被強制結束（KILL）時 `tool.XXXXXX` 會留在安裝資料夾，之後沒有東西會清；launch 在叫 `osascript` 前後各個檢查點的訊號處理，只測了「一開始就有訊號在等、鎖又被別人持有」這一種 |
+| 裝好的 `dropbox-run` 能不能信任 | 信任等同 plugin 本身的腳本（維護者 2026-12-06 決定）：兩者都放在使用者自己的資料夾裡，所在的各層資料夾都不逐層檢查。執行前會先把裝好的檔複製到安裝檔旁邊新建的私有資料夾（`~/.local/share/mac-dropbox` 底下，不是 `$TMPDIR`），對複本核對 SHA-256，對上才執行複本 |
 | 在 Terminal.app 的視窗裡下載（`download-via-terminal` 的做法） | 實測兩次（macOS 27.3、Dropbox 282.3.8974，2026-12-05），都不是用這一版的 `download-via-terminal`，停頓與 pid 檢查當時還沒有：`osascript` 叫 Terminal 開的視窗裡 `materialize_policy=on`，從 Claude Code 開的 tmux 裡是 `off`。第一次在一個視窗連續讀檔：前兩個約 7 MB 的檔讀到 300 秒被停、停在約 4 MB，一個約 0.5 MB 的檔讀了 127 秒失敗、之後檔案變成本機的，沒有一個讀取在上限內讀完；18:40 `fileproviderd` 自己結束（#34）。第二次 18:59 到 19:24，一個視窗只讀一個檔、檔與檔之間停 180 秒：剩下的五個檔全部下載完，`fileproviderd` 的 pid 沒變。只有這一次，停頓是不是讀得完的原因未驗證。2026-12-06 用 bash 版的 `download-via-terminal` 跑過一次（同樣的 macOS 與 Dropbox 版本，停頓設 10 秒）：一個約 150 KB 的僅線上檔讀了 154 秒，`exit_code=0`，`fileproviderd` 的 pid 沒變。改用 `dropbox-run` 的這一版，在真的 Terminal 與 Dropbox 上未驗證 |
 | `local-status` 在真的 Dropbox 資料夾上，分得出本機與僅線上 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔設為僅供線上存取後量到 `online_only=5`（當時還沒有 `materialize_policy` 這一行） |
 | `download` 在真的 Dropbox 資料夾上跑 | 已實測一次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔、200 MB，712 秒，結束碼 0；大檔第一輪 300 秒被停、第二輪 1 秒讀完；沒有留下讀取程序。當時還沒有 `materialize_policy`，那個程序的 policy 沒量 |

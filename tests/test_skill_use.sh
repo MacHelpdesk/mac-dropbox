@@ -187,6 +187,7 @@ row5="$(printf '%s\n' "$fbrows" | sed -n 5p)"
 assert_has   "fall-back: row 5 is exit 10" "10" "$row5"
 assert_has   "fall-back: row 5 names install-tool" "install-tool" "$row5"
 assert_has   "fall-back: row 5 covers a version without a pinned tool" "沒有指定工具" "$row5"
+# spec-example: dropbox-use-skill / the trust row
 trustrow="$(rows "$(section "## 驗證到哪裡")" | grep '裝好的 `dropbox-run`')"
 assert_has   "verification: the installed tool is trusted as the plugin is" "等同 plugin" "$trustrow"
 assert_has   "verification: the trust row records the decision" "2026-12-06" "$trustrow"
@@ -202,6 +203,18 @@ assert_lacks "lock: exit 9 row has no lock left behind" "殘留" "$(printf '%s\n
 assert_has   "launcher: the exit 1 row after run_id= names it" "run_id=" "$(printf '%s\n' "$termsec0" | grep '^| 1，有印')"
 assert_has "pause: no trustworthy record waits the full pause" "沒有可信的紀錄" "$termsec0"
 assert_has "step 0: a launcher that opened nothing" "不需要下載" "$step0"
+# spec-example: dropbox-use-skill / an installed tool that cannot be prepared stops the flow
+prep="$(printf '%s\n' "$termsec0" | grep '^| 1，' | grep '準備不了')"
+assert_eq  "tool not prepared: exactly one exit 1 row names it" 1 "$(printf '%s\n' "$prep" | grep -c .)"
+assert_eq  "tool not prepared: three exit 1 rows in all" 3 "$(printf '%s\n' "$termsec0" | grep -c '^| 1，')"
+for k in "停下" "不問 \`install-tool\`" "不走 Finder" "沒開 Terminal"; do assert_has "tool not prepared: the row says $k" "$k" "$prep"; done
+assert_lacks "tool not prepared: the row does not send it to the fall-back list" "第 5 種" "$prep"
+assert_lacks "tool not prepared: fall-back row 5 is exit 10 only" "準備不了" "$fbrows"
+assert_has   "tool not prepared: terminal-result and terminal-cancel are covered" "terminal-cancel\` 遇到也一樣" "$termsec0"
+# spec-example: dropbox-use-skill / an interrupted run is measured with the scan check
+intr="$(printf '%s\n' "$termsec0" | grep '^- `interrupted=yes`')"
+assert_eq "interrupted: one line handles it" 1 "$(printf '%s\n' "$intr" | grep -c .)"
+for k in "local-status" "scan_errors=" "Step 2"; do assert_has "interrupted: the line names $k" "$k" "$intr"; done
 # spec-example: dropbox-use-skill / the order after a Terminal run
 termsec="$(section "### 在 Terminal.app 的視窗裡下載")"
 order="$(rows "$(printf '%s\n' "$termsec" | sed -n '/^跑完之後照下表處理/,/^### /p')")"
@@ -229,6 +242,13 @@ assert_eq "verification: exactly one row holds the Terminal measurement" 1 \
   "$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep -c '282.3.8974')"
 trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep '282.3.8974')"
 for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
+
+# spec-example: dropbox-use-skill / the round 2 row
+r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 輪')"
+assert_eq "verification: exactly one row for round 2 of #36" 1 "$(printf '%s\n' "$r2" | grep -c .)"
+for k in "只在測試裡用替身" "不轉送" "tool.XXXXXX" "DEBUG trap" "沒有在真的 Terminal 與 Dropbox 上跑過"; do assert_has "verification: the round 2 row names $k" "$k" "$r2"; done
+assert_lacks "verification: the round 2 row is not the Terminal measurement" "282.3.8974" "$r2"
+assert_has   "verification: the trust row says where the copy is made" "安裝檔旁邊" "$trustrow"
 
 # spec-example: dropbox-use-skill / measured wording only
 README="$REPO_ROOT/README.md"
