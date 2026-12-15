@@ -3722,6 +3722,7 @@ finished_run
 head -c 1000000 /dev/zero | tr '\0' 'y' > "$RUN/output"
 cp "$RUN/output" "$T/output.before"
 perl -MPOSIX=:sys_wait_h -e '
+  $SIG{ALRM} = sub { exit 7 }; alarm 20;
   pipe(my $r, my $w) or die;
   my $pid = fork();
   if (!$pid) { close($r); open(STDOUT, ">&", $w) or die; exec @ARGV or die }
@@ -3839,35 +3840,49 @@ assert_has "empty pid, cancel: what is left is removed" "was removed" "$(cat "$T
 assert_eq  "empty pid, cancel: no run left" "" "$(runs_left)"
 teardown
 
-# spec-example: dropbox-local-files / a process of another account is not the runner
-# Process 1 belongs to root.
+# spec-example: dropbox-local-files / a probe that is denied says nothing
+# Process 1 belongs to root: kill -0 is denied, which does not say that the runner is gone.
 setup
 mkrun
 ln -s runner "$RUN/claim"
 echo 1 > "$RUN/pid"
 OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
-assert_eq "pid of another account: interrupted" "0 yes yes no" "$rc $(sig started) $(sig interrupted) $(sig finished)"
+assert_eq "denied probe: not reported as interrupted" "0 yes  no" "$rc $(sig started) $(sig interrupted) $(sig finished)"
 teardown
 
-# spec-example: dropbox-local-files / a state is not held by a full stderr
+# spec-example: dropbox-local-files / an empty status is none
 setup
 mkrun
 ln -s runner "$RUN/claim"
-echo 1 > "$RUN/pid"
-perl -MFcntl -MPOSIX=:sys_wait_h -e '
-  pipe(my $r, my $w) or die;
-  my $fl = fcntl($w, F_GETFL, 0); fcntl($w, F_SETFL, $fl | O_NONBLOCK);
-  while (defined(syswrite($w, "x" x 4096))) { } fcntl($w, F_SETFL, $fl);
-  my $pid = fork();
-  if (!$pid) { open(STDERR, ">&", $w) or die; exec @ARGV or die }
-  close($w);
-  sleep 1;
-  exit 4 if waitpid($pid, WNOHANG) > 0;
-  kill "TERM", $pid;
-  for (1 .. 30) { if (waitpid($pid, WNOHANG) > 0) { exit(($? & 127) == 15 ? 0 : 3) } select(undef, undef, undef, 0.1) }
-  kill "KILL", $pid; waitpid($pid, 0); exit 1' \
-  "$DROPBOX_FIX_TOOL" result test0001 >/dev/null; rc=$?
-assert_eq "full stderr: TERM ends the report of a state" 0 "$rc"
+( exit 0 ) & GONE=$!; wait "$GONE"
+echo "$GONE" > "$RUN/pid"
+: > "$RUN/exit_code"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq "empty status: reported as interrupted" "0 yes yes no" "$rc $(sig started) $(sig interrupted) $(sig finished)"
+
+# spec-example: dropbox-local-files / a state is not held by a full stderr
+# The runner is gone. First with a standard output that is read: the state has come through,
+# so what holds the tool is the note. Then with one whose reader has gone: the diagnostic.
+for how in read gone; do
+  perl -MFcntl -MPOSIX=:sys_wait_h -e '
+    my $how = shift @ARGV;
+    $SIG{ALRM} = sub { exit 7 }; alarm 20;
+    pipe(my $r, my $w) or die; pipe(my $or, my $ow) or die;
+    my $fl = fcntl($w, F_GETFL, 0); fcntl($w, F_SETFL, $fl | O_NONBLOCK);
+    while (defined(syswrite($w, "x" x 4096))) { } fcntl($w, F_SETFL, $fl);
+    if ($how eq "gone") { close($or) }
+    my $pid = fork();
+    if (!$pid) { open(STDERR, ">&", $w) or die; open(STDOUT, ">&", $ow) or die; exec @ARGV or die }
+    close($w); close($ow);
+    if ($how eq "read") { my $s = ""; while ($s !~ /finished=no\n/) { sysread($or, $s, 64, length($s)) or exit 5 } }
+    sleep 1;
+    exit 4 if waitpid($pid, WNOHANG) > 0;
+    kill "TERM", $pid;
+    for (1 .. 30) { if (waitpid($pid, WNOHANG) > 0) { exit(($? & 127) == 15 ? 0 : 3) } select(undef, undef, undef, 0.1) }
+    kill "KILL", $pid; waitpid($pid, 0); exit 1' \
+    "$how" "$DROPBOX_FIX_TOOL" result test0001; rc=$?
+  assert_eq "full stderr, standard output $how: TERM ends it" 0 "$rc"
+done
 teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
