@@ -39,6 +39,15 @@ public func parseExitCode(_ bytes: [UInt8]) -> String? {
 
 
 
+/// Looks up `pid` under the run lock. A runner writes it under that lock, so an empty one was
+/// left by a runner that was killed between making the file and writing it: no process id is
+/// recorded, as when the file is not there.
+func lookupPID(_ dir: Int32) -> Lookup {
+    let found = lookupAt(dir, "pid")
+    if case .found(let st) = found, isReg(st), st.st_size == 0 { return .absent }
+    return found
+}
+
 /// `result ID [SECONDS]`.
 public func result(_ id: String, wait: Int) -> Int32 {
     // Signals are looked for at fixed points; one that the caller's shell left ignored is
@@ -84,7 +93,7 @@ public func result(_ id: String, wait: Int) -> Int32 {
     }
     func look() -> (Seen?, Int32) {
         under { Seen(exit: lookupAt(d, "exit_code"), claim: readClaimChecked(d),
-                     pid: lookupAt(d, "pid"), pidBytes: readFileAt(d, "pid", limit: 32),
+                     pid: lookupPID(d), pidBytes: readFileAt(d, "pid", limit: 32),
                      folder: lookupAt(run.runs.fd.fd, run.id)) }
     }
     enum Step { case finished, unfinished(Claim), end(Int32) }
@@ -142,41 +151,44 @@ public func result(_ id: String, wait: Int) -> Int32 {
         waited += 1
     }
     if let s = takePendingSignal() { return 128 + s }
-    func emit(_ text: String) -> Bool { printInterruptibly { writeAll(1, Array(text.utf8)) } }
+    // First whether the runner is gone, then one more look under the lock. A runner
+    // publishes its exit status before it ends, so what is seen after it was gone is final:
+    // a result (it finished), no run (another result took it), no claim (it gave the run
+    // back without starting a download), or none of these (it was interrupted). In the other
+    // order a runner that finished in between would be reported as interrupted. A process
+    // of another account (EPERM) is not the runner either: its number was used again.
+    var gone = false
+    if !done, claim == .runner, let p = pidBytes, let pid = parsePID(p),
+       kill(pid, 0) != 0, errno == ESRCH || errno == EPERM {
+        let (seen, rc) = look()
+        guard let s = seen else { return rc }
+        switch judge(s, waited: waited) {
+        case .finished: done = true
+        case .end(let code): return code
+        case .unfinished(let c):
+            claim = c
+            gone = c == .runner
+        }
+    }
     if !done {
         var text = ""
         switch claim {
-        case .runner:
-            // First whether the runner is gone, then one more look under the lock. A runner
-            // publishes its exit status before it ends, so what is seen after it was gone
-            // is final: a result (it finished), no run (another result took it), or neither
-            // (it was interrupted). In the other order a runner that finished in between
-            // would be reported as interrupted.
-            var gone = false
-            if let p = pidBytes, let pid = parsePID(p), kill(pid, 0) != 0, errno == ESRCH {
-                gone = true
-                let (seen, rc) = look()
-                guard let s = seen else { return rc }
-                switch judge(s, waited: waited) {
-                case .finished: done = true
-                case .end(let code): return code
-                case .unfinished: break
-                }
-            }
-            if !done {
-                text += "started=yes\n"
-                if gone {
-                    text += "interrupted=yes\n"
-                    warn("the runner of run \(id) is no longer running; the system releases the lock when the reads it started end")
-                }
-            }
-        case .cancel: text += "started=no\ncancelled=yes\n"
-        default: text += "started=no\n"
+        case .runner: text = gone ? "started=yes\ninterrupted=yes\n" : "started=yes\n"
+        case .cancel: text = "started=no\ncancelled=yes\n"
+        default: text = "started=no\n"
         }
-        if !done {
-            text += "finished=no\n"
-            return emit(text) ? 0 : 1
+        text += "finished=no\n"
+        // The note goes out with signals let through as well: a full pipe can hold stderr as
+        // it can hold standard output.
+        let printed = printInterruptibly {
+            guard writeAll(1, Array(text.utf8)) else { return false }
+            if gone {
+                warn("the runner of run \(id) is no longer running; the system releases the lock when the reads it started end")
+            }
+            return true
         }
+        if !printed { warn("could not write the result of run \(id)\(keep)") }
+        return printed ? 0 : 1
     }
     // The three files of a finished run are read under the run lock, the lock removal takes:
     // another result of the same run cannot remove one of them between two of these reads.
@@ -276,7 +288,7 @@ public func cancel(_ id: String) -> Int32 {
         if takePendingSignalPeek() { return .interrupted }
         // A runner's claim without a process id and without a result is not a run in
         // progress (see result): what is left of it is removed.
-        if readClaimChecked(d) == .runner, case .absent = lookupAt(d, "pid"),
+        if readClaimChecked(d) == .runner, case .absent = lookupPID(d),
            case .absent = lookupAt(d, "exit_code") {
             return .leftover(removeRun(run))
         }

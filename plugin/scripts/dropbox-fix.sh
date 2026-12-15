@@ -851,7 +851,8 @@ read_pin() {
 # is not the same as a digest that differs.
 sha256_of() { # file: prints the lowercase hex digest
   local out
-  out="$(/usr/bin/shasum -a 256 "$1" 2>/dev/null)" || return 1
+  # Through stdin: given a path with a backslash, shasum puts one before the digest.
+  out="$(/usr/bin/shasum -a 256 2>/dev/null < "$1")" || return 1
   out="${out%% *}"
   [ "${#out}" -eq 64 ] || return 1
   printf '%s\n' "$out"

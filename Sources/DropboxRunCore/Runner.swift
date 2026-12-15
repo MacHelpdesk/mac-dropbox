@@ -90,25 +90,22 @@ public func runner(_ folder: String) -> Int32 {
     // under the run lock. The run is then as it was before it was claimed, and a cancel can
     // remove it; left claimed, it could be neither finished nor cancelled.
     func takeBack(_ made: [String]) {
-        _ = withRunLock(runHandle) {
-            for n in made { unlinkat(dir.fd, n, 0) }
-            unlinkat(dir.fd, "pid", 0)
-            unlinkat(dir.fd, "claim", 0)
-        }
+        for n in made { unlinkat(dir.fd, n, 0) }
+        unlinkat(dir.fd, "pid", 0)
+        unlinkat(dir.fd, "claim", 0)
     }
-    // A refusal is published only when its reason was written, so an exit code never
-    // comes without an output.
+    // A refusal is published only when its reason was written, so an exit code never comes
+    // without an output. Every file is a new one, made under the run lock (readers hold it
+    // too, so no rename is needed): what was already there is never written to or removed.
     func refuse(_ code: Int32, _ reason: String) -> Int32 {
         let line = Array("the runner did not start the download: \(reason)\n".utf8)
-        var made: [String] = []
-        if createFileAt(dir.fd, "output", line, mode: 0o600) {
-            made.append("output")
-            if createFileAt(dir.fd, "messages", [], mode: 0o600) {
-                made.append("messages")
-                if publish(code) { return code }
+        _ = withRunLock(runHandle) {
+            var made: [String] = []
+            for (name, bytes) in [("output", line), ("messages", []), ("exit_code", Array("\(code)\n".utf8))] {
+                guard createFileAt(dir.fd, name, bytes, mode: 0o600) else { takeBack(made); return }
+                made.append(name)
             }
         }
-        takeBack(made)
         return code
     }
 
@@ -145,10 +142,10 @@ public func runner(_ folder: String) -> Int32 {
     guard Array(targetString.utf8) == target else { return refuse(8, "the path is not valid UTF-8") }
 
     let outFD = openat(dir.fd, "output", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard outFD >= 0 else { takeBack([]); return 8 }
+    guard outFD >= 0 else { _ = withRunLock(runHandle) { takeBack([]) }; return 8 }
     let out = FD(outFD)
     let msgFD = openat(dir.fd, "messages", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard msgFD >= 0 else { takeBack(["output"]); return 8 }
+    guard msgFD >= 0 else { _ = withRunLock(runHandle) { takeBack(["output"]) }; return 8 }
     let msgs = FD(msgFD)
 
     var env = currentEnvironment()
@@ -160,15 +157,13 @@ public func runner(_ folder: String) -> Int32 {
         child = try spawn(SpawnSpec(path: "/bin/bash", argv: ["bash", "./dropbox-fix.sh", "download", targetString],
                                     env: env, cwd: folder, stdout: out.fd, stderr: msgs.fd,
                                     moves: [(lock.fd, 9)], newProcessGroup: true))
-    } catch let e as ToolError {
-        // Published only when the reason was written, as for every refusal.
-        if writeAll(out.fd, Array("the runner did not start the download: \(e.message)\n".utf8)) && fsync(out.fd) == 0,
-           publish(8) {
-            return 8
-        }
-        takeBack(["output", "messages"])
-        return 8
-    } catch { takeBack(["output", "messages"]); return 8 }
+    } catch {
+        // Nothing was started: the two files made just above go, and it is a refusal.
+        let reason = (error as? ToolError)?.message ?? "could not start the download"
+        unlinkat(dir.fd, "messages", 0)
+        unlinkat(dir.fd, "output", 0)
+        return refuse(8, reason)
+    }
 
     // Ctrl-C and closing the window reach this process only (the download runs in its own
     // group, without the terminal): pass each signal on to the download's group.

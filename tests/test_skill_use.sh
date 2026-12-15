@@ -301,12 +301,12 @@ ro="$(printf '%s\n' "$rtab" | grep '^| 其他 |')"
 for k in "只再讀這一次" "兩次的結束碼" "不走 Finder"; do assert_has "round 6: terminal-result's default row ends ($k)" "$k" "$ro"; done
 co="$(printf '%s\n' "$ctab" | grep '^| 其他 |')"
 for k in "視為已取消" "local-status" "回 Step 2"; do assert_has "round 6: terminal-cancel's default row ends ($k)" "$k" "$co"; done
-vrow6="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 7 輪')"
+vrow6="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 8 輪')"
 for k in "準備複本失敗" "不在此限" "捷徑" "結尾有斜線" "xpg_echo" "\`pace\` 子命令不擋訊號" "反斜線" "分不出"; do assert_has "round 6: the verification row names $k" "$k" "$vrow6"; done
 # spec-example: dropbox-use-skill / outcomes of round 7 have a next step
 stuck="$(printf '%s\n' "$dtab" | grep -n '^| 1，stderr 有 `a read could not be stopped`')"
 assert_eq  "round 7: download has a row for a read that could not be stopped" 1 "$(printf '%s\n' "$stuck" | grep -c .)"
-for k in "停下" "也不回 Step 2"; do assert_has "round 7: that row names $k" "$k" "$stuck"; done
+for k in "fileproviderd changed" "停下" "也不回 Step 2"; do assert_has "round 7: that row names $k" "$k" "$stuck"; done
 wr="$(printf '%s\n' "$dtab" | grep -n '^| 1，stderr 有 `could not write the result`')"
 [ "${stuck%%:*}" -lt "${wr%%:*}" ] && ok "round 7: it comes before the row for an unwritten summary" || bad "round 7: it comes before the row for an unwritten summary" "${stuck%%:*} ${wr%%:*}"
 part="$(printf '%s\n' "$rtab" | grep '^| 1，stderr 有 `could not write the result of run`')"
@@ -345,10 +345,10 @@ assert_has "scan errors: Step 2 says not to go on to Step 4" "Step 4" "$(printf 
 assert_eq "verification: exactly one row holds the Terminal measurement" 1 \
   "$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep -c '282.3.8974')"
 trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep '282.3.8974')"
-for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
+for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "2026-12-16" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / the round 2 row
-r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 7 輪')"
+r2="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 8 輪')"
 assert_eq "verification: exactly one row for rounds 2 to 6 of #36" 1 "$(printf '%s\n' "$r2" | grep -c .)"
 for k in "只在測試裡用替身" "exec" "tool.XXXXXX" "DEBUG trap" "sandbox" "沒有在真的 Terminal 與 Dropbox 上跑過" "長度不限" "最多 10 秒" "超過一天" "載入完成之前" "通過核對的執行" "DROPBOX_FIX_TOOL" "bash 的限制"; do assert_has "verification: the round 2 row names $k" "$k" "$r2"; done
 assert_lacks "verification: the round 2 row is not the Terminal measurement" "282.3.8974" "$r2"

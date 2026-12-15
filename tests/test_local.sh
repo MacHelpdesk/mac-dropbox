@@ -3726,6 +3726,9 @@ perl -MPOSIX=:sys_wait_h -e '
   my $pid = fork();
   if (!$pid) { close($r); open(STDOUT, ">&", $w) or die; exec @ARGV or die }
   close($w);
+  # The start of the result has come through: it is printing. Nothing more is read.
+  my $head = ""; while (length($head) < 12) { sysread($r, $head, 12 - length($head), length($head)) or exit 5 }
+  exit 6 unless $head eq "started=yes\n";
   sleep 1;
   exit 4 if waitpid($pid, WNOHANG) > 0;
   kill "TERM", $pid;
@@ -3804,6 +3807,67 @@ perl -e '
   /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr"; rc=$?
 assert_eq  "reader gone: exit status" 1 "$rc"
 assert_has "reader gone: says the result is unknown" "could not write the result" "$(tail -n 1 "$T/stderr")"
+teardown
+
+# --- verify round 8 of #36 ---
+
+# spec-example: dropbox-local-files / a refusal touches nothing that was there
+setup
+mkfile a.pdf 1000 dataless
+echo on > "$STUB_STATE/policy"
+OUT="$(/bin/bash "$SCRIPT" download-via-terminal "$DBX" 2>/dev/null)"
+ID="$(run_id_of)"; RUN="$(runs_dir)/$ID"
+chmod 600 "$RUN/pause"; echo "not a number" > "$RUN/pause"
+mkdir "$RUN/exit_code"; echo "kept" > "$RUN/exit_code.tmp"
+( cd / && "$DROPBOX_FIX_TOOL" run "$RUN" ) >/dev/null 2>&1; rc=$?
+assert_eq "refusal, status name taken: exit status" 8 "$rc"
+assert_eq "refusal, status name taken: the temporary file is as it was" "kept" "$(cat "$RUN/exit_code.tmp" 2>/dev/null)"
+assert_eq "refusal, status name taken: the run is given back" "no no no no" \
+  "$(for f in claim pid output messages; do { [ -e "$RUN/$f" ] || [ -L "$RUN/$f" ]; } && printf 'yes ' || printf 'no '; done | sed 's/ $//')"
+teardown
+
+# spec-example: dropbox-local-files / an empty process id is none
+setup
+mkrun
+ln -s runner "$RUN/claim"
+: > "$RUN/pid"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>"$T/stderr")"; rc=$?
+assert_eq  "empty pid, result: exit status and output" "1 " "$rc $OUT"
+assert_has "empty pid, result: nothing is running it" "nothing is running it" "$(cat "$T/stderr")"
+/bin/bash "$SCRIPT" terminal-cancel test0001 >/dev/null 2>"$T/stderr"
+assert_has "empty pid, cancel: what is left is removed" "was removed" "$(cat "$T/stderr")"
+assert_eq  "empty pid, cancel: no run left" "" "$(runs_left)"
+teardown
+
+# spec-example: dropbox-local-files / a process of another account is not the runner
+# Process 1 belongs to root.
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 1 > "$RUN/pid"
+OUT="$(/bin/bash "$SCRIPT" terminal-result test0001 2>/dev/null)"; rc=$?
+assert_eq "pid of another account: interrupted" "0 yes yes no" "$rc $(sig started) $(sig interrupted) $(sig finished)"
+teardown
+
+# spec-example: dropbox-local-files / a state is not held by a full stderr
+setup
+mkrun
+ln -s runner "$RUN/claim"
+echo 1 > "$RUN/pid"
+perl -MFcntl -MPOSIX=:sys_wait_h -e '
+  pipe(my $r, my $w) or die;
+  my $fl = fcntl($w, F_GETFL, 0); fcntl($w, F_SETFL, $fl | O_NONBLOCK);
+  while (defined(syswrite($w, "x" x 4096))) { } fcntl($w, F_SETFL, $fl);
+  my $pid = fork();
+  if (!$pid) { open(STDERR, ">&", $w) or die; exec @ARGV or die }
+  close($w);
+  sleep 1;
+  exit 4 if waitpid($pid, WNOHANG) > 0;
+  kill "TERM", $pid;
+  for (1 .. 30) { if (waitpid($pid, WNOHANG) > 0) { exit(($? & 127) == 15 ? 0 : 3) } select(undef, undef, undef, 0.1) }
+  kill "KILL", $pid; waitpid($pid, 0); exit 1' \
+  "$DROPBOX_FIX_TOOL" result test0001 >/dev/null; rc=$?
+assert_eq "full stderr: TERM ends the report of a state" 0 "$rc"
 teardown
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
