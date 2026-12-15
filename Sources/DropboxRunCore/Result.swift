@@ -148,9 +148,7 @@ public func result(_ id: String, wait: Int) -> Int32 {
         switch claim {
         case .runner:
             var gone = false
-            if let p = pidBytes, let pid = parsePID(p), kill(pid, 0) != 0, errno == ESRCH {
-                gone = true
-            }
+
             // A runner publishes its exit status and then ends: one that is gone may have
             // finished after the look above, and another result may have removed the run
             // since. One more look under the lock tells these apart; a run is reported as
@@ -158,6 +156,12 @@ public func result(_ id: String, wait: Int) -> Int32 {
             do {
                 let (seen, rc) = look()
                 guard let s = seen else { return rc }
+                // Whether the runner is still there is judged from the process id read in
+                // this same look.
+                pidBytes = s.pidBytes
+                if let p = pidBytes, let pid = parsePID(p), kill(pid, 0) != 0, errno == ESRCH {
+                    gone = true
+                }
                 switch judge(s, waited: waited) {
                 case .finished: done = true
                 case .end(let code): return code
@@ -230,8 +234,10 @@ public func result(_ id: String, wait: Int) -> Int32 {
     case .ok(let c, let o, let m)?:
         (code, output, messages) = (c, o, m)
     }
-    // The last point at which an interruption leaves the run untouched and prints nothing.
-    if let s = takePendingSignal() { return 128 + s }
+    // The last point at which an interruption leaves the run untouched and prints nothing:
+    // standard output is waited for here, so a reader that is not reading (a full pipe)
+    // does not hold the command where a signal cannot reach it before the first byte.
+    if let s = waitWritable(1) { return 128 + s }
     // Both files were read to their end before anything is printed. They are written piece
     // by piece: joining them would hold every byte of a large result twice.
     var head = "started=yes\nfinished=yes\nexit_code=\(code)\n"

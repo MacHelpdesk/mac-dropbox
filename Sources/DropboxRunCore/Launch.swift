@@ -89,6 +89,12 @@ public func launch(_ o: LaunchOptions) -> Int32 {
         if code > 128 { warn(interruptedText(removed)) } else if let message { warn(message) }
         return code
     }
+    // The run folder's path is put into the command Terminal runs, quoted for a POSIX shell.
+    // Terminal runs it with the user's own shell, and a shell such as fish reads a backslash
+    // inside single quotes differently: a path with one is not handed over.
+    if run.path.utf8.contains(0x5C) {
+        return giveUp(1, "the home folder's path holds a backslash, which the shell Terminal uses may read differently; Terminal was not asked")
+    }
     guard let me = selfExecutable() else { return giveUp(1, "cannot find the dropbox-run executable to copy; Terminal was not asked") }
     guard createFileAt(run.dir.fd, runMarker, [], mode: 0o400),
           copyInto(run, from: o.script, as: "dropbox-fix.sh", mode: 0o400),

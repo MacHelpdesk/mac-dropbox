@@ -467,7 +467,8 @@ physical_dir() { # folder: sets PHYS_DIR, keeping trailing newlines
 
 # A path as it is printed in a message: control characters replaced, so that a name with a
 # line break stays on one line (the runner's messages are printed by terminal-result as
-# they are).
+# they are). The messages are written with printf, not echo: with xpg_echo set, echo would
+# turn a backslash and an n in a name into a line break.
 one_line() { printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' '?'; }
 
 dropbox_path() { # path
@@ -475,29 +476,29 @@ dropbox_path() { # path
   shown="$(one_line "$1")"
   DBX_PHYS=""
   if [ -d "$p" ]; then
-    physical_dir "$p" || { echo "cannot enter $shown" >&2; return 1; }
+    physical_dir "$p" || { printf '%s\n' "cannot enter $shown" >&2; return 1; }
     DBX_PHYS="$PHYS_DIR"
   elif [ -f "$p" ] && [ ! -L "$p" ]; then
     case "$p" in */*) dir="${p%/*}"; [ -n "$dir" ] || dir=/ ;; *) dir=. ;; esac
     name="${p##*/}"
-    physical_dir "$dir" || { echo "cannot enter the folder of $shown" >&2; return 1; }
+    physical_dir "$dir" || { printf '%s\n' "cannot enter the folder of $shown" >&2; return 1; }
     DBX_PHYS="${PHYS_DIR%/}/$name"
   elif [ -L "$p" ]; then
-    echo "refusing a symlink to a file: $shown" >&2; return 1
+    printf '%s\n' "refusing a symlink to a file: $shown" >&2; return 1
   else
-    echo "no such file or folder: $shown" >&2; return 1
+    printf '%s\n' "no such file or folder: $shown" >&2; return 1
   fi
   physical_dir "$HOME/Library/CloudStorage" \
     || { echo "there is no ~/Library/CloudStorage on this Mac" >&2; return 1; }
   root="$PHYS_DIR"
   case "$DBX_PHYS" in
     "$root"/*) ;;
-    *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $shown" >&2; return 1 ;;
+    *) printf '%s\n' "not inside a Dropbox folder under ~/Library/CloudStorage: $shown" >&2; return 1 ;;
   esac
   rest="${DBX_PHYS#"$root"/}"
   case "${rest%%/*}" in
     Dropbox*) ;;
-    *) echo "not inside a Dropbox folder under ~/Library/CloudStorage: $shown" >&2; return 1 ;;
+    *) printf '%s\n' "not inside a Dropbox folder under ~/Library/CloudStorage: $shown" >&2; return 1 ;;
   esac
   return 0
 }

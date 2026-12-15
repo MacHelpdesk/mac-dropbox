@@ -59,12 +59,15 @@ public func runner(_ folder: String) -> Int32 {
             // that cannot be written either, the claim is taken back and the run is as it
             // was before this runner came (a cancel can then remove it).
             let line = Array("the runner did not start the download: could not record the runner's process id\n".utf8)
-            if createFileAt(dir.fd, "output", line, mode: 0o600), createFileAt(dir.fd, "messages", [], mode: 0o600),
-               replaceFileAt(dir.fd, "exit_code", Array("8\n".utf8)) {
+            // createFileAt makes a new file or fails: only what this attempt made is taken
+            // away again, never a file that was already there.
+            let madeOutput = createFileAt(dir.fd, "output", line, mode: 0o600)
+            let madeMessages = madeOutput && createFileAt(dir.fd, "messages", [], mode: 0o600)
+            if madeMessages, replaceFileAt(dir.fd, "exit_code", Array("8\n".utf8)) {
                 return .refused
             }
-            unlinkat(dir.fd, "messages", 0)
-            unlinkat(dir.fd, "output", 0)
+            if madeMessages { unlinkat(dir.fd, "messages", 0) }
+            if madeOutput { unlinkat(dir.fd, "output", 0) }
             unlinkat(dir.fd, "claim", 0)
             return .refused
         }

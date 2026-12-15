@@ -98,11 +98,20 @@ public enum Locked<T> {
 public func withRunLock<T>(_ run: Run, waitMillis: Int, _ body: () -> T) -> Locked<T> {
     // The limit is measured on the clock, not counted in sleeps.
     let start = monotonicNanos()
+    let limit = UInt64(waitMillis) * 1_000_000
+    var waitedOnce = false
     while flock(run.dir.fd, LOCK_EX | LOCK_NB) != 0 {
         if errno != EWOULDBLOCK && errno != EINTR { return .failed }
         if let s = takePendingSignal() { return .interrupted(s) }
-        if monotonicNanos() - start >= UInt64(waitMillis) * 1_000_000 { return .busy }
+        if monotonicNanos() - start >= limit { return .busy }
         sleepMillis(50)
+        waitedOnce = true
+    }
+    // A try that took the lock only after the limit had passed (this process was not run
+    // for a while) is still past the limit: the lock is given back.
+    if waitedOnce && monotonicNanos() - start >= limit {
+        flock(run.dir.fd, LOCK_UN)
+        return .busy
     }
     // A signal that arrived during the last sleep, just before a try that took the lock, is
     // not lost to that try: the lock is given back and nothing is done under it.
