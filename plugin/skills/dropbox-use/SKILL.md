@@ -102,7 +102,7 @@ dropbox-fix.sh local-status PATH
 
 ### 先看 Dropbox 的 domain
 
-僅線上的檔要靠 Dropbox 的 File Provider domain 下載。domain 啟動失敗時，讀取會立刻失敗（2026-12-17 看過一次，見〈驗證到哪裡〉），換一種讀法也一樣；使用者自己在 Finder 選「設為離線存取」走的是同一個 domain，預期也下載不了（未驗證）。所以每次 `local-status` 量到 `online_only` 大於 0（而且沒有 `scan_errors=`），往下之前先量一次：
+僅線上的檔要靠 Dropbox 的 File Provider domain 下載。domain 啟動失敗時，讀取會立刻失敗（2026-12-17 另一個 session 回報過一次，這裡沒有量，見〈驗證到哪裡〉），換一種讀法也一樣；使用者自己在 Finder 選「設為離線存取」走的是同一個 domain，預期也下載不了（未驗證）。所以每次 `local-status` 量到 `online_only` 大於 0（而且沒有 `scan_errors=`），往下之前先量一次：
 
 ```bash
 dropbox-fix.sh probe
