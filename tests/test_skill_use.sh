@@ -155,7 +155,9 @@ step2="$(section "## Step 2")"
 # spec-example: dropbox-use-skill / fast-failure guidance
 step3="$(chapter "## Step 3")"
 ff="$(printf '%s\n' "$step3" | grep 'stopped=fast_failures')"
-for k in "stopped=fast_failures" "materialize_policy" "選單列" "probe" "domain_state"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
+for k in "stopped=fast_failures" "materialize_policy" "選單列"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
+ffd="$(printf '%s\n' "$step3" | grep '^輸出有 `stopped=fast_failures`')"
+for k in "probe" "startup_failed" "materialize_policy"; do assert_has "step 3: the download paragraph on fast failures names $k" "$k" "$ffd"; done
 # spec-example: dropbox-use-skill / Step 0 completes after the download
 step0="$(section "## Step 0")"
 for k in "materialize_policy" "\`default\`" "online_only=0" "scan_errors=" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
@@ -385,25 +387,27 @@ dom="$(printf '%s\n' "$step2" | awk '/^### 先看 Dropbox 的 domain/ { on = 1; 
 domrows="$(rows "$dom")"
 assert_has "domain: Step 2 has the domain section" "dropbox-fix.sh probe" "$dom"
 assert_has "domain: Step 2 sends an online-only result to it" "〈先看 Dropbox 的 domain〉" "$(printf '%s\n' "$step2" | grep '^- `online_only` 大於 0（而且沒有')"
-assert_has "domain: the table says it is closed" "封閉列舉" "$dom"
-assert_eq  "domain: exactly four rows" 4 "$(printf '%s\n' "$domrows" | grep -c .)"
+for k in "封閉列舉" "只有這三列" "不看結束碼" "下載之後再量" "不跑第二次下載"; do assert_has "domain: the section names $k" "$k" "$dom"; done
+assert_lacks "domain: no sentence limits when probe runs" "不必每次" "$dom"
+assert_eq  "domain: exactly three rows" 3 "$(printf '%s\n' "$domrows" | grep -c .)"
 assert_eq  "domain: one row for alive" 1 "$(printf '%s\n' "$domrows" | grep -c '^| `alive` |')"
-stoprow="$(printf '%s\n' "$domrows" | grep '^| `startup_failed` 或 `no_process` |')"
+stoprow="$(printf '%s\n' "$domrows" | grep '^| `startup_failed` |')"
 for k in "停下" "不問下載" "不開 Terminal" "Finder" "dropbox-fix" "Step 1"; do assert_has "domain: the stop row names $k" "$k" "$stoprow"; done
-assert_has "domain: the absent row stops" "停下" "$(printf '%s\n' "$domrows" | grep '^| `absent` |')"
-unk="$(printf '%s\n' "$domrows" | grep '^| `unknown`')"
-for k in "dump_result" "往下" "沒有印"; do assert_has "domain: the unknown row names $k" "$k" "$unk"; done
+other="$(printf '%s\n' "$domrows" | grep '^| 其他：')"
+for k in "no_process" "absent" "unknown" "沒有印" "不停下" "dump_result" "未驗證"; do assert_has "domain: the other row names $k" "$k" "$other"; done
+assert_lacks "domain: the other row does not stop" "| 停下" "$other"
 
-# spec-example: dropbox-use-skill / fast failures look at the domain first
+# spec-example: dropbox-use-skill / a result with files still online-only looks at the domain first
 row4="$(printf '%s\n' "$step3" | grep '^| 4 | `exit_code` 是 0 或 2')"
-for k in "stopped=fast_failures" "probe" "不跑第二次" "Finder"; do assert_has "domain: the Terminal result row names $k" "$k" "$row4"; done
+for k in "probe" "startup_failed" "不跑第二次" "Finder" "不論結果有沒有"; do assert_has "domain: the Terminal result row names $k" "$k" "$row4"; done
+assert_lacks "domain: the Terminal result row no longer calls stop reasons diagnosis only" "只當作" "$row4"
 fb="$(section "### 交給使用者在 Finder 下載")"
-for k in "domain_state" "都不適用"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
+for k in "startup_failed" "都不適用" "未驗證"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
 
 # spec-example: dropbox-use-skill / the domain row of the verification table
 drow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'domain_state=startup_failed')"
 assert_eq "domain: exactly one verification row" 1 "$(printf '%s\n' "$drow" | grep -c .)"
-for k in "2026-12-17" "27.4" "sqlite_locked" "只在測試裡驗過" "未驗證"; do assert_has "domain: the verification row names $k" "$k" "$drow"; done
+for k in "2026-12-17" "27.4" "sqlite_locked" "alive" "沒有實際跑過" "Finder" "未驗證"; do assert_has "domain: the verification row names $k" "$k" "$drow"; done
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

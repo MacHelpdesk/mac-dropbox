@@ -2,13 +2,13 @@
 
 ## 0.10.2 — 2026-12-17
 
-`dropbox-use` 在問下載之前先看 Dropbox 的 File Provider domain 有沒有在服務（#49）。腳本沒有改：用的是既有的 `probe`。
+`dropbox-use` 量到僅線上的檔時，先看 Dropbox 的 File Provider domain 有沒有啟動成功（#49）。腳本沒有改：用的是既有的 `probe`。
 
 - 〈行為界線〉：`dropbox-fix.sh probe` 進「直接做」（唯讀）。
-- Step 2 新增〈先看 Dropbox 的 domain〉：`online_only` 大於 0 時先跑 `probe`，照 `domain_state` 的封閉列舉處理。`startup_failed` 或 `no_process` 時停下，不問下載、不開 Terminal、不請使用者到 Finder，改用 `dropbox-fix`；`absent` 停下說明不在範圍；`unknown` 照實說明後往下。
-- `stopped=fast_failures`（`download` 與 Terminal 的結果）：先跑 `probe`，domain 不在服務就停下，不跑第二次、不交給 Finder。
-- 之前的行為：domain 沒起來時，skill 會先開兩次 Terminal（每次可能先停 180 秒），再請使用者到 Finder 做同樣會失敗的事。
-- 驗證：`probe` 量到 `startup_failed`（`sqlite_locked`）實測一次（macOS 27.4、Dropbox 284.3.5251，2026-12-17）；照表停下並轉到 `dropbox-fix` 的流程只在測試裡驗過；`no_process` 時下載是不是一定失敗，未驗證。
+- Step 2 新增〈先看 Dropbox 的 domain〉：每次 `local-status` 量到 `online_only` 大於 0（下載之後再量也算），先跑 `probe`，照 `domain_state` 的三列封閉列舉處理。`startup_failed` 停下，不問下載、不開 Terminal、不請使用者到 Finder，改用 `dropbox-fix`；`alive` 往下；其他值（`no_process`、`absent`、`unknown`、沒有印）照實說明後往下。有印 `domain_state=` 就照它，不看結束碼。
+- Terminal 的結果仍有僅線上的檔時，不論有沒有 `stopped=` 行都先跑 `probe`；`startup_failed` 時不跑第二次、不交給 Finder。`download` 的 `stopped=fast_failures` 也先跑 `probe`。
+- 之前的行為：domain 啟動失敗時，skill 會先開兩次 Terminal（每次可能先停 180 秒），再請使用者到 Finder。
+- 只有 `startup_failed` 會停下，因為只有它量過：`probe` 量到 `startup_failed`（`sqlite_locked`）一次（macOS 27.4、Dropbox 284.3.5251，2026-12-17），同一時間另一個 session 回報經 Terminal 讀兩個檔都在約 1 秒內失敗，重啟 `fileproviderd` 後回到 `alive`。停下並轉到 `dropbox-fix` 的流程沒有實際跑過；這時 Finder 能不能下載、其他值之下下載會不會失敗，未驗證。
 
 ## 0.10.1 — 2026-12-16
 
