@@ -91,7 +91,7 @@ assert_has   "lists: terminal-result done directly"  "dropbox-fix.sh terminal-re
 assert_has   "lists: terminal-cancel done directly"  "dropbox-fix.sh terminal-cancel" "$(section "$DIRECT")"
 assert_has   "lists: probe done directly"            "dropbox-fix.sh probe" "$(section "$DIRECT")"
 assert_eq    "lists: done directly has exactly four rows" 4 "$(rows "$(section "$DIRECT")" | grep -c .)"
-assert_lacks "lists: probe not asked first"          "dropbox-fix.sh probe" "$(section "$ASK")"
+assert_lacks "lists: probe not asked first"          "probe" "$(section "$ASK")"
 assert_lacks "lists: probe not in the user list"      "probe" "$(section "$USER_ONLY")"
 assert_lacks "lists: probe not in the never list"     "probe" "$(section "$NEVER")"
 assert_lacks "lists: terminal-cancel not asked first" "dropbox-fix.sh terminal-cancel" "$(section "$ASK")"
@@ -389,12 +389,13 @@ dom="$(printf '%s\n' "$step2" | awk '/^### 先看 Dropbox 的 domain/ { on = 1; 
 domrows="$(rows "$dom")"
 assert_has "domain: Step 2 has the domain section" "dropbox-fix.sh probe" "$dom"
 assert_has "domain: Step 2 sends an online-only result to it" "〈先看 Dropbox 的 domain〉" "$(printf '%s\n' "$step2" | grep '^- `online_only` 大於 0（而且沒有')"
-for k in "封閉列舉" "只有這三列" "不看結束碼" "下載之後再量" "不跑第二次下載"; do assert_has "domain: the section names $k" "$k" "$dom"; done
-assert_lacks "domain: no sentence limits when probe runs" "不必每次" "$dom"
+for k in "封閉列舉" "只有這三列" "不看結束碼" "只有這三個" "其他時候不必量"; do assert_has "domain: the section names $k" "$k" "$dom"; done
+assert_eq "domain: exactly three moments" 3 "$(printf '%s\n' "$dom" | grep -c '^[0-9]\. ')"
+for k in '^1\. .*`download` 或 `download-via-terminal` 之前' '^2\. .*Finder' '^3\. .*stopped=fast_failures'; do assert_eq "domain: a moment matches $k" 1 "$(printf '%s\n' "$dom" | grep -c "$k")"; done
 assert_eq  "domain: exactly three rows" 3 "$(printf '%s\n' "$domrows" | grep -c .)"
 assert_eq  "domain: one row for alive" 1 "$(printf '%s\n' "$domrows" | grep -c '^| `alive` |')"
 stoprow="$(printf '%s\n' "$domrows" | grep '^| `startup_failed` |')"
-for k in "停下" "不問下載" "不開 Terminal" "Finder" "dropbox-fix" "Step 1" "domain_startup_error" "次數照算"; do assert_has "domain: the stop row names $k" "$k" "$stoprow"; done
+for k in "停下" "不問下載" "不開 Terminal" "Finder" "dropbox-fix" "Step 1" "domain_startup_error" "次數照算" "不跑第三次"; do assert_has "domain: the stop row names $k" "$k" "$stoprow"; done
 assert_lacks "domain: the stop row does not state a cause as fact" "不是這些檔案或下載方式的問題" "$stoprow"
 for k in "回報" "這裡沒有量" "預期" "未驗證"; do assert_has "domain: the section marks what was not measured: $k" "$k" "$(printf '%s\n' "$dom" | sed -n '1,/^```bash/p')"; done
 assert_lacks "domain: no claim that another way of reading fails the same" "換一種讀法也一樣" "$dom"
@@ -402,14 +403,18 @@ assert_lacks "domain: no claim that the read failure was measured" "實測過會
 other="$(printf '%s\n' "$domrows" | grep '^| 其他：')"
 for k in "no_process" "absent" "unknown" "沒有印" "不停下" "dump_result" "未驗證"; do assert_has "domain: the other row names $k" "$k" "$other"; done
 assert_lacks "domain: the other row does not stop" "| 停下" "$other"
+assert_lacks "domain: the other row states no contradiction" "互相矛盾" "$other"
+for r in '^| `alive` |' '^| 其他：'; do assert_has "domain: row $r goes on with the step in hand" "繼續原本要做的那一步" "$(printf '%s\n' "$domrows" | grep "$r")"; done
 
 # spec-example: dropbox-use-skill / a result with files still online-only looks at the domain first
 row4="$(printf '%s\n' "$step3" | grep '^| 4 | `exit_code` 是 0 或 2')"
 for k in "probe" "startup_failed" "不跑第二次" "Finder" "不論結果有沒有"; do assert_has "domain: the Terminal result row names $k" "$k" "$row4"; done
 assert_lacks "domain: the Terminal result row no longer calls stop reasons diagnosis only" "只當作" "$row4"
 fb="$(section "### 交給使用者在 Finder 下載")"
-for k in "startup_failed" "都不適用" "未驗證" "再跑一次 `probe`"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
-assert_has "domain: the download row for exit 2 measures again" "再跑一次 `local-status`" "$(printf '%s\n' "$step3" | grep '^| 2 | 還有檔案是僅線上')"
+for k in "startup_failed" "都不適用" "未驗證" "跑 `probe`" "繼續交接"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
+assert_lacks "domain: the download row for exit 2 has no measurement of its own" "probe" "$(printf '%s\n' "$step3" | grep '^| 2 | 還有檔案是僅線上')"
+assert_lacks "domain: the fast-failure paragraph has no exemption" "不必再跑" "$ffd"
+assert_eq "domain: probe is run from four places outside the section" 4 "$( { printf '%s\n' "$step2" | awk '/^### 先看 Dropbox 的 domain/ { exit } { print }'; printf '%s\n' "$step3"; } | grep -c '〈先看 Dropbox 的 domain〉')"
 
 # spec-example: dropbox-use-skill / the domain row of the verification table
 drow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'domain_state=startup_failed')"

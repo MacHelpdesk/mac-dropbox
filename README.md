@@ -24,7 +24,7 @@ Dropbox 在 Mac 上分成兩半：選單列的主程式，以及由 macOS 的 `f
 | `ls` 看起來檔案都在、大小也對，讀起來卻很慢，或複製到一半卡住 | 檔案是僅線上的佔位檔，內容還在雲端；能讓 Dropbox 下載的程序讀它時才會下載（見下面「`Resource deadlock avoided`」那一列） | `dropbox-use`（先 `local-status` 量，再決定要不要 `download`） |
 | 想先把整個資料夾下載下來再整理 | 這版 macOS 的 `fileproviderctl` 沒有下載的指令 | `download` 逐檔讀取，讓 Dropbox 下載 |
 | 在 Claude Code 裡讀僅線上的檔，立刻回 `Resource deadlock avoided`；`download` 每個檔約 1 秒就失敗（量過一次） | 發出讀取的程序的 `materialize_policy` 是 `off`：讀僅線上的檔不會讓 Dropbox 下載。`man getiopolicy_np` 寫明 `off` 是系統預設、會從上層程序繼承；Claude Code 的 shell、launchd 起的程序、一個第三方終端機 App 量到的是 `off`，Terminal.app 新開的視窗量到的是 `on`，由誰決定沒查出 | `dropbox-use`：`local-status` 量到 `off` 或 `default` 時，先問你，再經 Terminal.app 的新視窗跑 `download`（`download-via-terminal`）；只有 `dropbox-use` 列出的五種情況（叫不動 Terminal、取消了沒開始的執行、視窗裡也是 `off`、第二次之後仍有僅線上的檔、沒有核對過的 `dropbox-run`）才請你在 Finder「設為離線存取」 |
-| 經 Terminal 下載僅線上的檔，每個都在約 1 秒內失敗（2026-12-17 在系統更新並重開機之後看過一次） | 當時 `probe` 量到 `domain_state=startup_failed`：Dropbox 的 File Provider domain 啟動失敗。這時在 Finder「設為離線存取」預期也下載不了，未驗證 | `dropbox-use` 量到僅線上的檔時會先跑 `probe`，是 `startup_failed` 就停下並轉到 `dropbox-fix` |
+| 經 Terminal 下載僅線上的檔，每個都在約 1 秒內失敗（2026-12-17 系統更新並重開機之後，另一個 session 回報過一次） | 當時 `probe` 量到 `domain_state=startup_failed`：Dropbox 的 File Provider domain 啟動失敗。這時在 Finder「設為離線存取」預期也下載不了，未驗證 | `dropbox-use` 下載或交給 Finder 之前會先跑 `probe`，是 `startup_failed` 就停下並轉到 `dropbox-fix` |
 
 範圍是封閉的：Mac 上以 File Provider 運作的 Dropbox（資料夾在 `~/Library/CloudStorage` 底下），只處理兩件事：不同步時的量測與處理，以及動檔案之前確認它們在不在這台 Mac 上。Dropbox 帳號、空間額度、分享連結、選擇性同步的設定、Dropbox 的網頁與 API、其他雲端服務都不處理。
 
