@@ -2,12 +2,12 @@
 
 ## 0.10.2 — 2026-12-17
 
-`dropbox-use` 在問下載或交給 Finder 之前，先看 Dropbox 的 File Provider domain 有沒有啟動成功（#49）。腳本沒有改：用的是既有的 `probe`。
+`dropbox-use` 在每次下載之前（要先徵求同意的在問之前）、交給 Finder 之前，以及 `download` 連續快速失敗之後，先看 Dropbox 的 File Provider domain 有沒有啟動成功（#49）。腳本沒有改：用的是既有的 `probe`。
 
 - 〈行為界線〉：`dropbox-fix.sh probe` 進「直接做」（唯讀）。
 - Step 2 新增〈先看 Dropbox 的 domain〉：在三個時刻跑 `probe`（封閉列舉）：每次要跑 `download` 或 `download-via-terminal` 之前（要先徵求同意的在問之前，沿用已有同意的在跑之前）、每次要交給使用者在 Finder 下載之前、Claude 自己跑的 `download` 印出 `stopped=fast_failures` 之後。照 `domain_state` 的三列封閉列舉處理：`startup_failed` 停下，不問下載、不開 Terminal、不請使用者到 Finder，改用 `dropbox-fix`；`alive` 與其他值（`no_process`、`absent`、`unknown`、沒有印）繼續原本要做的那一步，其他值先照實告訴使用者。有印 `domain_state=` 就照它，不看結束碼。
 - Terminal 的結果仍有僅線上的檔時，不論有沒有 `stopped=` 行，跑第二次或交給 Finder 之前都先跑 `probe`；`startup_failed` 時不跑第二次、不交給 Finder。停下之前跑過的 Terminal 次數照算。
-- 之前的行為（照舊的 skill 文字）：`materialize_policy` 是 `off` 或 `default`、而 domain 啟動失敗時，只要 Terminal 的結果是結束碼 0 或 2、仍有僅線上的檔，skill 會先開兩次 Terminal（每次可能先停 180 秒），再請使用者到 Finder；policy 是 `on` 或 `unknown` 時則是在三次快速失敗後請使用者看 Dropbox 本身。
+- 之前的行為（照舊的 skill 文字）：`materialize_policy` 是 `off` 或 `default`、而 domain 啟動失敗時，第一次 Terminal 的結果是結束碼 0 或 2、仍有僅線上的檔時，skill 會再開第二次（每次可能先停 180 秒）；第二次之後仍有僅線上的檔，才請使用者到 Finder；policy 是 `on` 或 `unknown` 時則是在三次快速失敗後請使用者看 Dropbox 本身。
 - 只有 `startup_failed` 會停下，因為只有它量到過：`probe` 量到 `startup_failed`（`sqlite_locked`）一次（macOS 27.4、Dropbox 284.3.5251，2026-12-17），同一時間另一個 session 回報經 Terminal 讀兩個檔都在約 1 秒內失敗，重啟 `fileproviderd` 後回到 `alive`。停下並轉到 `dropbox-fix` 的流程沒有實際跑過；這時 Finder 能不能下載、其他值之下下載會不會失敗，未驗證。
 
 ## 0.10.1 — 2026-12-16
