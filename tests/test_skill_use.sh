@@ -411,7 +411,7 @@ row4="$(printf '%s\n' "$step3" | grep '^| 4 | `exit_code` 是 0 或 2')"
 for k in "probe" "startup_failed" "不跑第二次" "Finder" "不論結果有沒有"; do assert_has "domain: the Terminal result row names $k" "$k" "$row4"; done
 assert_lacks "domain: the Terminal result row no longer calls stop reasons diagnosis only" "只當作" "$row4"
 fb="$(section "### 交給使用者在 Finder 下載")"
-for k in "startup_failed" "都不適用" "未驗證" "跑 `probe`" "繼續交接"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
+for k in "startup_failed" "都不適用" "未驗證" '跑 `probe`' "繼續交接"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
 assert_lacks "domain: the download row for exit 2 has no measurement of its own" "probe" "$(printf '%s\n' "$step3" | grep '^| 2 | 還有檔案是僅線上')"
 assert_lacks "domain: the fast-failure paragraph has no exemption" "不必再跑" "$ffd"
 assert_eq "domain: probe is run from four places outside the section" 4 "$( { printf '%s\n' "$step2" | awk '/^### 先看 Dropbox 的 domain/ { exit } { print }'; printf '%s\n' "$step3"; } | grep -c '〈先看 Dropbox 的 domain〉')"
