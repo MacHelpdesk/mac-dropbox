@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.2 — 2026-12-17
+
+`dropbox-use` 在問下載之前先看 Dropbox 的 File Provider domain 有沒有在服務（#49）。腳本沒有改：用的是既有的 `probe`。
+
+- 〈行為界線〉：`dropbox-fix.sh probe` 進「直接做」（唯讀）。
+- Step 2 新增〈先看 Dropbox 的 domain〉：`online_only` 大於 0 時先跑 `probe`，照 `domain_state` 的封閉列舉處理。`startup_failed` 或 `no_process` 時停下，不問下載、不開 Terminal、不請使用者到 Finder，改用 `dropbox-fix`；`absent` 停下說明不在範圍；`unknown` 照實說明後往下。
+- `stopped=fast_failures`（`download` 與 Terminal 的結果）：先跑 `probe`，domain 不在服務就停下，不跑第二次、不交給 Finder。
+- 之前的行為：domain 沒起來時，skill 會先開兩次 Terminal（每次可能先停 180 秒），再請使用者到 Finder 做同樣會失敗的事。
+- 驗證：`probe` 量到 `startup_failed`（`sqlite_locked`）實測一次（macOS 27.4、Dropbox 284.3.5251，2026-12-17）；照表停下並轉到 `dropbox-fix` 的流程只在測試裡驗過；`no_process` 時下載是不是一定失敗，未驗證。
+
 ## 0.10.1 — 2026-12-16
 
 只改說明，行為不變（#46）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔，裝過的人不必重裝。

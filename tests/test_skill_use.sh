@@ -89,6 +89,9 @@ assert_has "lists: closed lists are not extended by analogy" "不得依性質相
 assert_has   "lists: local-status done directly"     "dropbox-fix.sh local-status" "$(section "$DIRECT")"
 assert_has   "lists: terminal-result done directly"  "dropbox-fix.sh terminal-result" "$(section "$DIRECT")"
 assert_has   "lists: terminal-cancel done directly"  "dropbox-fix.sh terminal-cancel" "$(section "$DIRECT")"
+assert_has   "lists: probe done directly"            "dropbox-fix.sh probe" "$(section "$DIRECT")"
+assert_eq    "lists: done directly has exactly four rows" 4 "$(rows "$(section "$DIRECT")" | grep -c .)"
+assert_lacks "lists: probe not asked first"          "dropbox-fix.sh probe" "$(section "$ASK")"
 assert_lacks "lists: terminal-cancel not asked first" "dropbox-fix.sh terminal-cancel" "$(section "$ASK")"
 assert_lacks "lists: terminal-result not asked first" "dropbox-fix.sh terminal-result" "$(section "$ASK")"
 assert_has   "lists: download-via-terminal asked first" "dropbox-fix.sh download-via-terminal" "$(section "$ASK")"
@@ -152,7 +155,7 @@ step2="$(section "## Step 2")"
 # spec-example: dropbox-use-skill / fast-failure guidance
 step3="$(chapter "## Step 3")"
 ff="$(printf '%s\n' "$step3" | grep 'stopped=fast_failures')"
-for k in "stopped=fast_failures" "materialize_policy" "選單列"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
+for k in "stopped=fast_failures" "materialize_policy" "選單列" "probe" "domain_state"; do assert_has "step 3: the fast-failure guidance names $k" "$k" "$ff"; done
 # spec-example: dropbox-use-skill / Step 0 completes after the download
 step0="$(section "## Step 0")"
 for k in "materialize_policy" "\`default\`" "online_only=0" "scan_errors=" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
@@ -375,6 +378,32 @@ assert_has   "measured: the open row says it was tried" "試過一次" "$open_ro
 assert_lacks "measured: the open row does not say untried" "未試" "$open_row"
 assert_lacks "measured: the skill has no unconditional read-downloads sentence" "讀它會觸發下載" "$whole"
 assert_lacks "measured: the README has no unconditional read-downloads sentence" "讀它才會下載" "$readme"
+
+# spec-example: dropbox-use-skill / domain table rows
+step2="$(chapter "## Step 2")"
+dom="$(printf '%s\n' "$step2" | awk '/^### 先看 Dropbox 的 domain/ { on = 1; next } on')"
+domrows="$(rows "$dom")"
+assert_has "domain: Step 2 has the domain section" "dropbox-fix.sh probe" "$dom"
+assert_has "domain: Step 2 sends an online-only result to it" "〈先看 Dropbox 的 domain〉" "$(printf '%s\n' "$step2" | grep '^- `online_only` 大於 0（而且沒有')"
+assert_has "domain: the table says it is closed" "封閉列舉" "$dom"
+assert_eq  "domain: exactly four rows" 4 "$(printf '%s\n' "$domrows" | grep -c .)"
+assert_eq  "domain: one row for alive" 1 "$(printf '%s\n' "$domrows" | grep -c '^| `alive` |')"
+stoprow="$(printf '%s\n' "$domrows" | grep '^| `startup_failed` 或 `no_process` |')"
+for k in "停下" "不問下載" "不開 Terminal" "Finder" "dropbox-fix" "Step 1"; do assert_has "domain: the stop row names $k" "$k" "$stoprow"; done
+assert_has "domain: the absent row stops" "停下" "$(printf '%s\n' "$domrows" | grep '^| `absent` |')"
+unk="$(printf '%s\n' "$domrows" | grep '^| `unknown`')"
+for k in "dump_result" "往下" "沒有印"; do assert_has "domain: the unknown row names $k" "$k" "$unk"; done
+
+# spec-example: dropbox-use-skill / fast failures look at the domain first
+row4="$(printf '%s\n' "$step3" | grep '^| 4 | `exit_code` 是 0 或 2')"
+for k in "stopped=fast_failures" "probe" "不跑第二次" "Finder"; do assert_has "domain: the Terminal result row names $k" "$k" "$row4"; done
+fb="$(section "### 交給使用者在 Finder 下載")"
+for k in "domain_state" "都不適用"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
+
+# spec-example: dropbox-use-skill / the domain row of the verification table
+drow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'domain_state=startup_failed')"
+assert_eq "domain: exactly one verification row" 1 "$(printf '%s\n' "$drow" | grep -c .)"
+for k in "2026-12-17" "27.4" "sqlite_locked" "只在測試裡驗過" "未驗證"; do assert_has "domain: the verification row names $k" "$k" "$drow"; done
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
