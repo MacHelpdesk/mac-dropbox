@@ -77,7 +77,7 @@ public func result(_ id: String, wait: Int) -> Int32 {
             warn("the run \(id) could not be locked for reading\(keep)")
             return (nil, 1)
         case .busy:
-            warn("the run \(id) is locked by another terminal-result or terminal-cancel\(keep); ask again")
+            warn("the run \(id) is locked by another request-result or request-cancel\(keep); ask again")
             return (nil, 1)
         case .interrupted(let s): return (nil, 128 + s)
         }
@@ -122,7 +122,7 @@ public func result(_ id: String, wait: Int) -> Int32 {
             case .found: break
             case .failed: return .end(cannotCheck("the process id"))
             case .absent:
-                warn("run \(id) has a runner's claim but no process id and no result: nothing is running it. Either its process id could not be written, or it finished and its removal was not completed; terminal-cancel removes what is left")
+                warn("run \(id) has a runner's claim but no process id and no result: nothing is running it. Either its process id could not be written, or it finished and its removal was not completed; request-cancel removes what is left")
                 return .end(1)
             }
         }
@@ -304,7 +304,7 @@ public func cancel(_ id: String) -> Int32 {
         warn("the run \(id) could not be locked; nothing was changed")
         return 1
     case .busy:
-        warn("the run \(id) is locked by another terminal-result or terminal-cancel; nothing was changed, ask again")
+        warn("the run \(id) is locked by another request-result or request-cancel; nothing was changed, ask again")
         return 1
     case .interrupted(let s):
         warn("interrupted; nothing was changed")

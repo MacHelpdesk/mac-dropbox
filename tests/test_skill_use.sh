@@ -87,17 +87,17 @@ for h in "$DIRECT" "$ASK" "$USER_ONLY" "$NEVER"; do
 done
 assert_has "lists: closed lists are not extended by analogy" "不得依性質相似類推" "$(section "## 行為界線")"
 assert_has   "lists: local-status done directly"     "dropbox-fix.sh local-status" "$(section "$DIRECT")"
-assert_has   "lists: terminal-result done directly"  "dropbox-fix.sh terminal-result" "$(section "$DIRECT")"
-assert_has   "lists: terminal-cancel done directly"  "dropbox-fix.sh terminal-cancel" "$(section "$DIRECT")"
+assert_has   "lists: request-result done directly"  "dropbox-fix.sh request-result" "$(section "$DIRECT")"
+assert_has   "lists: request-cancel done directly"  "dropbox-fix.sh request-cancel" "$(section "$DIRECT")"
 assert_has   "lists: probe done directly"            "dropbox-fix.sh probe" "$(section "$DIRECT")"
 assert_eq    "lists: done directly has exactly four rows" 4 "$(rows "$(section "$DIRECT")" | grep -c .)"
 assert_lacks "lists: probe not asked first"          "probe" "$(section "$ASK")"
 assert_lacks "lists: probe not in the user list"      "probe" "$(section "$USER_ONLY")"
 assert_lacks "lists: probe not in the never list"     "probe" "$(section "$NEVER")"
-assert_lacks "lists: terminal-cancel not asked first" "dropbox-fix.sh terminal-cancel" "$(section "$ASK")"
-assert_lacks "lists: terminal-result not asked first" "dropbox-fix.sh terminal-result" "$(section "$ASK")"
-assert_has   "lists: download-via-terminal asked first" "dropbox-fix.sh download-via-terminal" "$(section "$ASK")"
-assert_lacks "lists: download-via-terminal not done directly" "download-via-terminal" "$(section "$DIRECT")"
+assert_lacks "lists: request-cancel not asked first" "dropbox-fix.sh request-cancel" "$(section "$ASK")"
+assert_lacks "lists: request-result not asked first" "dropbox-fix.sh request-result" "$(section "$ASK")"
+assert_has   "lists: request-download asked first" "dropbox-fix.sh request-download" "$(section "$ASK")"
+assert_lacks "lists: request-download not done directly" "request-download" "$(section "$DIRECT")"
 assert_lacks "lists: download not done directly"     "dropbox-fix.sh download PATH" "$(section "$DIRECT")"
 assert_has   "lists: download asked first"           "dropbox-fix.sh download PATH" "$(section "$ASK")"
 assert_lacks "lists: local-status not asked first"   "dropbox-fix.sh local-status" "$(section "$ASK")"
@@ -116,19 +116,19 @@ assert_has   "lists: nucleus.sqlite3 never touched"  "nucleus.sqlite3"          
 assert_lacks "lists: no subcommand in the never list" "dropbox-fix.sh"             "$(section "$NEVER")"
 
 # spec-example: dropbox-use-skill / required mentions in the download entry
-entry="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh download' | grep -v 'download-via-terminal')"
+entry="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh download' | grep -v 'request-download')"
 for k in online_only online_only_bytes free_bytes; do
   assert_has "download entry: names $k" "\`$k\`" "$entry"
 done
 assert_has "download entry: says files can be evicted again" "回收" "$entry"
 
-# spec-example: dropbox-use-skill / required mentions in the download-via-terminal entry
-ventry="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh download-via-terminal')"
+# spec-example: dropbox-use-skill / required mentions in the request-download entry
+ventry="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh request-download')"
 for k in online_only online_only_bytes free_bytes; do
-  assert_has "download-via-terminal entry: names $k" "\`$k\`" "$ventry"
+  assert_has "request-download entry: names $k" "\`$k\`" "$ventry"
 done
 for k in "回收" "Terminal" "檔名"; do
-  assert_has "download-via-terminal entry: mentions $k" "$k" "$ventry"
+  assert_has "request-download entry: mentions $k" "$k" "$ventry"
 done
 
 # spec-example: dropbox-use-skill / four never items
@@ -165,7 +165,7 @@ step0="$(section "## Step 0")"
 for k in "materialize_policy" "\`default\`" "online_only=0" "scan_errors=" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
 # spec-example: dropbox-use-skill / off routes to Terminal
 offline="$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
-for k in "materialize_policy=default" "download-via-terminal" "terminal-result"; do
+for k in "materialize_policy=default" "request-download" "request-result"; do
   assert_has "off: the off line of Step 2 names $k" "$k" "$offline"
 done
 assert_has   "off: the skill names materialize_policy=off" "materialize_policy=off" "$whole"
@@ -182,7 +182,7 @@ fbrows="$(rows "$fb")"
 assert_eq  "fall-back: exactly five rows" 5 "$(printf '%s\n' "$fbrows" | grep -c .)"
 assert_has "fall-back: row 1 is exit 6"         "結束碼 6"    "$(printf '%s\n' "$fbrows" | sed -n 1p)"
 assert_has "fall-back: row 1 is without run_id" "run_id"     "$(printf '%s\n' "$fbrows" | sed -n 1p)"
-assert_has "fall-back: row 2 cancels first" "terminal-cancel" "$(printf '%s\n' "$fbrows" | sed -n 2p)"
+assert_has "fall-back: row 2 cancels first" "request-cancel" "$(printf '%s\n' "$fbrows" | sed -n 2p)"
 assert_has "fall-back: row 2 is started=no"     "started=no"  "$(printf '%s\n' "$fbrows" | sed -n 2p)"
 assert_has "fall-back: row 3 is exit_code=5"    "exit_code=5" "$(printf '%s\n' "$fbrows" | sed -n 3p)"
 row4="$(printf '%s\n' "$fbrows" | sed -n 4p)"
@@ -217,11 +217,11 @@ assert_eq  "tool not prepared: three exit 1 rows in the launcher table" 3 "$(pri
 for k in "停下" "不問 \`install-tool\`" "不走 Finder" "沒開 Terminal" "只有這六種"; do assert_has "tool not prepared: the row says $k" "$k" "$prep"; done
 assert_lacks "tool not prepared: the row does not send it to the fall-back list" "第 5 種" "$prep"
 assert_lacks "tool not prepared: fall-back row 5 is exit 10 only" "準備不了" "$fbrows"
-assert_has   "tool not prepared: terminal-result and terminal-cancel are covered" "terminal-cancel\` 遇到也一樣" "$termsec0"
+assert_has   "tool not prepared: request-result and request-cancel are covered" "request-cancel\` 遇到也一樣" "$termsec0"
 # spec-example: dropbox-use-skill / every exit code of the three Terminal subcommands has a next step
 ltab="$(rows "$(printf '%s\n' "$termsec0" | sed -n '/結束碼：$/,/^讀結果/p')")"
-rtab="$(rows "$(printf '%s\n' "$termsec0" | sed -n '/^`terminal-result` 的結束碼/,/^`terminal-cancel` 的結束碼/p')")"
-ctab="$(rows "$(printf '%s\n' "$termsec0" | sed -n '/^`terminal-cancel` 的結束碼/,/^還沒跑完就再呼叫一次/p')")"
+rtab="$(rows "$(printf '%s\n' "$termsec0" | sed -n '/^`request-result` 的結束碼/,/^`request-cancel` 的結束碼/p')")"
+ctab="$(rows "$(printf '%s\n' "$termsec0" | sed -n '/^`request-cancel` 的結束碼/,/^還沒跑完就再呼叫一次/p')")"
 for t in "$ltab" "$rtab" "$ctab"; do
   empty="$(printf '%s\n' "$t" | awk -F'|' 'NF < 5 || $4 ~ /^ *$/ { print }')"
   assert_eq "exit codes: every row of a table has a next step" "" "$empty"
@@ -231,24 +231,24 @@ l10="$(printf '%s\n' "$ltab" | grep '^| 10 |')"
 for k in "DROPBOX_FIX_TOOL" "沒有指定工具" "install-tool" "第 5 種"; do assert_has "exit codes: the launcher's exit 10 row names $k" "$k" "$l10"; done
 assert_has "exit codes: fall-back row 5 covers an unusable DROPBOX_FIX_TOOL" "DROPBOX_FIX_TOOL" "$row5"
 assert_has "exit codes: fall-back row 5 leaves the other two subcommands out" "不算在內" "$row5"
-assert_has "exit codes: both tables say they are closed" "封閉列舉" "$(printf '%s\n' "$termsec0" | grep '^`terminal-result` 的結束碼')"
-assert_has "exit codes: both tables say they are closed" "封閉列舉" "$(printf '%s\n' "$termsec0" | grep '^`terminal-cancel` 的結束碼')"
+assert_has "exit codes: both tables say they are closed" "封閉列舉" "$(printf '%s\n' "$termsec0" | grep '^`request-result` 的結束碼')"
+assert_has "exit codes: both tables say they are closed" "封閉列舉" "$(printf '%s\n' "$termsec0" | grep '^`request-cancel` 的結束碼')"
 for code in "0 " "1 " "10 " "64 " "129、130 或 143 "; do
-  assert_eq "exit codes: terminal-result has a row for $code" 1 "$(printf '%s\n' "$rtab" | grep -c "^| $code|")"
+  assert_eq "exit codes: request-result has a row for $code" 1 "$(printf '%s\n' "$rtab" | grep -c "^| $code|")"
 done
-assert_eq "exit codes: terminal-cancel has two rows for 0" 2 "$(printf '%s\n' "$ctab" | grep -c '^| 0，')"
+assert_eq "exit codes: request-cancel has two rows for 0" 2 "$(printf '%s\n' "$ctab" | grep -c '^| 0，')"
 for code in "1 " "10 " "64 "; do
-  assert_eq "exit codes: terminal-cancel has a row for $code" 1 "$(printf '%s\n' "$ctab" | grep -c "^| $code|")"
+  assert_eq "exit codes: request-cancel has a row for $code" 1 "$(printf '%s\n' "$ctab" | grep -c "^| $code|")"
 done
-assert_eq "exit codes: terminal-cancel has two rows for an interruption" 2 "$(printf '%s\n' "$ctab" | grep -c '^| 129、130 或 143，')"
-assert_eq "exit codes: terminal-cancel has no interruption row without a condition" 0 "$(printf '%s\n' "$ctab" | grep -c '^| 129、130 或 143 |')"
+assert_eq "exit codes: request-cancel has two rows for an interruption" 2 "$(printf '%s\n' "$ctab" | grep -c '^| 129、130 或 143，')"
+assert_eq "exit codes: request-cancel has no interruption row without a condition" 0 "$(printf '%s\n' "$ctab" | grep -c '^| 129、130 或 143 |')"
 r10="$(printf '%s\n' "$rtab" | grep '^| 10 |')"
-for k in "不是 Finder 的情況" "不要同時在 Finder 下載" "install-tool" "同一個 run id" "Run install-tool, then ask again" "Report this message" "結尾只有兩種"; do assert_has "exit codes: terminal-result's exit 10 row names $k" "$k" "$r10"; done
+for k in "不是 Finder 的情況" "不要同時在 Finder 下載" "install-tool" "同一個 run id" "Run install-tool, then ask again" "Report this message" "結尾只有兩種"; do assert_has "exit codes: request-result's exit 10 row names $k" "$k" "$r10"; done
 c10="$(printf '%s\n' "$ctab" | grep '^| 10 |')"
-for k in "不是 Finder 的情況" "install-tool" "Run install-tool, then ask again" "Report this message"; do assert_has "exit codes: terminal-cancel's exit 10 row names $k" "$k" "$c10"; done
+for k in "不是 Finder 的情況" "install-tool" "Run install-tool, then ask again" "Report this message"; do assert_has "exit codes: request-cancel's exit 10 row names $k" "$k" "$c10"; done
 assert_lacks "exit codes: no result is said to report a run being removed as unfinished" "可能印一次" "$whole"
-assert_has "exit codes: a failed terminal-cancel does not go to Finder" "不走 Finder" "$(printf '%s\n' "$ctab" | grep '^| 1 |')"
-assert_has "exit codes: install-tool may be asked after any of the three" "terminal-cancel\` 結束碼 10" "$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh install-tool')"
+assert_has "exit codes: a failed request-cancel does not go to Finder" "不走 Finder" "$(printf '%s\n' "$ctab" | grep '^| 1 |')"
+assert_has "exit codes: install-tool may be asked after any of the three" "request-cancel\` 結束碼 10" "$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh install-tool')"
 # spec-example: dropbox-use-skill / outcomes of round 4 have a next step
 dtab="$(rows "$(section "### 在 Claude 的程序裡下載")")"
 empty="$(printf '%s\n' "$dtab" | awk -F'|' 'NF < 5 || $4 ~ /^ *$/ { print }')"
@@ -268,9 +268,9 @@ for t in "$rtab" "$ctab"; do
   assert_eq  "round 4: a table has a row for a busy run lock" 1 "$(printf '%s\n' "$t" | grep -c '^| 1，stderr 結尾是 `ask again` |')"
 done
 left_r="$(printf '%s\n' "$rtab" | grep '^| 1，stderr 有 `nothing is running it` |')"
-for k in "不繼續等" "terminal-cancel RUN_ID" "local-status" "scan_errors=" "was removed" "could not be removed"; do assert_has "round 4: terminal-result's leftover row names $k" "$k" "$left_r"; done
+for k in "不繼續等" "request-cancel RUN_ID" "local-status" "scan_errors=" "was removed" "could not be removed"; do assert_has "round 4: request-result's leftover row names $k" "$k" "$left_r"; done
 left_c="$(printf '%s\n' "$ctab" | grep '^| 1，stderr 有 `nothing was running it`')"
-for k in "was removed" "could not be removed" "local-status" "不印 \`cancelled=\`"; do assert_has "round 4: terminal-cancel's leftover row names $k" "$k" "$left_c"; done
+for k in "was removed" "could not be removed" "local-status" "不印 \`cancelled=\`"; do assert_has "round 4: request-cancel's leftover row names $k" "$k" "$left_c"; done
 assert_has "round 4: an interrupted cancel changes nothing" "interrupted; nothing was changed" "$(printf '%s\n' "$ctab" | grep '^| 129、130 或 143，stderr 有 `interrupted; nothing was changed`')"
 irow="$(rows "$(section "$ASK")" | grep 'dropbox-fix.sh install-tool')"
 for k in "300 秒" "換行"; do assert_has "round 4: the install-tool entry names $k" "$k" "$irow"; done
@@ -279,12 +279,12 @@ assert_has "round 4: exit_code=8 covers a pid that cannot be recorded" "程序�
 for t in "$rtab" "$ctab"; do
   other="$(printf '%s\n' "$t" | grep '^| 其他 |')"
   assert_eq "round 5: a default row" 1 "$(printf '%s\n' "$other" | grep -c .)"
-  for k in "結果不明" "137" "不走 Finder" "terminal-result"; do assert_has "round 5: the default row names $k" "$k" "$other"; done
+  for k in "結果不明" "137" "不走 Finder" "request-result"; do assert_has "round 5: the default row names $k" "$k" "$other"; done
 done
 unk="$(printf '%s\n' "$ctab" | grep '^| 129、130 或 143，stderr 沒有那一句')"
 assert_has "round 5: an interruption without the sentence is unknown" "不明" "$unk"
-assert_has "round 5: a declined install after terminal-cancel's exit 10 stops" "不走 Finder" "$(printf '%s\n' "$c10" | sed 's/.*Run install-tool, then ask again//')"
-assert_has "round 5: a declined install after terminal-result's exit 10 stops" "不走 Finder" "$(printf '%s\n' "$r10" | sed 's/.*Run install-tool, then ask again//')"
+assert_has "round 5: a declined install after request-cancel's exit 10 stops" "不走 Finder" "$(printf '%s\n' "$c10" | sed 's/.*Run install-tool, then ask again//')"
+assert_has "round 5: a declined install after request-result's exit 10 stops" "不走 Finder" "$(printf '%s\n' "$r10" | sed 's/.*Run install-tool, then ask again//')"
 assert_has "round 5: an interruption after the result was printed is exit 0" "結束碼是 0" "$(printf '%s\n' "$rtab" | grep '^| 129、130 或 143 |')"
 sec_line="$(printf '%s\n' "$termsec0" | grep '^讀結果，')"
 for k in "SECONDS" "10 秒" "不算在 SECONDS 裡"; do assert_has "round 5: how the two limits add up names $k" "$k" "$sec_line"; done
@@ -305,9 +305,9 @@ for r in "$left_r" "$left_c"; do
   for k in "移除沒做完" "記不下自己的程序編號"; do assert_has "round 6: both causes of a leftover run are named ($k)" "$k" "$r"; done
 done
 ro="$(printf '%s\n' "$rtab" | grep '^| 其他 |')"
-for k in "只再讀這一次" "兩次的結束碼" "不走 Finder"; do assert_has "round 6: terminal-result's default row ends ($k)" "$k" "$ro"; done
+for k in "只再讀這一次" "兩次的結束碼" "不走 Finder"; do assert_has "round 6: request-result's default row ends ($k)" "$k" "$ro"; done
 co="$(printf '%s\n' "$ctab" | grep '^| 其他 |')"
-for k in "視為已取消" "local-status" "回 Step 2"; do assert_has "round 6: terminal-cancel's default row ends ($k)" "$k" "$co"; done
+for k in "視為已取消" "local-status" "回 Step 2"; do assert_has "round 6: request-cancel's default row ends ($k)" "$k" "$co"; done
 vrow6="$(rows "$(section "## 驗證到哪裡")" | grep '#36' | grep '第 2 到 8 輪')"
 for k in "準備複本失敗" "不在此限" "捷徑" "結尾有斜線" "xpg_echo" "\`pace\` 子命令不擋訊號" "反斜線" "分不出"; do assert_has "round 6: the verification row names $k" "$k" "$vrow6"; done
 # spec-example: dropbox-use-skill / outcomes of round 7 have a next step
@@ -340,7 +340,7 @@ assert_has "fall-back: names the Finder offline step" "設為離線存取" "$fb"
 # spec-example: dropbox-use-skill / attempts are counted
 term="$(section "### 在 Terminal.app 的視窗裡下載")"
 for k in "第一次" "第二次"; do assert_has "attempts: the Terminal section names $k" "$k" "$term"; done
-for k in "DROPBOX_FIX_READ_WAIT" "常常" '不要再跑 `download-via-terminal`'; do assert_lacks "attempts: the Terminal section has no $k" "$k" "$term"; done
+for k in "DROPBOX_FIX_READ_WAIT" "常常" '不要再跑 `request-download`'; do assert_lacks "attempts: the Terminal section has no $k" "$k" "$term"; done
 assert_eq "attempts: the download exit-code table has a row for 7" 1 \
   "$(rows "$(section "### 在 Claude 的程序裡下載")" | grep -c '^| 7 |')"
 # spec-example: dropbox-use-skill / pacing and a restart of fileproviderd
@@ -350,8 +350,8 @@ assert_has "pacing: the restart line names #34" "#34" "$(printf '%s\n' "$term" |
 assert_has "scan errors: Step 2 says not to go on to Step 4" "Step 4" "$(printf '%s\n' "$step2" | grep 'scan_errors=')"
 # spec-example: dropbox-use-skill / Terminal row wording
 assert_eq "verification: exactly one row holds the Terminal measurement" 1 \
-  "$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep -c '282.3.8974')"
-trow="$(rows "$(section "## 驗證到哪裡")" | grep 'download-via-terminal' | grep '282.3.8974')"
+  "$(rows "$(section "## 驗證到哪裡")" | grep 'request-download' | grep -c '282.3.8974')"
+trow="$(rows "$(section "## 驗證到哪裡")" | grep 'request-download' | grep '282.3.8974')"
 for k in "2026-12-05" "tmux" "18:59" "五個" "#34" "2026-12-06" "154" "dropbox-run" "2026-12-16" "install-tool" "47 KB" "cancelled=yes" "未驗證"; do assert_has "verification: the Terminal row names $k" "$k" "$trow"; done
 
 # spec-example: dropbox-use-skill / the round 2 row
@@ -391,7 +391,7 @@ assert_has "domain: Step 2 has the domain section" "dropbox-fix.sh probe" "$dom"
 assert_has "domain: Step 2 sends an online-only result to it" "〈先看 Dropbox 的 domain〉" "$(printf '%s\n' "$step2" | grep '^- `online_only` 大於 0（而且沒有')"
 for k in "封閉列舉" "只有這三列" "不看結束碼" "只有這三個" "其他時候不必量"; do assert_has "domain: the section names $k" "$k" "$dom"; done
 assert_eq "domain: exactly three moments" 3 "$(printf '%s\n' "$dom" | grep -c '^[0-9]\. ')"
-for k in '^1\. .*`download` 或 `download-via-terminal` 之前' '^2\. .*Finder' '^3\. .*stopped=fast_failures'; do assert_eq "domain: a moment matches $k" 1 "$(printf '%s\n' "$dom" | grep -c "$k")"; done
+for k in '^1\. .*`download` 或 `request-download` 之前' '^2\. .*Finder' '^3\. .*stopped=fast_failures'; do assert_eq "domain: a moment matches $k" 1 "$(printf '%s\n' "$dom" | grep -c "$k")"; done
 assert_eq  "domain: exactly three rows" 3 "$(printf '%s\n' "$domrows" | grep -c .)"
 assert_eq  "domain: one row for alive" 1 "$(printf '%s\n' "$domrows" | grep -c '^| `alive` |')"
 stoprow="$(printf '%s\n' "$domrows" | grep '^| `startup_failed` |')"

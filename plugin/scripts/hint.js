@@ -33,7 +33,7 @@ var STUCK_TERMS = [
 ];
 var MAX_LINK_WORDS = 32;
 var MAX_LINK_COMMAND = 8192;
-var USE_SUBCOMMANDS = ['local-status', 'download', 'download-via-terminal', 'terminal-result', 'terminal-cancel'];
+var USE_SUBCOMMANDS = ['local-status', 'download', 'request-download', 'request-result', 'request-cancel'];
 var SESSION_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 function out(text) {

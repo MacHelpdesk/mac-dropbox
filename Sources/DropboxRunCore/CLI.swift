@@ -7,8 +7,8 @@ usage: dropbox-run launch --script FILE --iopolicy FILE --pause N --osa-wait N -
        dropbox-run cancel RUN_ID
        dropbox-run pace wait PAUSE
        dropbox-run pace mark pending|done
-dropbox-run is called by dropbox-fix.sh (download-via-terminal, terminal-result,
-terminal-cancel, download); see that script for what each one does.
+dropbox-run is called by dropbox-fix.sh (request-download, request-result,
+request-cancel, download); see that script for what each one does.
 """
 
 func usage() -> Int32 {
