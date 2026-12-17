@@ -10,9 +10,9 @@
 | `terminal-result` | `request-result` |
 | `terminal-cancel` | `request-cancel` |
 
-- 改名的理由：舊名稱讀起來像由 Terminal 下載。Terminal 視窗裡只讀檔，讀僅線上的檔會讓 macOS 向 Dropbox 要求下載，抓檔案的是 Dropbox；Dropbox 沒在正常運作時這條路也下載不了。`dropbox-use` 與 README 寫明這一點。
+- 改名的理由：舊名稱讀起來像由 Terminal 下載。Terminal 視窗裡只讀檔，讀僅線上的檔會讓 macOS 向 Dropbox 要求下載，抓檔案的是 Dropbox；照這個機制，Dropbox 沒在正常運作時這條路也下載不了（沒有另外實測）。`dropbox-use`（徵求同意時要說的事項、那一節的說明、任務的註記）、兩則 hook 提醒與 README 都改成這個說法。
 - 照舊名稱呼叫 `dropbox-fix.sh` 會得到用法說明與結束碼 64。
-- `dropbox-run` 的訊息裡提到的子命令名稱一起改了，所以執行檔換了：`dropbox-run.pin` 指定 0.11.0。裝過 0.10.0 工具的人要再跑一次 `install-tool`。
+- `dropbox-run` 的訊息裡提到的子命令名稱一起改了，所以執行檔換了：`dropbox-run.pin` 指定 0.11.0（測試會檢查 pin 的版本不低於 0.11.0）。裝過 0.10.0 工具的人要再跑一次 `install-tool`。
 - hook 認得的 `dropbox-use` 子命令清單與兩則提醒的文字跟著改名。改名之後的提醒沒有用 `claude -p --plugin-dir plugin` 重跑，未驗證。
 - 行為沒有其他改變；改名之後沒有在真的 Terminal 與 Dropbox 上重跑。
 

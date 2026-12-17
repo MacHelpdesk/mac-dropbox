@@ -3889,13 +3889,19 @@ teardown
 REPO_TOP="$(cd "$(dirname "$0")/.." && pwd)"
 OLD_A="download-via-""terminal"; OLD_B="terminal-""result"; OLD_C="terminal-""cancel"
 for old in "$OLD_A" "$OLD_B" "$OLD_C"; do
-  err="$(/bin/bash "$REPO_TOP/plugin/scripts/dropbox-fix.sh" "$old" /nonexistent 2>&1 >/dev/null)"; rc=$?
+  arg=abcd1234; [ "$old" = "$OLD_A" ] && arg=/nonexistent   # a well-formed run id: an alias would get past the id check
+  err="$(/bin/bash "$REPO_TOP/plugin/scripts/dropbox-fix.sh" "$old" "$arg" 2>&1 >/dev/null)"; rc=$?
   assert_eq  "old name $old: exit status" 64 "$rc"
   assert_has "old name $old: prints the usage" "dropbox-fix.sh request-download PATH" "$err"
 done
-left="$(cd "$REPO_TOP" && git grep -l -e "$OLD_A" -e "$OLD_B" -e "$OLD_C" -- . ':!CHANGELOG.md' ':!README.md' ':!docs/spectra/changes' 2>/dev/null | grep -v '^docs/spectra/specs/dropbox-local-files/spec.md$')"
+left="$(cd "$REPO_TOP" && git grep -l -e "$OLD_A" -e "$OLD_B" -e "$OLD_C" -- . ':!CHANGELOG.md' ':!README.md' ':!docs/spectra/changes' ':!docs/spectra/specs/dropbox-local-files/spec.md')"; grc=$?
+assert_eq "old names: the search ran and matched nothing (git grep exit 1)" 1 "$grc"
+pinv="$(sed -n 's/^version=//p' "$REPO_TOP/plugin/data/dropbox-run.pin")"
+assert_eq "the pin names 0.11.0 or later (got ${pinv:-nothing})" yes "$(printf '%s\n' "$pinv" | awk -F. '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && ($1 > 0 || $2 >= 11) { print "yes" }')"
+askrow="$(grep '^| 2 | `dropbox-fix.sh request-download PATH`' "$REPO_TOP/plugin/skills/dropbox-use/SKILL.md")"
+for k in "只讀檔" "下載由 Dropbox 做"; do assert_has "the asked-first row for request-download names $k" "$k" "$askrow"; done
 assert_eq "old names: no tracked file outside the changelog, the README and the changes holds one" "" "$left"
-reqsec="$(awk '/^### 在 Terminal.app 的視窗裡下載/ { on = 1; next } on && /^### / { on = 0 } on' "$REPO_TOP/plugin/skills/dropbox-use/SKILL.md")"
+reqsec="$(awk '/^### 請 Dropbox 下載：在 Terminal.app 的視窗裡讀檔/ { on = 1; next } on && /^### / { on = 0 } on' "$REPO_TOP/plugin/skills/dropbox-use/SKILL.md")"
 for k in "只是讀檔" "抓檔案的是 Dropbox"; do assert_has "request-download section names $k" "$k" "$reqsec"; done
 assert_has "README says the window only reads" "Terminal 視窗裡只讀檔" "$(cat "$REPO_TOP/README.md")"
 

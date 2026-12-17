@@ -165,14 +165,14 @@ JSON
     mark prime || exit 0
     mark use || exit 0
     /bin/cat <<'JSON'
-{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"mac-dropbox：目前的工作目錄在 Dropbox 資料夾裡，裡面的檔案可能是僅線上的佔位檔（ls 顯示完整大小，內容還在雲端）。讀取、複製、搬移或打包這些檔案之前，用 Skill 工具載入 `mac-dropbox:dropbox-use`：它先量哪些檔案是僅線上，僅線上的檔可以觸發下載（都先問使用者；量到 `materialize_policy` 是 `off` 或 `default` 時這個程序自己下載不了，照 skill 經 Terminal.app 下載（`request-download`），不行時才請使用者在 Finder 下載）。Dropbox 卡住或不同步用 `mac-dropbox:dropbox-fix`。這則說明每個 session 只出現一次。"}}
+{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"mac-dropbox：目前的工作目錄在 Dropbox 資料夾裡，裡面的檔案可能是僅線上的佔位檔（ls 顯示完整大小，內容還在雲端）。讀取、複製、搬移或打包這些檔案之前，用 Skill 工具載入 `mac-dropbox:dropbox-use`：它先量哪些檔案是僅線上，僅線上的檔可以觸發下載（都先問使用者；量到 `materialize_policy` 是 `off` 或 `default` 時這個程序自己下載不了，照 skill 請 Dropbox 下載（經 Terminal.app 讀檔）（`request-download`），不行時才請使用者在 Finder 下載）。Dropbox 卡住或不同步用 `mac-dropbox:dropbox-fix`。這則說明每個 session 只出現一次。"}}
 JSON
     ;;
   hint-use)
     [ "$MODE" = bash ] || [ "$MODE" = read ] || exit 0
     mark use || exit 0
     /bin/cat <<'JSON'
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"mac-dropbox：這個工具呼叫碰到 Dropbox 資料夾（指令、工作目錄或要讀的檔案在裡面），沒有被擋下。Dropbox 資料夾裡的檔案可能是僅線上的佔位檔：ls 顯示完整大小，內容還在雲端；讀它可能要等下載，也可能立刻失敗（Resource deadlock avoided）；拿一批佔位檔去複製或打包，中途斷線就只做了一半，所以剛才那一步若是複製、搬移或打包，核對它有沒有做完整。接下來讀取或動這些檔案之前，用 Skill 工具載入 `mac-dropbox:dropbox-use`：第一步是唯讀的 local-status，量出哪些檔案已經在這台 Mac 上；僅線上的檔可以觸發下載（都先問使用者；量到 `materialize_policy` 是 `off` 或 `default` 時這個程序自己下載不了，照 skill 經 Terminal.app 下載（`request-download`），不行時才請使用者在 Finder 下載）。這則提醒每個 session 只出現一次。"}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"mac-dropbox：這個工具呼叫碰到 Dropbox 資料夾（指令、工作目錄或要讀的檔案在裡面），沒有被擋下。Dropbox 資料夾裡的檔案可能是僅線上的佔位檔：ls 顯示完整大小，內容還在雲端；讀它可能要等下載，也可能立刻失敗（Resource deadlock avoided）；拿一批佔位檔去複製或打包，中途斷線就只做了一半，所以剛才那一步若是複製、搬移或打包，核對它有沒有做完整。接下來讀取或動這些檔案之前，用 Skill 工具載入 `mac-dropbox:dropbox-use`：第一步是唯讀的 local-status，量出哪些檔案已經在這台 Mac 上；僅線上的檔可以觸發下載（都先問使用者；量到 `materialize_policy` 是 `off` 或 `default` 時這個程序自己下載不了，照 skill 請 Dropbox 下載（經 Terminal.app 讀檔）（`request-download`），不行時才請使用者在 Finder 下載）。這則提醒每個 session 只出現一次。"}}
 JSON
     ;;
 esac

@@ -162,7 +162,7 @@ ffd="$(printf '%s\n' "$step3" | grep '^輸出有 `stopped=fast_failures`')"
 for k in "probe" "startup_failed" "materialize_policy"; do assert_has "step 3: the download paragraph on fast failures names $k" "$k" "$ffd"; done
 # spec-example: dropbox-use-skill / Step 0 completes after the download
 step0="$(section "## Step 0")"
-for k in "materialize_policy" "\`default\`" "online_only=0" "scan_errors=" "經 Terminal.app 下載" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
+for k in "materialize_policy" "\`default\`" "online_only=0" "scan_errors=" "請 Dropbox 下載（經 Terminal.app 讀檔）" "由使用者下載"; do assert_has "step 0: names $k" "$k" "$step0"; done
 # spec-example: dropbox-use-skill / off routes to Terminal
 offline="$(printf '%s\n' "$step2" | grep 'materialize_policy=off')"
 for k in "materialize_policy=default" "request-download" "request-result"; do
@@ -199,7 +199,7 @@ trustrow="$(rows "$(section "## 驗證到哪裡")" | grep '裝好的 `dropbox-ru
 assert_has   "verification: the installed tool is trusted as the plugin is" "等同 plugin" "$trustrow"
 assert_has   "verification: the trust row records the decision" "2026-12-06" "$trustrow"
 # spec-example: dropbox-use-skill / the lock and the contract
-termsec0="$(section "### 在 Terminal.app 的視窗裡下載")"
+termsec0="$(section "### 請 Dropbox 下載：在 Terminal.app 的視窗裡讀檔")"
 assert_has "contract: names the runs folder" "~/.local/state/mac-dropbox/runs" "$termsec0"
 assert_has "contract: any ACL" "沒有任何 ACL" "$termsec0"
 assert_has "contract: other accounts only" "只防別的帳號" "$termsec0"
@@ -327,7 +327,7 @@ intr="$(printf '%s\n' "$termsec0" | grep '^- `interrupted=yes`')"
 assert_eq "interrupted: one line handles it" 1 "$(printf '%s\n' "$intr" | grep -c .)"
 for k in "local-status" "scan_errors=" "Step 2"; do assert_has "interrupted: the line names $k" "$k" "$intr"; done
 # spec-example: dropbox-use-skill / the order after a Terminal run
-termsec="$(section "### 在 Terminal.app 的視窗裡下載")"
+termsec="$(section "### 請 Dropbox 下載：在 Terminal.app 的視窗裡讀檔")"
 order="$(rows "$(printf '%s\n' "$termsec" | sed -n '/^跑完之後照下表處理/,/^### /p')")"
 assert_eq  "order: five rows" 5 "$(printf '%s\n' "$order" | grep -c .)"
 assert_has "order: row 1 is a restart" "stopped=fileproviderd_restarted" "$(printf '%s\n' "$order" | sed -n 1p)"
@@ -338,7 +338,7 @@ assert_has "order: row 4 measures again" "local-status" "$(printf '%s\n' "$order
 assert_has "order: the list is closed" "不得依性質相似類推" "$termsec"
 assert_has "fall-back: names the Finder offline step" "設為離線存取" "$fb"
 # spec-example: dropbox-use-skill / attempts are counted
-term="$(section "### 在 Terminal.app 的視窗裡下載")"
+term="$(section "### 請 Dropbox 下載：在 Terminal.app 的視窗裡讀檔")"
 for k in "第一次" "第二次"; do assert_has "attempts: the Terminal section names $k" "$k" "$term"; done
 for k in "DROPBOX_FIX_READ_WAIT" "常常" '不要再跑 `request-download`'; do assert_lacks "attempts: the Terminal section has no $k" "$k" "$term"; done
 assert_eq "attempts: the download exit-code table has a row for 7" 1 \
