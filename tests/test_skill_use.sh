@@ -412,9 +412,21 @@ for k in "probe" "startup_failed" "不跑第二次" "Finder" "不論結果有沒
 assert_lacks "domain: the Terminal result row no longer calls stop reasons diagnosis only" "只當作" "$row4"
 fb="$(section "### 交給使用者在 Finder 下載")"
 for k in "startup_failed" "都不適用" "未驗證" '跑 `probe`' "繼續交接"; do assert_has "domain: the Finder section names $k" "$k" "$fb"; done
-assert_lacks "domain: the download row for exit 2 has no measurement of its own" "probe" "$(printf '%s\n' "$step3" | grep '^| 2 | 還有檔案是僅線上')"
+x2="$(printf '%s\n' "$step3" | grep '^| 2 | 還有檔案是僅線上')"
+assert_eq "domain: the download table has one row for exit 2" 1 "$(printf '%s\n' "$x2" | grep -c .)"
+assert_has "domain: that row is the exit 2 row" 'online_only_file=' "$x2"
+assert_lacks "domain: the download row for exit 2 has no measurement of its own" "probe" "$x2"
 assert_lacks "domain: the fast-failure paragraph has no exemption" "不必再跑" "$ffd"
-assert_eq "domain: probe is run from four places outside the section" 4 "$( { printf '%s\n' "$step2" | awk '/^### 先看 Dropbox 的 domain/ { exit } { print }'; printf '%s\n' "$step3"; } | grep -c '〈先看 Dropbox 的 domain〉')"
+outside="$( { printf '%s\n' "$step2" | awk '/^### 先看 Dropbox 的 domain/ { exit } { print }'; printf '%s\n' "$step3"; } )"
+assert_eq "domain: the section is named four times outside it" 4 "$(printf '%s\n' "$outside" | grep -o '〈先看 Dropbox 的 domain〉' | grep -c .)"
+assert_has "domain: the Step 2 pointer names it" '〈先看 Dropbox 的 domain〉' "$(printf '%s\n' "$step2" | grep '^- `online_only` 大於 0（而且沒有')"
+assert_has "domain: the fast-failure paragraph names it" '〈先看 Dropbox 的 domain〉' "$ffd"
+assert_has "domain: the Terminal result row names it" '〈先看 Dropbox 的 domain〉' "$row4"
+assert_has "domain: the Finder section names it" '〈先看 Dropbox 的 domain〉' "$fb"
+m1="$(printf '%s\n' "$dom" | grep '^1\. ')"; m3="$(printf '%s\n' "$dom" | grep '^3\. ')"
+for k in '在問之前量' '在跑之前量'; do assert_has "domain: the first moment names $k" "$k" "$m1"; done
+assert_has "domain: the third moment leaves the Terminal result out" '不含 Terminal' "$m3"
+assert_has "domain: the Step 2 pointer measures before asking" '要問下載' "$(printf '%s\n' "$step2" | grep '^- `online_only` 大於 0（而且沒有')"
 
 # spec-example: dropbox-use-skill / the domain row of the verification table
 drow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'domain_state=startup_failed')"

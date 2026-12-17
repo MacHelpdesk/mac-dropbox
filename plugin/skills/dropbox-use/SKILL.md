@@ -93,7 +93,7 @@ dropbox-fix.sh local-status PATH
 
 - 有 `scan_errors=`：量到的不完整，`online_only=0` 也不代表不需要下載，不要進 Step 4。把 stderr 的原因告訴使用者，請他看是哪個子資料夾的權限，處理好再量一次。
 - `online_only=0`（而且沒有 `scan_errors=`）：檔案都在這台 Mac 上，不需要下載，直接進 Step 4。
-- `online_only` 大於 0（而且沒有 `scan_errors=`）：下面各點要跑下載或交給 Finder 之前，先照本節最後的〈先看 Dropbox 的 domain〉量；那張表說停下就停下。
+- `online_only` 大於 0（而且沒有 `scan_errors=`）：下面各點要問下載或交給 Finder 之前，先照本節最後的〈先看 Dropbox 的 domain〉量；那張表說停下就停下。
 - `online_only` 大於 0 而且 `materialize_policy=off` 或 `materialize_policy=default`（下文稱「off／default 那一點」）：Claude 這個程序下載不了任何檔案（`default` 跟隨系統預設 `off`），`download` 會拒絕（結束碼 5），不要跑它，也不要試別的讀法；改照〈行為界線〉先問，同意後跑 `download-via-terminal`，用 `terminal-result` 讀結果，再跑一次 `local-status`（見 Step 3）。只有落到〈交給使用者在 Finder 下載〉的五種情況，才請使用者在 Finder 對那些檔案或資料夾選「設為離線存取」，等他說下載完了，再跑一次 `local-status`，`online_only=0` 才進 Step 4。
 - `free_bytes` 小於 `online_only_bytes`：空間不夠，`download` 會拒絕（結束碼 4）。告訴使用者兩個數字，請他先清出空間，或縮小 PATH。
 - 其餘情況，使用者原本的工作要讀取、複製或搬移這些檔案時，照〈行為界線〉先問。
@@ -104,9 +104,9 @@ dropbox-fix.sh local-status PATH
 
 僅線上的檔要靠 Dropbox 的 File Provider domain 下載。2026-12-17 `probe` 量到 `startup_failed` 的同時，另一個 session 回報經 Terminal 讀兩個檔都在約 1 秒內失敗（讀取失敗是回報，這裡沒有量，見〈驗證到哪裡〉）。換別的讀法、或使用者自己在 Finder 選「設為離線存取」，走的是同一個 domain，預期也下載不了（都未驗證）。所以在下面三個時刻各量一次。這是封閉列舉，只有這三個，不得依性質相似類推；其他時候不必量：
 
-1. 每次要跑 `download` 或 `download-via-terminal` 之前：第一次、同一個同意的第二次、修好之後再來，都算。
+1. 每次要跑 `download` 或 `download-via-terminal` 之前。這一次要先徵求同意的（第一次、修好之後再來），在問之前量；沿用已有同意的（同一個同意的第二次、`install-tool` 之後重跑），在跑之前量。
 2. 每次要把檔案交給使用者在 Finder 下載之前。
-3. `download` 印出 `stopped=fast_failures` 之後，做下一件事之前。
+3. Claude 自己跑的 `download` 印出 `stopped=fast_failures` 之後，做下一件事之前。不含 Terminal 視窗裡的那一次：`terminal-result` 的結果照 Step 3 的結果表處理。
 
 ```bash
 dropbox-fix.sh probe
