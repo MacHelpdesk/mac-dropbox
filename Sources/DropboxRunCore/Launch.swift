@@ -48,7 +48,7 @@ func printRunID(_ id: String) -> Int32? {
     return 1
 }
 
-/// `launch`: everything `download-via-terminal` does after its PATH was checked.
+/// `launch`: everything `request-download` does after its PATH was checked.
 public func launch(_ o: LaunchOptions) -> Int32 {
     // dropbox-fix.sh starts launch in the background so that it can pass signals on, and a
     // shell starts background commands with SIGINT ignored: set it back so it can be handled.
@@ -319,8 +319,8 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
             outcome = .signal(s)
         } else {
             warn(stopped
-                 ? "osascript did not return within \(o.osaWait)s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel"
-                 : "osascript did not return within \(o.osaWait)s and could not be stopped. Terminal may still start the run: check it with terminal-result, cancel it with terminal-cancel")
+                 ? "osascript did not return within \(o.osaWait)s (an Automation permission prompt may be waiting); stopped it. Terminal may still start the run: check it with request-result, cancel it with request-cancel"
+                 : "osascript did not return within \(o.osaWait)s and could not be stopped. Terminal may still start the run: check it with request-result, cancel it with request-cancel")
             return printRunID(run.id) ?? 6
         }
     } else if case .exited(let code) = outcome {
@@ -343,10 +343,10 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
             warn("interrupted while asking Terminal; the run was cancelled")
         } else if claim == nil {
             _ = printRunID(run.id)
-            warn("interrupted while asking Terminal; the run could not be locked and was left as it is: read it with terminal-result, cancel it with terminal-cancel")
+            warn("interrupted while asking Terminal; the run could not be locked and was left as it is: read it with request-result, cancel it with request-cancel")
         } else {
             _ = printRunID(run.id)
-            warn("interrupted while asking Terminal; the run may have started: read it with terminal-result")
+            warn("interrupted while asking Terminal; the run may have started: read it with request-result")
         }
         return 128 + s
     case .exited(0):
@@ -361,7 +361,7 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
         let interrupted = takePendingSignal()
         // The run lock could not be taken: the claim was not looked at and the run is as it was.
         guard let claim = locked else {
-            warn("osascript reported an error (exit \(code)): \(reason); the run could not be locked and was left as it is: read it with terminal-result, cancel it with terminal-cancel")
+            warn("osascript reported an error (exit \(code)): \(reason); the run could not be locked and was left as it is: read it with request-result, cancel it with request-cancel")
             let printed = printRunID(run.id)
             return interrupted.map { 128 + $0 } ?? printed ?? 6
         }
@@ -374,7 +374,7 @@ func askTerminal(_ run: Run, _ o: LaunchOptions) -> Int32 {
             let printed = printRunID(run.id)
             return interrupted.map { 128 + $0 } ?? printed ?? 0
         default:
-            warn("osascript reported an error (exit \(code)) and the run's claim is neither runner nor cancel; check it with terminal-result")
+            warn("osascript reported an error (exit \(code)) and the run's claim is neither runner nor cancel; check it with request-result")
             let printed = printRunID(run.id)
             return interrupted.map { 128 + $0 } ?? printed ?? 6
         }

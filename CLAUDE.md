@@ -44,7 +44,7 @@ Dropbox 在 Mac 上不同步時的量測與修復，以及在 Dropbox 資料夾�
 | Skill | 用途 |
 |-------|------|
 | `/mac-dropbox:dropbox-fix` | 量測 → 對照知識庫 → 向使用者說明 → 依界線處理 → 再量一次並記錄；也負責把新問題記進使用者自己的條目 |
-| `/mac-dropbox:dropbox-use` | 動檔案之前：`local-status` 量 → 要下載就先問 → `download`（policy 是 `off`／`default` 時 `download-via-terminal` 加 `terminal-result`）並再量一次 → 說明複製方法的驗證狀態 |
+| `/mac-dropbox:dropbox-use` | 動檔案之前：`local-status` 量 → 要下載就先問 → `download`（policy 是 `off`／`default` 時 `request-download` 加 `request-result`）並再量一次 → 說明複製方法的驗證狀態 |
 
 兩個 skill 各有一套〈行為界線〉，不互相類推：`dropbox-fix` 的表不適用於 `dropbox-use`，反之亦然。
 
@@ -75,9 +75,9 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 | `plugin/scripts/dropbox-fix.sh restart-fileproviderd` | 對目前使用者的 `fileproviderd` 送結束訊號，等新的出現 | 會：所有雲端資料夾短暫重連 |
 | `plugin/scripts/dropbox-fix.sh local-status PATH` | Dropbox 資料夾裡的檔數、僅線上的檔數與大小、剩餘空間、`materialize_policy` | 不會 |
 | `plugin/scripts/dropbox-fix.sh download PATH` | 逐檔讀取僅線上的檔，讓 Dropbox 下載；`materialize_policy` 是 `off` 或 `default` 時不讀，結束碼 5；檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒，`fileproviderd` 的 pid 變了（`stopped=fileproviderd_restarted`）或讀取停不下來（`stopped=read_not_stopped`）就停，結束碼 2，這兩個優先於其他停止原因 | 會：檔案下載到本機，用掉網路與磁碟；不修改、搬移或刪除檔案 |
-| `plugin/scripts/dropbox-fix.sh download-via-terminal PATH` | 檢查 PATH 之後交給 `dropbox-run launch`（#36；沒有核對過的工具時結束碼 10，工具已安裝但核對複本準備不了時結束碼 1；腳本以 `exec` 變成工具）。契約：只在自己建的 `~/.local/state/mac-dropbox/runs/<run id>` 裡讀寫，`runs` 與執行目錄都要是使用者自己的、700、沒有任何 ACL；從 `/` 到 `runs` 以描述元逐層開啟與檢查（不跟隨捷徑；屬於使用者或 root、group／others 不可寫，sticky 除外；ACL 只接受 deny 項目，以 `acl_get_fd_np` 讀）；否則結束碼 1；只防別的帳號。執行目錄裡有腳本、`iopolicy.js`、`dropbox-run` 的唯讀複本，掃描由複本的 `preflight` 在執行目錄裡做；用 `/usr/bin/osascript` 叫 Terminal.app 開新視窗跑 `dropbox-run run <執行目錄>`，等 Terminal 接下指令（最多 60 秒）就返回並印 `run_id=`；`runs/lock` 的 `flock` 由 runner、`download` 與每個讀取共同持有，另一個在跑時結束碼 9，鎖由系統釋放、不會殘留；讀不到每個檔時 7；`osascript` 失敗且取消成功時結束碼 6、不印 `run_id=`，逾時或狀態不明時結束碼 6、印 `run_id=`。runner 先佔住 `claim` 再寫 `pid`、取鎖，交接檔內容不對記成 8（原因寫得進去才公布），結束碼以 rename 公布；跑的是複本，改 plugin 不影響進行中的下載 | 會：在使用者桌面開一個 Terminal 視窗，該視窗下載檔案 |
-| `plugin/scripts/dropbox-fix.sh terminal-result RUN_ID [SECONDS]` | 讀那次執行（只接受 8 個英數字的 run id，目錄不是捷徑、屬於目前使用者、700、沒有任何 ACL、有標記檔；找 run 時不建立也不修改資料夾）：`started=`、`finished=`、`interrupted=`、`exit_code=`、`stopped=`、`--- download output ---` 與輸出、`--- download messages ---` 與進度訊息；`exit_code` 與 `claim` 的查看、`pid` 與執行目錄的查看、結果的三個檔的讀取都在執行目錄的鎖裡（等鎖最多 10 秒、可以被中斷，不算在 SECONDS 裡）；只剩 runner 的 `claim`、沒有 `pid` 也沒有結果的 run 回 1，不報成還在跑；沒有工具時（結束碼 10）stderr 說不要在 Finder 下載，不說改走 Finder；跑完就刪掉它寫的檔再 `rmdir`（先全部看過，有不認得的東西就整個留著；結果檔最後刪，之前失敗時可以再讀）；查不到的檔或 `claim` 不當成不存在，結束碼 1；等待中收到訊號以 128 加訊號編號結束 | 會：刪掉它讀完的執行目錄 |
-| `plugin/scripts/dropbox-fix.sh terminal-cancel RUN_ID` | 等執行目錄的鎖最多 10 秒，開始之前或等鎖時被中斷就什麼都不改；只剩 runner 的 `claim`（沒有 `pid`、沒有結果）的 run 清掉殘留並回 1；其餘以指向 `cancel` 的 `claim` 取消還沒開始的執行：讀回確認後刪其他檔、再刪 `claim`、再刪標記檔，最後刪目錄，印 `cancelled=yes`（有檔刪不掉時保留 `claim` 與標記檔）；runner 已佔住時印 `cancelled=no`、`started=yes` | 會：刪掉被取消的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh request-download PATH` | 檢查 PATH 之後交給 `dropbox-run launch`（#36；沒有核對過的工具時結束碼 10，工具已安裝但核對複本準備不了時結束碼 1；腳本以 `exec` 變成工具）。契約：只在自己建的 `~/.local/state/mac-dropbox/runs/<run id>` 裡讀寫，`runs` 與執行目錄都要是使用者自己的、700、沒有任何 ACL；從 `/` 到 `runs` 以描述元逐層開啟與檢查（不跟隨捷徑；屬於使用者或 root、group／others 不可寫，sticky 除外；ACL 只接受 deny 項目，以 `acl_get_fd_np` 讀）；否則結束碼 1；只防別的帳號。執行目錄裡有腳本、`iopolicy.js`、`dropbox-run` 的唯讀複本，掃描由複本的 `preflight` 在執行目錄裡做；用 `/usr/bin/osascript` 叫 Terminal.app 開新視窗跑 `dropbox-run run <執行目錄>`，等 Terminal 接下指令（最多 60 秒）就返回並印 `run_id=`；`runs/lock` 的 `flock` 由 runner、`download` 與每個讀取共同持有，另一個在跑時結束碼 9，鎖由系統釋放、不會殘留；讀不到每個檔時 7；`osascript` 失敗且取消成功時結束碼 6、不印 `run_id=`，逾時或狀態不明時結束碼 6、印 `run_id=`。runner 先佔住 `claim` 再寫 `pid`、取鎖，交接檔內容不對記成 8（原因寫得進去才公布），結束碼以 rename 公布；跑的是複本，改 plugin 不影響進行中的下載 | 會：在使用者桌面開一個 Terminal 視窗，該視窗下載檔案 |
+| `plugin/scripts/dropbox-fix.sh request-result RUN_ID [SECONDS]` | 讀那次執行（只接受 8 個英數字的 run id，目錄不是捷徑、屬於目前使用者、700、沒有任何 ACL、有標記檔；找 run 時不建立也不修改資料夾）：`started=`、`finished=`、`interrupted=`、`exit_code=`、`stopped=`、`--- download output ---` 與輸出、`--- download messages ---` 與進度訊息；`exit_code` 與 `claim` 的查看、`pid` 與執行目錄的查看、結果的三個檔的讀取都在執行目錄的鎖裡（等鎖最多 10 秒、可以被中斷，不算在 SECONDS 裡）；只剩 runner 的 `claim`、沒有 `pid` 也沒有結果的 run 回 1，不報成還在跑；沒有工具時（結束碼 10）stderr 說不要在 Finder 下載，不說改走 Finder；跑完就刪掉它寫的檔再 `rmdir`（先全部看過，有不認得的東西就整個留著；結果檔最後刪，之前失敗時可以再讀）；查不到的檔或 `claim` 不當成不存在，結束碼 1；等待中收到訊號以 128 加訊號編號結束 | 會：刪掉它讀完的執行目錄 |
+| `plugin/scripts/dropbox-fix.sh request-cancel RUN_ID` | 等執行目錄的鎖最多 10 秒，開始之前或等鎖時被中斷就什麼都不改；只剩 runner 的 `claim`（沒有 `pid`、沒有結果）的 run 清掉殘留並回 1；其餘以指向 `cancel` 的 `claim` 取消還沒開始的執行：讀回確認後刪其他檔、再刪 `claim`、再刪標記檔，最後刪目錄，印 `cancelled=yes`（有檔刪不掉時保留 `claim` 與標記檔）；runner 已佔住時印 `cancelled=no`、`started=yes` | 會：刪掉被取消的執行目錄 |
 | `plugin/scripts/dropbox-fix.sh install-tool` | 從 GitHub Release 下載 `plugin/data/dropbox-run.pin` 指定的 `dropbox-run`，SHA-256 對上才以 `rename(2)`（經 `/usr/bin/osascript`，不用 `mv`）放進 `~/.local/share/mac-dropbox/bin`，`curl` 在背景跑、最多 300 秒，任何方式結束都停掉它並刪掉下載的暫存檔；沒有 pin 時結束碼 10 | 會：下載並安裝一個執行檔 |
 | `Package.swift`、`Sources/`（`dropbox-run`） | Terminal 路線的描述元檢查、ACL、鎖、執行目錄、結果與計時紀錄（#36）；只用 Darwin，沒有其他套件 | 由上面的子命令呼叫 |
 | `plugin/scripts/kb.js` | 由 `dropbox-fix.sh` 呼叫，用 `osascript -l JavaScript` 讀 JSON | 不會 |
@@ -91,7 +91,7 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 bash tests/test_probe.sh
 bash tests/test_kb.sh
 swift test                     # dropbox-run 的 ACL、權限、鎖、claim、計時紀錄與解析（tests/DropboxRunCoreTests）
-bash tests/test_local.sh       # local-status、download、download-via-terminal、terminal-result、terminal-cancel、install-tool（會先 swift build，或用 DROPBOX_FIX_TOOL）
+bash tests/test_local.sh       # local-status、download、request-download、request-result、request-cancel、install-tool（會先 swift build，或用 DROPBOX_FIX_TOOL）
 bash tests/test_skill_use.sh   # dropbox-use 的四張表與複製標籤
 bash tests/test_hooks.sh       # hook 腳本、hooks.json、文件裡對 hook 的說明
 bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允許值、檔名，與不在工作樹時 exit 2
@@ -122,8 +122,8 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允�
 - **runner 的 `claim` 與 `pid` 是在執行目錄的鎖內一起寫的**，只有移除會拿掉 `pid`。所以「claim 是 runner、沒有 `pid`、沒有 `exit_code`」不是進行中的 run；測試裡代表「已開始、還沒有結果」的假 run 一律用 `runner_claim`（同時寫 pid），不要只寫 `claim`。
 - **清舊的核對複本（超過一天的 `tool.*`）只在工具通過核對之後做**，放在 `find_tool` 的最後。結束碼 10 或 1 的呼叫不可以刪自己複本以外的東西，所以不要把那一行往前搬。
 - **`dropbox-run` 從 `main.swift` 第一行就擋住 INT、TERM、HUP**，會看訊號的子命令（`launch`、`run`、`result`、`cancel`）在固定的點處理；不看訊號的子命令（`pace`）要先 `unblockHandledSignals()`，否則收到訊號不會結束。新增子命令時二選一。
-- **`dropbox_path` 的訊息一律經 `one_line` 並用 `printf '%s\n'` 寫**，不用 `echo`：開了 `xpg_echo` 的 bash 裡，`echo` 會把名稱裡的反斜線加 n 變成換行。runner 把這些訊息原樣寫進 `messages`，`terminal-result` 再原樣印出。
-- **`terminal-result` 印東西一律經 `printInterruptibly`**：訊號平常是擋住的，卡在寫入裡就收不到；先看訊號或先 `poll` 再寫，中間都還有空檔（#36 第 6、7 輪）。`printInterruptibly` 讓訊號以預設動作生效，所以印之前不可以先動執行目錄，要全部印完才移除。它會先刪掉工具自己的複本，因為被訊號結束的程序不會跑到 `removeOwnCopy`。
+- **`dropbox_path` 的訊息一律經 `one_line` 並用 `printf '%s\n'` 寫**，不用 `echo`：開了 `xpg_echo` 的 bash 裡，`echo` 會把名稱裡的反斜線加 n 變成換行。runner 把這些訊息原樣寫進 `messages`，`request-result` 再原樣印出。
+- **`request-result` 印東西一律經 `printInterruptibly`**：訊號平常是擋住的，卡在寫入裡就收不到；先看訊號或先 `poll` 再寫，中間都還有空檔（#36 第 6、7 輪）。`printInterruptibly` 讓訊號以預設動作生效，所以印之前不可以先動執行目錄，要全部印完才移除。它會先刪掉工具自己的複本，因為被訊號結束的程序不會跑到 `removeOwnCopy`。
 - **判斷 runner 是不是中斷：先看程序在不在，再到鎖內看結果**，順序不可以反過來。runner 先公布結果才結束，所以「不在」之後看到的才是最終狀態；反過來會把剛跑完的報成中斷（#36 第 7 輪）。
 - **`dropbox-run` 與 `dropbox-fix.sh` 用完整路徑執行 `/usr/bin/osascript`（叫 Terminal、rename）與 `/usr/bin/shasum`**，不經 `PATH`。`tests/test_local.sh` 的 `setup` 設 `DROPBOX_FIX_OSASCRIPT` 指向替身；沒設時測試會叫到真的 `osascript`、開出真的 Terminal 視窗。讀 `iopolicy.js` 與知識庫的 `osascript` 仍經 `PATH`（測試靠它回答 policy）。
 - **僅線上只看 `dataless` flag，不看大小**。佔位檔的 `st_size` 是完整大小。`find` 不加 `-L`；直接給的檔案路徑是 symlink 時拒絕。

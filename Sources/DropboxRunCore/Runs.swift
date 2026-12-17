@@ -370,5 +370,5 @@ public func lockHeldMessage(_ runs: OpenFolder) throws -> String? {
         throw ToolError(1, "cannot lock \(runs.path)/lock: \(errnoText(errno))")
     }
     let who = lockHolder(lock.fd).map { " (run \($0))" } ?? ""
-    return "another Terminal download, or a read it started, is still running\(who); Terminal was not asked. The system releases the lock when they end; read that run with terminal-result"
+    return "another Terminal download, or a read it started, is still running\(who); Terminal was not asked. The system releases the lock when they end; read that run with request-result"
 }

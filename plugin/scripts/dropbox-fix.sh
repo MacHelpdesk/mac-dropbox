@@ -15,13 +15,13 @@
 #                                          download (materialize_policy), one key=value per line
 #   dropbox-fix.sh download PATH           read every online-only file under PATH so that
 #                                          File Provider downloads it, see below
-#   dropbox-fix.sh download-via-terminal PATH
+#   dropbox-fix.sh request-download PATH
 #                                          run download PATH in a new Terminal.app window, one
 #                                          file at a time with pauses; prints run_id=ID, see below
-#   dropbox-fix.sh terminal-result RUN_ID [SECONDS]
+#   dropbox-fix.sh request-result RUN_ID [SECONDS]
 #                                          whether that run started and finished, its exit code
 #                                          and output; waits up to SECONDS (default 0)
-#   dropbox-fix.sh terminal-cancel RUN_ID  cancel that run if it has not started
+#   dropbox-fix.sh request-cancel RUN_ID  cancel that run if it has not started
 #   dropbox-fix.sh install-tool            download the dropbox-run tool this plugin version
 #                                          pins (GitHub Release) and check its SHA-256
 #   dropbox-fix.sh preflight PATH          internal: the scan and free-space check that
@@ -59,11 +59,11 @@
 # stopped=fast_failures. A list it works from that cannot be written or read in full leaves
 # the result unknown: no summary, exit 1.
 #
-# download-via-terminal exists because a shell in a Terminal.app window can have the policy
+# request-download exists because a shell in a Terminal.app window can have the policy
 # on while the process running this script has it off. It checks PATH like download (exit 1)
 # and hands the rest to the dropbox-run tool (MacHelpdesk/mac-dropbox#36), found through
 # DROPBOX_FIX_TOOL or the pin file ../data/dropbox-run.pin plus the installed binary whose
-# SHA-256 matches; without one, download-via-terminal, terminal-result and terminal-cancel
+# SHA-256 matches; without one, request-download, request-result and request-cancel
 # exit 10 and the skill takes the Finder route. dropbox-run checks the folders from / down by
 # descriptor, keeps everything a run hands over and writes in a run folder
 # ~/.local/state/mac-dropbox/runs/ID (both folders this user's, mode 700, no ACL entry; the
@@ -74,11 +74,11 @@
 # itself on the run folder (osascript failing or not ending within DROPBOX_FIX_OSA_WAIT
 # seconds, default 60, is exit 6). One Terminal download runs at a time: the runner holds
 # flock on runs/lock, and the download and every read it starts inherit it, so the system
-# releases it when the last of them ends; meanwhile download-via-terminal and another runner
+# releases it when the last of them ends; meanwhile request-download and another runner
 # are refused (exit 9). The runner keeps the time of its reads in runs/last-read through
 # dropbox-run pace, so that the next run waits the pause (DROPBOX_FIX_PAUSE, default 180
 # here) after it; with no trustworthy record the next run waits the full pause.
-# terminal-result reads a run by its ID and removes it once it has finished.
+# request-result reads a run by its ID and removes it once it has finished.
 #
 # The knowledge base is ../data/problems.json. A person's own additions go in
 # ~/.config/mac-dropbox/problems.local.json (before 0.7.0: ~/.config/mac-dropbox-fix/); see README.md.
@@ -469,7 +469,7 @@ physical_dir() { # folder: sets PHYS_DIR, keeping trailing newlines
 }
 
 # A path as it is printed in a message: control characters replaced, so that a name with a
-# line break stays on one line (the runner's messages are printed by terminal-result as
+# line break stays on one line (the runner's messages are printed by request-result as
 # they are). The messages are written with printf, not echo: with xpg_echo set, echo would
 # turn a backslash and an n in a name into a line break.
 one_line() { printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' '?'; }
@@ -872,8 +872,8 @@ sha256_of() { # file: prints the lowercase hex digest
 # install-tool, or the Finder route), which callers turn into exit 10; 2 when the pinned
 # tool is installed but its checked copy could not be prepared here (stderr says so: this is
 # neither a case for install-tool nor for the Finder route), which callers turn into exit 1.
-# Says why there is no tool to use and what to do next. For download-via-terminal the next
-# step is install-tool or the Finder route. For terminal-result and terminal-cancel
+# Says why there is no tool to use and what to do next. For request-download the next
+# step is install-tool or the Finder route. For request-result and request-cancel
 # (TOOL_USE=run) it is not: the run has an id and may still start or be reading, so
 # downloading the same files in Finder is the one thing not to do.
 TOOL_USE=launch
@@ -1103,7 +1103,7 @@ is_seconds() {
   return 1
 }
 
-download_via_terminal() { # path
+request_download() { # path
   local pause
   [ -n "${1:-}" ] || usage
   is_seconds "$OSA_WAIT" || { echo "DROPBOX_FIX_OSA_WAIT must be a whole number of seconds (1 to 5 digits)" >&2; usage; }
@@ -1156,7 +1156,7 @@ check_run_id() {
   case "$1" in *[!"$SAFE_CHARS"]*) echo "a run id is 8 letters or digits" >&2; usage ;; esac
 }
 
-terminal_result() { # run id [seconds]
+request_result() { # run id [seconds]
   [ -n "${1:-}" ] || usage
   check_run_id "$1"
   TOOL_USE=run
@@ -1170,7 +1170,7 @@ terminal_result() { # run id [seconds]
   run_tool result "$1"
 }
 
-terminal_cancel() { # run id
+request_cancel() { # run id
   [ -n "${1:-}" ] || usage
   check_run_id "$1"
   TOOL_USE=run
@@ -1233,9 +1233,9 @@ case "${1:-}" in
   restart-fileproviderd) restart_fileproviderd ;;
   local-status)          local_status "${2:-}" ;;
   download)              download "${2:-}" ;;
-  download-via-terminal) download_via_terminal "${2:-}" ;;
-  terminal-result)       shift; terminal_result "$@" ;;
-  terminal-cancel)       terminal_cancel "${2:-}" ;;
+  request-download)      request_download "${2:-}" ;;
+  request-result)        shift; request_result "$@" ;;
+  request-cancel)        request_cancel "${2:-}" ;;
   install-tool)          install_tool ;;
   preflight)             preflight "${2:-}" ;;
   *)                     usage ;;
