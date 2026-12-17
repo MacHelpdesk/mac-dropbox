@@ -8,12 +8,12 @@ The `dropbox-use` skill guides Claude when it works with files in a Dropbox fold
 
 ### Requirement: the skill's action lists are closed and place each subcommand
 
-`plugin/skills/dropbox-use/SKILL.md` SHALL contain four lists of actions in this order: done directly, asked first, done only by the user, never done. Each list SHALL state that it is closed. `dropbox-fix.sh local-status`, `dropbox-fix.sh terminal-result` and `dropbox-fix.sh terminal-cancel` SHALL appear only in the done-directly list, and `dropbox-fix.sh download`, `dropbox-fix.sh download-via-terminal` and `dropbox-fix.sh install-tool` SHALL appear only in the asked-first list. The done-only-by-the-user list SHALL hold exactly the Finder "Make Available Offline" step and the step of opening a file with `open` in the user's own Terminal; Claude SHALL NOT run `open` on a Dropbox file. The skill SHALL NOT tell anyone to remove a Terminal download lock: the lock is released by the system.
+`plugin/skills/dropbox-use/SKILL.md` SHALL contain four lists of actions in this order: done directly, asked first, done only by the user, never done. Each list SHALL state that it is closed. `dropbox-fix.sh local-status`, `dropbox-fix.sh terminal-result`, `dropbox-fix.sh terminal-cancel` and `dropbox-fix.sh probe` SHALL appear only in the done-directly list, which SHALL have exactly four rows; `probe` SHALL NOT be named, with or without the script name, in the asked-first, done-only-by-the-user or never-done list, and `dropbox-fix.sh download`, `dropbox-fix.sh download-via-terminal` and `dropbox-fix.sh install-tool` SHALL appear only in the asked-first list. The done-only-by-the-user list SHALL hold exactly the Finder "Make Available Offline" step and the step of opening a file with `open` in the user's own Terminal; Claude SHALL NOT run `open` on a Dropbox file. The skill SHALL NOT tell anyone to remove a Terminal download lock: the lock is released by the system.
 
 #### Scenario: subcommands sit in their lists
 
 - **WHEN** the skill file is read
-- **THEN** `local-status`, `terminal-result` and `terminal-cancel` are listed under done directly, `download`, `download-via-terminal` and `install-tool` under asked first, and none of them appears in another list
+- **THEN** `local-status`, `terminal-result`, `terminal-cancel` and `probe` are listed under done directly, `download`, `download-via-terminal` and `install-tool` under asked first, and none of them appears in another list
 
 ##### Example: list membership
 
@@ -22,6 +22,7 @@ The `dropbox-use` skill guides Claude when it works with files in a Dropbox fold
 | `dropbox-fix.sh local-status` | done directly |
 | `dropbox-fix.sh terminal-result` | done directly |
 | `dropbox-fix.sh terminal-cancel` | done directly |
+| `dropbox-fix.sh probe` | done directly |
 | `dropbox-fix.sh download` | asked first |
 | `dropbox-fix.sh download-via-terminal` | asked first |
 | `dropbox-fix.sh install-tool` | asked first |
@@ -120,7 +121,7 @@ The `description` of `plugin/skills/dropbox-use/SKILL.md` SHALL name the error `
 ---
 ### Requirement: the skill explains a download stopped by refused reads
 
-Step 3 of `plugin/skills/dropbox-use/SKILL.md` SHALL tell Claude, when `download` prints `stopped=fast_failures`, that the reads were refused rather than timed out, to run `local-status` and handle `materialize_policy` first, and otherwise to ask the user to check Dropbox itself (menu bar icon, paused, signed out, restarting Dropbox) before running `download` again.
+Step 3 of `plugin/skills/dropbox-use/SKILL.md` SHALL tell Claude, when `download` prints `stopped=fast_failures`, that the reads were refused rather than timed out, in the paragraph that starts with `輸出有`, to run `probe` first and stop as the domain table of Step 2 says when `domain_state` is `startup_failed`, then to run `local-status` and handle `materialize_policy`, and otherwise to ask the user to check Dropbox itself (menu bar icon, paused, signed out, restarting Dropbox) before running `download` again.
 
 #### Scenario: stopped by fast failures
 
@@ -131,7 +132,7 @@ Step 3 of `plugin/skills/dropbox-use/SKILL.md` SHALL tell Claude, when `download
 
 - **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
 - **WHEN** a test reads Step 3
-- **THEN** it finds `stopped=fast_failures`, `materialize_policy` and `選單列` in that section
+- **THEN** it finds `stopped=fast_failures`, `materialize_policy` and `選單列` in that section, and the paragraph that starts `輸出有 \`stopped=fast_failures\`` names `probe`, `startup_failed` and `materialize_policy`
 
 ---
 ### Requirement: the skill downloads through Terminal.app when the materialization policy is off or default
@@ -266,3 +267,31 @@ The verification table of `plugin/skills/dropbox-use/SKILL.md` SHALL have one ro
 - **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
 - **WHEN** a test reads the verification-table row that names `#36` and `第 2 到 8 輪`
 - **THEN** there is exactly one such row, it contains `只在測試裡用替身`, `exec`, `tool.XXXXXX`, `DEBUG trap`, `sandbox`, `長度不限`, `最多 10 秒`, `超過一天`, `載入完成之前`, `通過核對的執行`, `DROPBOX_FIX_TOOL`, `bash 的限制` and `沒有在真的 Terminal 與 Dropbox 上跑過`, and it does not contain `282.3.8974`; the file does not contain `不轉送`; and the row that names the installed `dropbox-run` contains `安裝檔旁邊` and `不在防護範圍`
+
+---
+### Requirement: the skill checks the File Provider domain before it asks to download
+
+Step 2 of `plugin/skills/dropbox-use/SKILL.md` SHALL have a section headed `先看 Dropbox 的 domain` that tells Claude to run `dropbox-fix.sh probe` at three moments, in a numbered list that states it is closed, and at no other time: (1) before every run of `download` or `download-via-terminal`: before Claude asks when the run needs a new consent (for example the first run or a run after a repair), and before the run when it goes on under a consent already given (for example the second run under one consent or a run again after `install-tool`); (2) before every hand-over of files to the user in Finder; (3) after a `download` that Claude ran itself prints `stopped=fast_failures`, before the next action; a result read with `terminal-result` is not this moment and is handled by the Terminal result table. The pointer in Step 2 SHALL say that the measurement comes before Claude asks to download. No other part of the skill SHALL define a moment of its own: Step 2, the fast-failure paragraph, the Terminal result row and the Finder section refer to this section. The section SHALL say that a printed `domain_state=` line decides whatever the exit code is, and SHALL act on it by a table that states it is closed and has exactly three rows: `alive` goes on with the step in hand; `startup_failed` stops without asking to download, without opening Terminal and without sending the user to Finder, tells the user the measured state (`domain_state` and, when printed, `domain_startup_error`) without stating a cause as fact, names the `dropbox-fix` skill and the return to Step 1, and says that the Terminal runs made before still count, so that after two runs no third run is made, and that a stop made before a hand-over goes on with the same Finder case after the repair; every other value (`no_process`, `absent`, `unknown`, or no `domain_state=` line) does not stop, is told to the user, goes on with the step in hand, and is marked unverified; the row SHALL NOT call `absent` a contradiction. Its opening paragraph SHALL say that the failed reads were reported and not measured here, and that another way of reading and Finder are expected to fail and unverified; it SHALL NOT say that another way of reading fails the same or that the read failure was measured. The row of the Terminal result table for `exit_code` 0 or 2 SHALL send a result that leaves online-only files to `probe` before the second run, whether or not the result has a `stopped=` line, SHALL NOT run a second Terminal download when the value is `startup_failed`, SHALL leave the measurement before a hand-over to the Finder section, and SHALL NOT call the stop reasons diagnosis only. The section on handing over to Finder SHALL tell Claude to run `probe` before handing over, SHALL say that none of its cases applies when the value is `startup_failed` and that Finder not downloading then is unverified, and SHALL say that the hand-over goes on for the other values. The row of the `download` exit-code table for exit code 2 SHALL NOT name `probe`, and the fast-failure paragraph SHALL NOT exempt a later run from it. The verification table SHALL have exactly one row for this, stating the measurement of 2026-12-17 (macOS 27.4, Dropbox 284.3.5251: `domain_state=startup_failed`, `sqlite_locked`, and `alive` after `fileproviderd` was restarted), that the stop itself has not been run and only the skill's text is tested, and that Finder under `startup_failed` and downloads under the other values are unverified.
+
+#### Scenario: the domain failed to start
+
+- **WHEN** the skill file is read
+- **THEN** Claude runs `probe` before it asks to download, and only a `domain_state` of `startup_failed` stops before any download is asked for
+
+##### Example: domain table rows
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the section `先看 Dropbox 的 domain` of Step 2
+- **THEN** it names `dropbox-fix.sh probe`, `封閉列舉`, `只有這三列`, `不看結束碼`, `只有這三個` and `其他時候不必量`; it has exactly three numbered moments, the first naming `download` and `download-via-terminal`, `在問之前量`, `在跑之前量` and `例如`, the second Finder and the third `stopped=fast_failures` and `不含 Terminal`; the Step 2 pointer names `要問下載`; its table has exactly three rows, the row starting `| \`alive\` |` and the row starting `| 其他：` name `繼續原本要做的那一步`, the row starting `| \`startup_failed\` |` names `停下`, `不問下載`, `不開 Terminal`, `Finder`, `dropbox-fix`, `Step 1`, `domain_startup_error`, `次數照算`, `不跑第三次` and `照原本那一種情況` and does not contain `不是這些檔案或下載方式的問題`, the paragraph before the numbered moments names `回報`, `這裡沒有量`, `預期` and `未驗證`, the section contains neither `換一種讀法也一樣` nor `實測過會讓讀取失敗`, and the row starting `| 其他：` names `no_process`, `absent`, `unknown`, `沒有印`, `不停下`, `dump_result` and `未驗證` and does not contain `互相矛盾`
+
+##### Example: a result with files still online-only looks at the domain first
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the row of the Terminal result table that starts `| 4 | \`exit_code\` 是 0 或 2` and the section on handing over to Finder
+- **THEN** the row names `probe`, `startup_failed`, `不跑第二次`, `Finder` and `不論結果有沒有` and does not contain `只當作`, and the section names `startup_failed`, `都不適用`, `未驗證`, `跑 \`probe\`` and `繼續交接`; the row of the `download` table that starts `| 2 | 還有檔案是僅線上` does not contain `probe`, the paragraph that starts `輸出有 \`stopped=fast_failures\`` does not contain `不必再跑`, the `download` table has exactly one such row and it names `online_only_file=`, and outside the section Step 2 and Step 3 name `〈先看 Dropbox 的 domain〉` exactly four times: once each in the Step 2 pointer, the fast-failure paragraph, the Terminal result row and the Finder section
+
+##### Example: the domain row of the verification table
+
+- **GIVEN** `plugin/skills/dropbox-use/SKILL.md`
+- **WHEN** a test reads the verification-table rows that contain `domain_state=startup_failed`
+- **THEN** there is exactly one, and it names `2026-12-17`, `27.4`, `sqlite_locked`, `alive`, `沒有實際跑過`, `Finder` and `未驗證`
