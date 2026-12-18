@@ -158,7 +158,7 @@ stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>:
 
 輸出有 `stopped=fast_failures` 時，表示連續三個檔案的讀取都很快就失敗（約三秒內）、檔案仍是僅線上：讀取被拒絕，不是逾時，原因沒有判定；不要再重跑 `download`。先照 Step 2〈先看 Dropbox 的 domain〉跑 `probe`（第 3 個時刻）：是 `startup_failed` 就照那張表停下，不往下。是那張表的另外兩列時，再跑 `local-status` 看 `materialize_policy`，是 `off` 或 `default` 就照 Step 2 改用 `download-via-terminal`；是 `on` 或 `unknown` 時，請使用者看 Dropbox 本身：選單列的 Dropbox 圖示有沒有錯誤、同步是不是暫停了、是不是要重新登入，必要時結束 Dropbox 再打開（只說明步驟，由使用者自己做）。這個情況在 `on` 的程序上還沒有實測（#6）。
 
-輸出有 `stopped=timeouts` 時，表示連續三個檔案讀取逾時就停了。最常見的原因是這台 Mac 沒有網路；網路正常時，也可能是有一個很大的檔正在下載，接下來的幾個檔都等太久。請使用者確認網路後再跑一次。每個檔案的讀取，在區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加時停；網路正常但檔案很大時，可以設大一點再跑。
+輸出有 `stopped=timeouts` 時，表示連續三個檔案讀取逾時就停了。最常見的原因是這台 Mac 沒有網路；網路正常時，也可能是有一個很大的檔正在下載，接下來的幾個檔都等太久。請使用者確認網路後再跑一次。每個檔案的讀取，在區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加時停，最久 `DROPBOX_FIX_READ_MAX` 秒（預設 3600）；網路正常但檔案很大時，可以把其中一個設大一點再跑，但要先問使用者：第一次的同意不包含這一次。
 
 輸出沒有 `stopped=` 行、仍有檔案是僅線上時（例如只有一個大檔，它的讀取被停掉之後沒有下一輪），把清單與 `still_online_only_allocated_bytes`（這些檔已經在這台 Mac 上佔的空間；是不是等於已下載的量沒有量過）告訴使用者。要把 `DROPBOX_FIX_READ_WAIT` 或 `DROPBOX_FIX_READ_MAX` 設大一點再跑一次 `download`，先問使用者：第一次的同意不包含這一次。
 
@@ -233,7 +233,7 @@ dropbox-fix.sh terminal-result RUN_ID 120
 還沒跑完就再呼叫一次，有兩個上限。這兩個上限限的是 Claude 在對話裡等多久，不是下載本身：停止等待之後，Terminal 那邊照樣會跑完，之後隨時可以用同一個 run id 再呼叫 `terminal-result` 讀結果。
 
 - `started=no`：最多等 2 分鐘（呼叫一次 `terminal-result RUN_ID 120`）。仍是 `started=no`，就跑 `terminal-cancel RUN_ID`：印 `cancelled=yes` 才是〈交給使用者在 Finder 下載〉第 2 種；印 `cancelled=no`、`started=yes` 表示剛好開始了，回到下一點繼續等；其他結束碼照上面 `terminal-cancel` 的表。
-- `started=yes`、`finished=no`，而且沒有 `interrupted=yes`（有的話照下一點，不繼續等）：最多等「僅線上檔數 × (300 + 180) 秒，再加 5 分鐘」。超過就停止等待，告訴使用者 Terminal 那個視窗還沒跑完、run id 是什麼，請他之後再叫 Claude 讀結果；這時不建議同時在 Finder 下載同一批檔，Claude 也不自己開始 Finder 那一步。
+- `started=yes`、`finished=no`，而且沒有 `interrupted=yes`（有的話照下一點，不繼續等）：最多等「僅線上檔數 × (300 + 180) 秒，再加 5 分鐘」（300 是讀取沒有進度時的上限；0.10.3 起讀取一直有進度時，一個檔最久可以讀約 3600 秒，這時等待會比下載先結束，照這一點處理即可）。超過就停止等待，告訴使用者 Terminal 那個視窗還沒跑完、run id 是什麼，請他之後再叫 Claude 讀結果；這時不建議同時在 Finder 下載同一批檔，Claude 也不自己開始 Finder 那一步。
 - `interrupted=yes`：視窗裡的程式在跑完之前就不在了（例如視窗被關掉）；它啟動的讀取可能還在收尾，狀態不明；鎖會在那些讀取結束時由系統釋放。不自己重跑、不建議另開下載；跑 `local-status`，照 Step 2 的規則先看有沒有 `scan_errors=`（有就照那一點停下，不把 `online_only=0` 當成都下載完了），再把結果給使用者看，由他決定。
 
 跑完之後照下表處理。由上往下找第一個符合的列，這張表是封閉列舉，不得依性質相似類推：
@@ -290,7 +290,8 @@ dropbox-fix.sh terminal-result RUN_ID 120
 | `local-status` 在真的 Dropbox 資料夾上，分得出本機與僅線上 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔設為僅供線上存取後量到 `online_only=5`（當時還沒有 `materialize_policy` 這一行） |
 | `download` 在真的 Dropbox 資料夾上跑 | 已實測一次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔、200 MB，712 秒，結束碼 0；大檔第一輪 300 秒被停、第二輪 1 秒讀完；沒有留下讀取程序。當時還沒有 `materialize_policy`，那個程序的 policy 沒量 |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：`stopped after 300s`，之後沒有殘留的讀取程序 |
-| 讀取期間，僅線上檔在本機佔的區塊數（`st_blocks`）會逐步增加，所以 `download` 能看出讀取有沒有進度；`st_blocks` × 512 等於已下載的量 | 未驗證（#57）。2026-12-18（macOS 27.4、Dropbox 284.3.5251）只在沒有讀取時量過一個 391 MB 的僅線上檔：早上約 88 MiB，14:09 約 216 MiB，之後 20 秒沒有變；那個檔同時帶 `compressed` flag。區塊數不增加時，讀取和以前一樣在 `DROPBOX_FIX_READ_WAIT` 秒停；有進度就延長與 `DROPBOX_FIX_READ_MAX` 只在替身測試裡驗過 |
+| 讀取期間，僅線上檔在本機佔的區塊數（`st_blocks`）會逐步增加，所以 `download` 能看出讀取有沒有進度；`st_blocks` × 512 等於已下載的量 | 未驗證（#57）。2026-12-18（macOS 27.4、Dropbox 284.3.5251）只在沒有讀取時量過一個 391 MB 的僅線上檔：早上約 88 MiB，14:09 約 216 MiB，之後 20 秒沒有變；那個檔同時帶 `compressed` flag。區塊數不增加時，讀取和以前一樣在 `DROPBOX_FIX_READ_WAIT` 秒停；有進度就延長、`DROPBOX_FIX_READ_MAX` 與以時鐘計的上限只在替身測試裡驗過 |
+| `local-status` 的 `online_only_allocated_bytes`（區塊數 × 512）與 `stat` 一致 | 已實測一次（macOS 27.4、Dropbox 284.3.5251，2026-12-18）：一個下載到一半的 391 MB 僅線上檔印出 `online_only_allocated_bytes=226492416`，同一時間 `stat -f %b` 是 442,368（× 512 相同）。這只說明欄位算得對，不說明讀取期間區塊數會增加 |
 | Dropbox 的 domain 啟動失敗時先停下（Step 2〈先看 Dropbox 的 domain〉） | `probe` 量到 `domain_state=startup_failed`、`domain_startup_error=sqlite_locked` 實測一次（macOS 27.4、Dropbox 284.3.5251，2026-12-17，系統更新並重開機之後）；同一時間另一個 session 回報經 Terminal 讀兩個檔都在約 1 秒內失敗（不是這裡量的）；之後用 `dropbox-fix` 重啟 `fileproviderd`，`domain_state` 回到 `alive`（重啟後有沒有下載成功，沒有量）。照那張表停下並轉到 `dropbox-fix` 的流程沒有實際跑過，只有測試檢查 skill 的文字。`startup_failed` 時在 Finder 選「設為離線存取」能不能下載、錯誤不是 `sqlite_locked` 的 `startup_failed`、其他值（`no_process`、`absent`、`unknown`）之下下載會不會失敗，未驗證 |
 | 離線時 `download` 停得下來（`stopped=timeouts`） | 未驗證（只在替身測試裡驗過） |
 | Finder 右鍵選單裡 Dropbox 的「設為離線存取」與「設為僅供線上存取」 | 選單文字已核對（macOS 27.3、Dropbox 280.3.5020，繁體中文介面，2026-11-14）；英文介面的文字未核對 |

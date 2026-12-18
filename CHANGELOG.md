@@ -2,9 +2,9 @@
 
 ## 0.10.3 — 2026-12-18
 
-`download` 對正在下載的大檔不再固定在 300 秒停下，也看得出一個檔已經有多少在本機（#56）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔；Terminal 那條路的 runner 只傳 `DROPBOX_FIX_RUN_DIR` 與 `DROPBOX_FIX_PAUSE`，所以那條路用下面的預設值。
+`download` 對正在下載的大檔不再固定在 300 秒停下，也看得出一個檔已經有多少在本機（#56）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔。Terminal 那條路的 runner 在 Terminal 新開的 shell 裡跑，繼承那個 shell 的環境，另外設 `DROPBOX_FIX_RUN_DIR`、`DROPBOX_FIX_PAUSE`、`DROPBOX_FIX_TOOL`；Claude 這邊設的環境變數傳不過去，所以那條路通常用下面的預設值。
 
-- 讀取期間，`download` 每秒讀一次檔案在本機佔的區塊數（`stat -f %b`，只讀 metadata）。區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加，或從開始讀已過新的 `DROPBOX_FIX_READ_MAX` 秒（預設 3600），就停掉這次讀取；停法（TERM、有上限地等、再 KILL）不變。`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字時是用法錯誤（結束碼 64）；小於 `DROPBOX_FIX_READ_WAIT` 時以 `DROPBOX_FIX_READ_WAIT` 為準。
+- 讀取期間，`download` 每秒讀一次檔案在本機佔的區塊數（`stat -f %b`，只讀 metadata）。區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加，或從開始讀已過新的 `DROPBOX_FIX_READ_MAX` 秒（預設 3600），就停掉這次讀取；停法（TERM、有上限地等、再 KILL）不變。兩個時間除了數每秒一次的輪詢，也看 shell 的時鐘（`SECONDS`）：每次輪詢都跑一次 `stat`，`stat` 變慢時上限不會跟著拉長（約多一秒加一次 `stat`）。`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字時是用法錯誤（結束碼 64）；小於 `DROPBOX_FIX_READ_WAIT` 時以 `DROPBOX_FIX_READ_WAIT` 為準。
 - 被停掉的讀取，stderr 那一行寫出是哪個上限停的（`with no growth for <秒>s` 或 `at the upper limit`），以及 `<位元組> of <大小> bytes allocated on this Mac`。
 - `local-status` 在 `online_only_bytes=` 之後多印 `online_only_allocated_bytes=`；`download` 結束時仍有僅線上的檔，在 `still_online_only=` 之後多印 `still_online_only_allocated_bytes=`。兩者都是區塊數 × 512。
 - `dropbox-use` Step 3：結果沒有 `stopped=`、仍有檔案僅線上時，把已在本機佔的空間告訴使用者；要把上限設大再跑一次之前先問（第一次的同意不包含這一次）。這是無人值守的診斷先取的保守做法（#56 的 Choice Default Record），維護者可以改。
