@@ -93,11 +93,6 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 - **WHEN** a read does not finish within `DROPBOX_FIX_READ_WAIT` seconds and the file's allocated blocks do not grow
 - **THEN** that read is stopped and the remaining files are still processed
 
-#### Scenario: a read makes progress
-
-- **WHEN** a read has not finished after `DROPBOX_FIX_READ_WAIT` seconds but the file's allocated blocks keep growing
-- **THEN** the read goes on until it finishes, until the blocks stop growing for `DROPBOX_FIX_READ_WAIT` seconds, or until `DROPBOX_FIX_READ_MAX` seconds have passed since it started
-
 ##### Example: hanging read stopped after two seconds
 
 - **GIVEN** `DROPBOX_FIX_READ_WAIT=2`, `hang.pdf` whose read never returns, and `a.pdf` that becomes local when read
@@ -109,6 +104,23 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 - **GIVEN** `DROPBOX_FIX_READ_WAIT=2` and `hang.pdf` (2000 bytes) whose read never returns and which has 3 allocated blocks that do not change
 - **WHEN** `dropbox-fix.sh download <folder>` runs
 - **THEN** stderr has the line `  stopped after 2s with no growth for 2s (1536 of 2000 bytes allocated on this Mac)` and the exit code is 2
+
+##### Example: an upper limit that is not whole seconds is a usage error
+
+- **GIVEN** a Dropbox folder with `a.pdf` online-only and `DROPBOX_FIX_READ_MAX=10m`
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** the exit code is 64, stderr has the usage text, and no file is read
+
+##### Example: a signal while a read is being started
+
+- **GIVEN** a Dropbox folder with `a.pdf` online-only, a policy of `on`, a `dd` stub that records its pid and sleeps, and a `BASH_ENV` file whose DEBUG trap sends SIGTERM to `download` right before the line that records the read's process id, once the stub is running
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** the trap sent the signal, the exit code is 143, it ends within 8 seconds, no summary is printed, and no `dd` stub is still running
+
+#### Scenario: a read makes progress
+
+- **WHEN** a read has not finished after `DROPBOX_FIX_READ_WAIT` seconds but the file's allocated blocks keep growing
+- **THEN** the read goes on until it finishes, until the blocks stop growing for `DROPBOX_FIX_READ_WAIT` seconds, or until `DROPBOX_FIX_READ_MAX` seconds have passed since it started
 
 ##### Example: a growing file is read past DROPBOX_FIX_READ_WAIT
 
@@ -127,15 +139,3 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 - **GIVEN** `DROPBOX_FIX_READ_WAIT=3`, `DROPBOX_FIX_READ_MAX=1`, and `grow.pdf` whose read never returns and whose allocated blocks grow by one at every `stat`
 - **WHEN** `dropbox-fix.sh download <folder>` runs
 - **THEN** the read of `grow.pdf` is stopped at the upper limit after three seconds or more, not after one, and the exit code is 2
-
-##### Example: an upper limit that is not whole seconds is a usage error
-
-- **GIVEN** a Dropbox folder with `a.pdf` online-only and `DROPBOX_FIX_READ_MAX=10m`
-- **WHEN** `dropbox-fix.sh download <folder>` runs
-- **THEN** the exit code is 64, stderr has the usage text, and no file is read
-
-##### Example: a signal while a read is being started
-
-- **GIVEN** a Dropbox folder with `a.pdf` online-only, a policy of `on`, a `dd` stub that records its pid and sleeps, and a `BASH_ENV` file whose DEBUG trap sends SIGTERM to `download` right before the line that records the read's process id, once the stub is running
-- **WHEN** `dropbox-fix.sh download <folder>` runs
-- **THEN** the trap sent the signal, the exit code is 143, it ends within 8 seconds, no summary is printed, and no `dd` stub is still running
