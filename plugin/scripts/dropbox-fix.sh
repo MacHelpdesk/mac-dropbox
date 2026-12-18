@@ -598,8 +598,8 @@ stop_read() {
 # Reads one file in the background so that File Provider downloads it. Once a second it
 # reads the file's allocated blocks; it stops the read when READ_WAIT seconds have passed
 # since the later of the start and the last time the blocks grew (READ_STOPPED_BY=no_growth),
-# or when READ_MAX seconds have passed since the start (READ_STOPPED_BY=limit), and sets
-# READ_TOOK to the seconds it ran. Blocks that cannot be read count as no growth, so such a
+# or when READ_MAX seconds have passed since the start (READ_STOPPED_BY=limit), whichever came
+# first on the clock when both have passed by one check, and sets READ_TOOK to the seconds it ran. Blocks that cannot be read count as no growth, so such a
 # read stops after READ_WAIT seconds. Both times are counted in polls and also on the shell's
 # clock (SECONDS): each poll runs a stat, and a slow stat must not stretch a limit. The clock
 # stops a read once it has passed a limit; with a fast stat the poll count gets there first.
@@ -607,7 +607,7 @@ stop_read() {
 # could not be stopped. dd's standard output and error go to /dev/null, so a read left behind
 # holds no pipe of the caller. Must be called directly, not in $(...): it sets READ_PID.
 read_one() { # file
-  local waited=0 status since=0 last now t0 grew_at elapsed
+  local waited=0 status since=0 last now t0 grew_at elapsed no_growth at_limit
   READ_STOPPED_BY=""
   READ_TOOK=0
   last="$(blocks_of "$1")"
@@ -619,9 +619,23 @@ read_one() { # file
   grew_at=$t0
   while kill -0 "$READ_PID" 2>/dev/null; do
     elapsed=$((SECONDS - t0))
-    if [ $((waited - since)) -ge "$READ_WAIT" ] || [ $((SECONDS - grew_at)) -gt "$READ_WAIT" ]; then
+    no_growth=no
+    at_limit=no
+    if [ $((waited - since)) -ge "$READ_WAIT" ] || [ $((SECONDS - grew_at)) -gt "$READ_WAIT" ]; then no_growth=yes; fi
+    if [ "$waited" -ge "$READ_MAX" ] || [ "$elapsed" -gt "$READ_MAX" ]; then at_limit=yes; fi
+    if [ "$no_growth" = yes ] && [ "$at_limit" = yes ]; then
+      # Both have passed by this check, which a slow stat can cause: count the one that came
+      # first on the clock. The wait ends READ_WAIT seconds after the last growth, the upper
+      # limit READ_MAX seconds after the start, and the same second counts as no growth. Only
+      # plain digits go into $(( )): READ_WAIT is not validated (#60).
       READ_STOPPED_BY=no_growth
-    elif [ "$waited" -ge "$READ_MAX" ] || [ "$elapsed" -gt "$READ_MAX" ]; then
+      case "$READ_WAIT$READ_MAX" in
+        *[!0-9]*) ;;
+        *) if [ $((grew_at - t0 + 10#$READ_WAIT)) -gt $((10#$READ_MAX)) ]; then READ_STOPPED_BY=limit; fi ;;
+      esac
+    elif [ "$no_growth" = yes ]; then
+      READ_STOPPED_BY=no_growth
+    elif [ "$at_limit" = yes ]; then
       READ_STOPPED_BY=limit
     fi
     if [ -n "$READ_STOPPED_BY" ]; then
