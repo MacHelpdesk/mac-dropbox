@@ -457,8 +457,8 @@ assert_has "allocated bytes: the row says it was measured once" "已實測一次
 # spec-example: dropbox-use-skill / the Terminal waiting rule names the longest read
 waitline="$(grep '^- `started=yes`、`finished=no`' "$SKILL")"
 assert_eq "terminal wait: exactly one line" 1 "$(printf '%s\n' "$waitline" | grep -c .)"
-for k in "300 + 180" "3600" "可能會比下載先結束" "改不了"; do assert_has "terminal wait: the line names $k" "$k" "$waitline"; done
-for k in "DROPBOX_FIX_READ_WAIT" "DROPBOX_FIX_READ_MAX"; do assert_lacks "terminal wait: the line does not name $k" "$k" "$waitline"; done
+for k in "300 + 180" "3600" "可能會比下載先結束" "通常" "改不了" "shell 設定檔"; do assert_has "terminal wait: the line names $k" "$k" "$waitline"; done
+for k in "一律" "DROPBOX_FIX_READ_WAIT" "DROPBOX_FIX_READ_MAX"; do assert_lacks "terminal wait: the line does not name $k" "$k" "$waitline"; done
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

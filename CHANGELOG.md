@@ -1,15 +1,25 @@
 # Changelog
 
+## 0.10.4 — 2026-12-18
+
+#56 第 2 輪 verify 留下的九項（#64）。只有第一項改變行為，其餘是測試與文件。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔。
+
+- `download` 的讀取在一秒的停頓裡結束時，不再多讀一次 `%b`：`sleep 1` 之後先看讀取還在不在，已結束就不取樣。之前會多跑一次 `stat`，`stat` 卡住時（#59）連已經結束的讀取也跟著等。
+- `dropbox-use` 的 Terminal 等待規則：那條路「通常」用預設的上限，不是「一律」。Claude 設的環境變數傳不到 Terminal 新開的視窗，Claude 改不了；使用者在自己的 shell 設定檔設了這兩個上限時，用的是那裡的值（runner 繼承 Terminal 那個 shell 的環境）。
+- 更正 0.10.3 的一句：睡眠同時跨過 `DROPBOX_FIX_READ_MAX` 時，停止行寫兩個上限之中先到期的那一個，不一定是 no growth。
+- README 與 `dropbox-use` 的驗證表：量到的那個檔寫成「仍帶 dataless、已有配置區塊」，不寫「下載到一半」（沒有量過）；約 88 MiB 是早上第二次執行被中斷之後量的。
+- 測試：替身的成長與慢的 `stat` 只在那個檔的讀取開始之後才算，讀取前的 `%b`（`scan` 的、讀取前的第一次）不算成長，測試不再依賴腳本讀了幾次 `%b`（#62 拿掉 `scan` 那次之後也一樣）。「兩個上限誰先到期」的三個 Example（上限先到、no growth 先到、同一秒）改用假造的時鐘（`BASH_ENV` 加 DEBUG trap 設 `SECONDS`），結果每次都一樣。停不下來的讀取補上限的形式，兩種形式的秒數都與 `DROPBOX_FIX_READ_WAIT`、`DROPBOX_FIX_READ_MAX` 不重疊；`DROPBOX_FIX_READ_MAX=08` 改成證明上限讀成 8 秒；補 `DROPBOX_FIX_READ_MAX=0` 與 `%b` 不是整數時兩個總和是 0 的 Example；秒數改成抽出數字比大小。每個改過或新增的測試都對它該抓到的突變跑過一次，都會失敗。
+
 ## 0.10.3 — 2026-12-18
 
 讀取期間檔案的區塊數有增加時，`download` 不再固定在 300 秒停下；輸出也看得出一個僅線上的檔已經在本機佔了多少空間（#56）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔。Terminal 那條路的 runner 在 Terminal 新開的 shell 裡跑，繼承那個 shell 的環境，另外設 `DROPBOX_FIX_RUN_DIR`、`DROPBOX_FIX_PAUSE`、`DROPBOX_FIX_TOOL`；Claude 這邊設的環境變數傳不過去，所以那條路通常用下面的預設值。
 
-- 讀取期間，`download` 每秒讀一次檔案在本機佔的區塊數（`stat -f %b`，只讀 metadata）。區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加，或從開始讀已過新的 `DROPBOX_FIX_READ_MAX` 秒（預設 3600），就停掉這次讀取；停法（TERM、有上限地等、再 KILL）不變。兩個時間除了數每秒一次的輪詢，也看 shell 的時鐘（`SECONDS`）：每次輪詢都跑一次 `stat`，`stat` 變慢時上限不會跟著拉長（約多一秒加一次 `stat`）。這不是精確的截止：檢查在兩次 `stat` 之間做，`stat` 不返回時兩個檢查都不會執行（#59）；回報的秒數是讀取本身跑的時間，不含停下讀取花的時間。時鐘也算進 Mac 睡眠的時間：睡眠超過 `DROPBOX_FIX_READ_WAIT` 秒、醒來後第一次取樣沒看到成長，讀取就以 no growth 停下，睡眠的時間也算進 `DROPBOX_FIX_READ_MAX`（從程式推得，沒有實測；#61）。`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字（空值也算）時是用法錯誤（結束碼 64），前導零讀成十進位；小於 `DROPBOX_FIX_READ_WAIT` 時以 `DROPBOX_FIX_READ_WAIT` 為準。
+- 讀取期間，`download` 每秒讀一次檔案在本機佔的區塊數（`stat -f %b`，只讀 metadata）。區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加，或從開始讀已過新的 `DROPBOX_FIX_READ_MAX` 秒（預設 3600），就停掉這次讀取；停法（TERM、有上限地等、再 KILL）不變。兩個時間除了數每秒一次的輪詢，也看 shell 的時鐘（`SECONDS`）：每次輪詢都跑一次 `stat`，`stat` 變慢時上限不會跟著拉長（約多一秒加一次 `stat`）。這不是精確的截止：檢查在兩次 `stat` 之間做，`stat` 不返回時兩個檢查都不會執行（#59）；回報的秒數是讀取本身跑的時間，不含停下讀取花的時間。時鐘也算進 Mac 睡眠的時間：睡眠超過 `DROPBOX_FIX_READ_WAIT` 秒、醒來後第一次取樣沒看到成長，讀取就停下，睡眠的時間也算進 `DROPBOX_FIX_READ_MAX`；睡眠同時跨過 `DROPBOX_FIX_READ_MAX` 時，停止行寫兩個之中先到期的那一個，可能是 `at the upper limit`（從程式推得，沒有實測；#61）。`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字（空值也算）時是用法錯誤（結束碼 64），前導零讀成十進位；小於 `DROPBOX_FIX_READ_WAIT` 時以 `DROPBOX_FIX_READ_WAIT` 為準。
 - 被停掉的讀取，stderr 那一行寫出是哪個上限停的（`with no growth for <秒>s` 或 `at the upper limit`），以及 `<位元組> of <大小> bytes allocated on this Mac`。兩個條件在同一次檢查都成立時（`stat` 很慢時會發生），寫在時鐘上先到期的那一個，同一秒算沒有成長。停不下來的讀取，那一行是 `could not be stopped after <秒>s` 加上同樣的上限說明。
 - `local-status` 在 `online_only_bytes=` 之後多印 `online_only_allocated_bytes=`；`download` 結束時仍有僅線上的檔，在 `still_online_only=` 之後多印 `still_online_only_allocated_bytes=`。兩者都是區塊數 × 512；大於 0 只表示至少一個仍是僅線上的檔已經在本機佔了空間。
 - `dropbox-use` Step 3：結果沒有 `stopped=`、仍有檔案僅線上時，把已在本機佔的空間告訴使用者；要把上限設大再跑一次之前先問（第一次的同意不包含這一次）。這是無人值守的診斷先取的保守做法（#56 的 Choice Default Record），維護者可以改。
 - 之前的行為：每次讀取固定在 `DROPBOX_FIX_READ_WAIT` 秒停，不看有沒有進度；輸出只用 dataless flag 計數，下載到一半的檔與完全沒下載的檔看起來一樣。2026-12-18 一個 391 MB 的僅線上檔讀到 300 秒被停、輸出 `downloaded=0`，事後量到本機已有約四分之一。
-- 未驗證（#57）：讀取期間區塊數會不會逐步增加，以及區塊數 × 512 是不是等於已下載的量。2026-12-18 只在沒有讀取時量過那個檔：早上約 88 MiB，14:09 約 216 MiB，之後 20 秒沒有變；那個檔同時帶 `compressed` flag。區塊數不增加時，讀取和以前一樣在 `DROPBOX_FIX_READ_WAIT` 秒停。像這次只有一個檔時，讀到一半停下的檔同一次執行不會再讀（同一輪有別的檔變成本機的，就會再跑一輪），追蹤在 #58。
+- 未驗證（#57）：讀取期間區塊數會不會逐步增加，以及區塊數 × 512 是不是等於已下載的量。2026-12-18 只在沒有讀取時量過那個檔：早上第二次執行被中斷之後約 88 MiB，14:09 約 216 MiB，之後 20 秒沒有變；那個檔同時帶 `compressed` flag。區塊數不增加時，讀取和以前一樣在 `DROPBOX_FIX_READ_WAIT` 秒停。像這次只有一個檔時，讀到一半停下的檔同一次執行不會再讀（同一輪有別的檔變成本機的，就會再跑一輪），追蹤在 #58。
 - 測試（verify 第 1 輪）：補上停不下來的讀取（用 `BASH_ENV` 讓 TERM 與 KILL 都停不掉）、`stat` 很慢而且沒有成長、兩個上限同時過了、`%b` 不是整數、`DROPBOX_FIX_READ_MAX` 的前導零與空值；「先成長、後停滯」改成檢查停止行的秒數，讀取上限的測試改成檢查秒數範圍，部分下載的測試比對完整的 stdout。
 
 ## 0.10.2 — 2026-12-17
