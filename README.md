@@ -4,7 +4,7 @@ Dropbox 在 Mac 上卡住不同步時，量測 Dropbox 與 macOS File Provider �
 
 與 [`mac-printer-setup`](https://github.com/MacHelpdesk/mac-printer-setup)、[`mac-network-test`](https://github.com/MacHelpdesk/mac-network-test) 同一個系列：先量測，再判讀，最後才動手。
 
-> **狀態：v0.10.2。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，其中一筆在 Dropbox 281.3.5375 上又發生一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少；0.4.0 讓它們也認出提到 Dropbox 的訊息、讀取指令與捷徑，這部分只在測試裡驗過。0.6.0 起 `download` 遇到 `default` 也不讀。0.5.0 讓 `local-status` 量出這個程序能不能下載檔案（`materialize_policy`）：從 Claude Code 開出的 shell 量到 `off`，這時 `download` 不讀檔。0.9.0 起這時改由 Claude 經 Terminal.app 跑下載（`download-via-terminal`），先問你；同樣的做法在 Terminal 視窗裡用手寫的流程試過兩次，第二次一次一個檔、檔與檔之間停 180 秒，剩下的五個檔都下載完；bash 版的這個子命令 2026-12-06 在真的 Terminal 與 Dropbox 上跑過一次，0.10.0 改由 Swift 小工具 `dropbox-run` 做檢查、鎖與計時，2026-12-16 在真的 Terminal 與 Dropbox 上下載成功兩次，其中一次用的是已發佈的工具。只有在封閉的五種情況下才請你在 Finder 下載。0.8.2 起 hook 不再擋任何指令，只附提醒（工作目錄、Bash、Read）；提醒送到模型在 Claude Code 2.1.337 實跑三次，0.10.0 改過的提醒文字還沒重跑。0.10.2 起 `dropbox-use` 在三個時刻先跑 `probe`（每次下載之前：要先問的在問之前、沿用同意的在跑之前；交給 Finder 之前；`download` 連續快速失敗之後），Dropbox 的 domain 啟動失敗（`startup_failed`）就停下並轉到 `dropbox-fix`，不再換下載方式重試；這個狀態實際量到一次，停下的流程沒有實際跑過。見〈驗證到哪裡〉。
+> **狀態：v0.10.3。** 不同步的知識庫裡，兩筆條目在 macOS 27.3、Dropbox 280.3.5012 上實際發生並處理過，其中一筆在 Dropbox 281.3.5375 上又發生一次；其餘來自更早的事故紀錄或沒有實測，每一筆都標了狀態。檢查與下載僅線上檔案的部分，在 macOS 27.3、Dropbox 280.3.5020 的測試資料夾實測過一次；離線時的行為還沒實測。0.3.0 加上兩個 hook，在 Claude Code 2.1.327 上各實跑過，次數很少；0.4.0 讓它們也認出提到 Dropbox 的訊息、讀取指令與捷徑，這部分只在測試裡驗過。0.6.0 起 `download` 遇到 `default` 也不讀。0.5.0 讓 `local-status` 量出這個程序能不能下載檔案（`materialize_policy`）：從 Claude Code 開出的 shell 量到 `off`，這時 `download` 不讀檔。0.9.0 起這時改由 Claude 經 Terminal.app 跑下載（`download-via-terminal`），先問你；同樣的做法在 Terminal 視窗裡用手寫的流程試過兩次，第二次一次一個檔、檔與檔之間停 180 秒，剩下的五個檔都下載完；bash 版的這個子命令 2026-12-06 在真的 Terminal 與 Dropbox 上跑過一次，0.10.0 改由 Swift 小工具 `dropbox-run` 做檢查、鎖與計時，2026-12-16 在真的 Terminal 與 Dropbox 上下載成功兩次，其中一次用的是已發佈的工具。只有在封閉的五種情況下才請你在 Finder 下載。0.8.2 起 hook 不再擋任何指令，只附提醒（工作目錄、Bash、Read）；提醒送到模型在 Claude Code 2.1.337 實跑三次，0.10.0 改過的提醒文字還沒重跑。0.10.2 起 `dropbox-use` 在三個時刻先跑 `probe`（每次下載之前：要先問的在問之前、沿用同意的在跑之前；交給 Finder 之前；`download` 連續快速失敗之後），Dropbox 的 domain 啟動失敗（`startup_failed`）就停下並轉到 `dropbox-fix`，不再換下載方式重試；這個狀態實際量到一次，停下的流程沒有實際跑過。見〈驗證到哪裡〉。
 
 ## 它解決什麼
 
@@ -89,9 +89,12 @@ plugin/scripts/dropbox-fix.sh download-via-terminal <路徑>   # 在 Terminal.ap
 files=5
 online_only=5
 online_only_bytes=209715307
+online_only_allocated_bytes=0
 free_bytes=31457280000
 materialize_policy=default
 ```
+
+`online_only_allocated_bytes`（0.10.3 起）是這些僅線上的檔已經在這台 Mac 上佔的空間（區塊數 × 512），大於 0 表示有檔案下載到一半。它是不是等於已下載的量，沒有量過（見〈驗證到哪裡〉）。
 
 `materialize_policy` 是發出量測的程序讀僅線上的檔時會不會讓 Dropbox 下載：`off` 不會，讀取立刻回 `Resource deadlock avoided`（已實測）；`on` 依 `man getiopolicy_np` 讓這個程序能 materialize dataless 檔，在 Terminal.app 視窗裡用手寫流程下載完過一次（見〈驗證到哪裡〉）；`default` 依 `man getiopolicy_np` 等同系統預設的 `off`；`unknown` 是量不到。這個值會從上層程序繼承，系統預設是 `off`。2026-12-02 在 macOS 27.3 上，Terminal.app 新開的視窗量到 `on`；2026-12-05 用 `osascript` 叫 Terminal 開的視窗也是 `on`，Claude Code 開的 tmux 裡是 `off`。2026-12-01 在 macOS 27.3 上，Claude Code 的 Bash 工具與 launchd 起的一般程序量到的都是 `off`；哪些程序會是 `on`，沒有量到。
 
@@ -145,9 +148,9 @@ total_indexable=1283295
 
 - `materialize_policy` 是 `off` 或 `default` 時一個檔都不讀，印出 `materialize_policy=<值>`，結束碼 5：`off` 的程序讀了只會失敗（已實測），`default` 跟隨系統預設 `off`。
 - 剩餘空間小於要下載的總量時，一個檔都不讀，結束碼 4。
-- 每個檔讀 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒讀完就停掉這次讀取。實測一次：200 MB 的檔第一輪被停掉之後，第二輪 1 秒就讀完。
+- 讀取期間每秒看一次檔案在本機佔的區塊數（只讀 metadata）：連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加，或從開始讀已過 `DROPBOX_FIX_READ_MAX` 秒（預設 3600，0.10.3 起），就停掉這次讀取；被停掉的那一行進度寫出是哪個上限，以及那個檔已在本機佔了多少。讀取期間區塊數會不會增加沒有量過；不增加時就和 0.10.2 以前一樣，`DROPBOX_FIX_READ_WAIT` 秒停。實測一次（0.10.2 以前）：200 MB 的檔第一輪被停掉之後，第二輪 1 秒就讀完。`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字時是用法錯誤（結束碼 64）。
 - 上一輪有檔案下載成功才跑下一輪，最多三輪；連續三個檔逾時就停（`stopped=timeouts`），這通常是沒有網路。
-- 結束時還是僅線上的檔逐一列成 `online_only_file=`，結束碼 2；stderr 每讀一個檔印一行進度。
+- 結束時還是僅線上的檔逐一列成 `online_only_file=`，在它們之前印 `still_online_only_allocated_bytes=`（這些檔已在本機佔的空間，0.10.3 起），結束碼 2；stderr 每讀一個檔印一行進度。
 - 路徑底下有子資料夾列不出來、列檔或排序失敗、或有檔案的 flags 讀不到時，一個檔都不讀，結束碼 7（0.9.0 起；`local-status` 這時多印 `scan_errors=`）。
 - 一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（預設 0，`dropbox-use` 一律帶 180）。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對；變了就不再讀，印 `stopped=fileproviderd_restarted`，結束碼 2（0.9.0 起；2026-12-05 連續讀檔時 `fileproviderd` 自己結束過一次，#34）。開始時讀不到 pid 就不比對。某個讀取停不下來也不再讀，印 `stopped=read_not_stopped`，結束碼 2。這兩個停止原因優先於 `stopped=timeouts` 與 `stopped=fast_failures`。
 - 下載途中檔案清單或結果寫不進去、讀不完整時，不印摘要，結束碼 1（結果不明，要再跑 `local-status`）。
@@ -234,6 +237,7 @@ plugin/scripts/dropbox-fix.sh validate
 | `local-status`、`download`、`download-via-terminal`、`terminal-result`、`terminal-cancel`、`install-tool` 的輸出、結束碼、空間檢查、逾時、重試、停頓與停止規則（含 `fileproviderd` 重啟就停、讀取還活著時鎖不放）；`dropbox-run` 的 ACL、權限與計時紀錄；`dropbox-use` 的表 | 只在測試裡用替身指令驗過（`tests/test_local.sh` 965 項、`tests/test_skill_use.sh` 283 項、`swift test` 34 項）；測試不開真的 Terminal |
 | #36 verify 第 2 到 8 輪的修正（核對複本的位置與它的資料夾（去掉 ACL、由工具自己刪）、複本準備不了是結束碼 1、包裝直接變成工具（exec）、`terminal-result` 與 `terminal-cancel` 處理訊號、掃描被中斷或輸出過多時連子程序一起停、先看過才刪執行目錄而且結果檔最後刪、結果在執行目錄的鎖裡讀、`exit_code` 長度不限、工具自己設 umask、`osascript` 與 `shasum` 用完整路徑、`install-tool` 用 rename 並且可以被中斷、停頓中被中斷（INT、TERM，或關視窗的 HUP）是結束碼 1、`last-read` 是 FIFO 時移除、等執行目錄的鎖最多 10 秒而且可以被中斷、被中斷的 `terminal-cancel` 什麼都不改、只剩 runner 的 `claim`（沒有程序編號也沒有結果）的 run 不算進行中、留下來的複本資料夾一天後清掉、launcher 被中斷時照實說執行目錄有沒有移除、鎖剛好在訊號之後放開也算被中斷、視窗裡的程式寫不出程序編號時公布結束碼 8 或把 `claim` 拿掉、舊的複本資料夾只在工具通過核對之後清、路徑檢查的每一種訊息與下載的進度都只有一行（開了 `xpg_echo` 也一樣）、`terminal-result` 印結果時訊號立刻生效而執行目錄留著、runner 只收回自己建的檔、開不了輸出檔時把執行還原成可以取消、家目錄路徑含反斜線、驚嘆號或控制字元時不交給 Terminal、超過時間上限才拿到的鎖不算拿到） | 只在測試裡用替身驗過，沒有在真的 Terminal 與 Dropbox 上跑過。只有 `swift test` 的：取不到執行目錄的鎖就什麼都不做、查不到不當成不存在（含 `claim`）、腳本送不進 `osascript` 算失敗、拿到鎖時訊號已經在等、或已經超過時間上限，就不做鎖底下的事。用 bash 的 DEBUG trap 在腳本的那一行前面插入動作驗的，不是真的時序：包裝在啟動工具前收到訊號、安裝目的地在檢查之後才變成資料夾、安裝檔在檢查之後才變成 FIFO、背景的讀取（安裝檔的、直接 `download` 的）與 `curl` 的 pid 記下來之前收到訊號。「PATH 上的 `osascript` 不會被執行」與「複本的大小或 SHA-256 取不到是結束碼 1」是在禁止執行 `/usr/bin/osascript`、`/usr/bin/stat`、`/usr/bin/shasum` 的 sandbox 底下驗的。沒涵蓋：工具被強制結束（KILL），或 exec 之後、執行檔載入完成之前收到訊號時，`tool.XXXXXX` 留在安裝資料夾（超過一天後由下一次通過核對的執行清掉，這個清理有測；工具「第一行就擋住訊號」做不出確定的時序來測）；`terminal-result` 回報「還沒跑完」之前 run 才被另一個讀取移除、或 runner 才結束的時序（程式先確認 runner 不在，再到鎖內看一次結果）；「掃描的 leader 已結束」的測試證明的是訊號在等、leader 已結束還沒被收割時不留下子程序，它分不出是 launcher 的哪一個分支做的；包裝（bash）啟動時 INT 就被忽略的話，`install-tool` 與啟動工具之前的 INT 接不到，這是 bash 的限制；已經跑完的 run 的 `claim` 讀不到時回 1；launch 各個檢查點的訊號處理只測了「一開始就有訊號在等、鎖又被別人持有」一種；取不到執行目錄的鎖時 launch 印的訊息；視窗裡的程式剛公布結果就結束、`terminal-result` 剛好在兩次查看之間的情況；刪結果檔途中失敗。已知限制：下載途中磁碟滿了、視窗裡的程式寫不出 `exit_code` 時，執行目錄讀不到結果也取消不了，要手動刪；讀 stderr 的那一端在下載途中關了時，`download` 是 141；執行被丟下之後，它的程序編號剛好被另一個帳號的程序重用時，`terminal-result` 仍說還沒跑完，不說中斷 |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次：之後沒有殘留的讀取程序 |
+| 讀取期間，僅線上檔在本機佔的區塊數（`st_blocks`）會逐步增加，所以 `download` 能看出讀取有沒有進度；`st_blocks` × 512 等於已下載的量 | 未驗證（#57）。2026-12-18（macOS 27.4、Dropbox 284.3.5251）只在沒有讀取時量過一個 391 MB 的僅線上檔：早上約 88 MiB，14:09 約 216 MiB，之後 20 秒沒有變；那個檔同時帶 `compressed` flag。有進度就延長與 `DROPBOX_FIX_READ_MAX` 只在替身測試裡驗過 |
 | 沒有設為離線存取的資料夾，下載後會被系統回收成僅線上 | 觀察到一次（macOS 27.3、Dropbox 281.3.5375）：2026-11-14 全部下載的資料夾，2026-11-18 量到 148 個檔裡 143 個回到僅線上 |
 | 離線時 `download` 停得下來；「設為離線存取」之後檔案還會不會被回收 | 未驗證（追蹤在 #3） |
 | 讀取被拒絕時 `download` 連續三個快速失敗就停（`stopped=fast_failures`，實際約三秒內；原因沒有判定） | 只在測試裡驗過；`on` 的程序上沒有實測（#6） |

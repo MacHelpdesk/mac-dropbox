@@ -79,6 +79,7 @@ dropbox-fix.sh local-status PATH
 | `files` | PATH 底下的一般檔案數 |
 | `online_only` | 其中僅線上的檔案數（檔案帶 `dataless` flag；不看大小） |
 | `online_only_bytes` | 僅線上檔案的大小加總，也就是要下載的量 |
+| `online_only_allocated_bytes` | 僅線上檔案已經在這台 Mac 上佔的空間（區塊數 × 512）：大於 0 表示有檔案下載到一半。是不是等於已下載的量沒有量過，見〈驗證到哪裡〉 |
 | `free_bytes` | PATH 所在磁碟的剩餘空間（讀不到時這一行不會出現） |
 | `scan_errors` | 只在讀不到路徑底下的每一個檔時出現（有子資料夾列不出來、列檔或排序失敗、有檔案的 flags 讀不到），值是錯誤數；這時 `files` 與 `online_only` 都不完整 |
 | `materialize_policy` | 這個程序讀僅線上的檔時會不會讓 File Provider 下載：`off` 不會，讀取立刻回 `Resource deadlock avoided`（已實測）；`on` 依 `man getiopolicy_np` 讓這個程序能 materialize dataless 檔，在 Terminal.app 視窗裡用手寫流程下載完過一次（見〈驗證到哪裡〉）；`default` 依 `man getiopolicy_np` 等同系統預設的 `off`，量過的程序沒有出現過這個值；`unknown` 是量不到 |
@@ -137,7 +138,7 @@ DROPBOX_FIX_PAUSE=180 dropbox-fix.sh download PATH
 | 結束碼 | 意思 | 接下來 |
 |---|---|---|
 | 0 | 僅線上的檔案都下載了 | 跑 `local-status`：沒有 `scan_errors=` 而且 `online_only=0` 才進 Step 4；量到又有僅線上的檔（下載完又被系統回收了）就回 Step 2，重新說明、重新徵求同意 |
-| 2 | 還有檔案是僅線上，輸出逐一列出 `online_only_file=` | 把清單給使用者看，不要對這些檔案做原本的工作；輸出有 `stopped=fast_failures` 時見下面的說明，不要重跑；有 `stopped=fileproviderd_restarted` 或 `stopped=read_not_stopped` 時停下，告訴使用者 Dropbox 的背景程序中途重啟了（#34）或有一個讀取停不下來，請他確認 Dropbox 正常之後再決定要不要繼續 |
+| 2 | 還有檔案是僅線上，輸出逐一列出 `online_only_file=` | 把清單給使用者看，不要對這些檔案做原本的工作；沒有 `stopped=` 行時見下面以「輸出沒有」開頭的那一段；輸出有 `stopped=fast_failures` 時見下面的說明，不要重跑；有 `stopped=fileproviderd_restarted` 或 `stopped=read_not_stopped` 時停下，告訴使用者 Dropbox 的背景程序中途重啟了（#34）或有一個讀取停不下來，請他確認 Dropbox 正常之後再決定要不要繼續 |
 | 4 | 剩餘空間不夠，一個檔都沒讀 | 照 Step 2 空間不夠的那一點處理，不再問下載 |
 | 5 | `materialize_policy` 是 `off` 或 `default`：這個程序下載不了檔案，一個檔都沒讀 | 改走 Step 2 的 off／default 那一點：照〈行為界線〉第 2 列重新說明 Terminal 視窗等事項並徵求同意，同意後才跑 `download-via-terminal`（下一節） |
 | 7 | 讀不到路徑底下的每一個檔（有子資料夾列不出來、列檔或排序失敗，或有檔案的 flags 讀不到），一個檔都沒讀 | 把 stderr 的原因告訴使用者；`local-status` 的 `scan_errors=` 是同一件事。不要對這個路徑做原本的工作，請使用者看是哪個子資料夾的權限 |
@@ -146,16 +147,20 @@ DROPBOX_FIX_PAUSE=180 dropbox-fix.sh download PATH
 | 1，stderr 有 `could not write the result` | 摘要寫不出去（例如輸出接到的地方寫不進去，或讀輸出的那一端已經關了）：結果不明，檔案可能讀過，也可能一個都沒讀 | 跑 `local-status`，照 Step 2 先看 `scan_errors=`，照量到的結果判斷：`online_only=0` 就進 Step 4，否則回 Step 2 |
 | 1，其他 | 路徑錯誤，或下載途中檔案清單寫不進去或讀不到（結果不明，沒有印摘要） | 路徑錯誤見 Step 1；清單的錯誤就跑 `local-status` 把結果給使用者看 |
 | 129、130 或 143 | 讀取進行中被訊號中斷（HUP、INT、TERM），沒有印摘要；正在讀的那個檔可能下載到一半 | 同停頓被打斷那一列：不自己重跑，跑 `local-status` 把結果給使用者看 |
-| 64 | 用法錯誤：沒有給 PATH，或 `DROPBOX_FIX_PAUSE` 不是 1 到 5 位數字 | 檢查指令 |
+| 64 | 用法錯誤：沒有給 PATH，或 `DROPBOX_FIX_PAUSE`、`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字 | 檢查指令 |
 | 其他 | 上面沒有列的結束碼（例如程序被外力結束的 137） | 停下，把結束碼與 stderr 告訴使用者；跑 `local-status` 重新量測，不對這個路徑做原本的工作 |
 
-stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>: <路徑>`，讀完印 `done in`、`failed after` 或 `stopped after` 加秒數，長時間沒有結果時可以看出卡在哪個檔。
+stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>: <路徑>`，讀完印 `done in`、`failed after` 或 `stopped after` 加秒數，長時間沒有結果時可以看出卡在哪個檔。`stopped after` 那一行還寫出是哪個上限停的（`with no growth for <秒>s` 或 `at the upper limit`），以及那個檔已經在這台 Mac 上佔了多少（`<位元組> of <大小> bytes allocated on this Mac`）。
+
+讀取期間，`download` 每秒看一次檔案在本機佔的區塊數（只讀 metadata）：還在增加就繼續等，連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加才停；不論有沒有增加，最久 `DROPBOX_FIX_READ_MAX` 秒（預設 3600）。讀取期間區塊數會不會增加沒有量過（見〈驗證到哪裡〉）；不增加時，讀取和以前一樣在 `DROPBOX_FIX_READ_WAIT` 秒停。
 
 逾時被停掉不一定代表下載失敗。2026-11-14 實測一次：200 MB 的檔第一輪讀到 300 秒被停掉，第二輪 1 秒就讀完，被停掉的讀取沒有讓下載從頭來過；同一輪裡，四個幾十 byte 的小檔各花了 78 到 123 秒，當時那個大檔正在下載。這兩點都只看過一次。
 
 輸出有 `stopped=fast_failures` 時，表示連續三個檔案的讀取都很快就失敗（約三秒內）、檔案仍是僅線上：讀取被拒絕，不是逾時，原因沒有判定；不要再重跑 `download`。先照 Step 2〈先看 Dropbox 的 domain〉跑 `probe`（第 3 個時刻）：是 `startup_failed` 就照那張表停下，不往下。是那張表的另外兩列時，再跑 `local-status` 看 `materialize_policy`，是 `off` 或 `default` 就照 Step 2 改用 `download-via-terminal`；是 `on` 或 `unknown` 時，請使用者看 Dropbox 本身：選單列的 Dropbox 圖示有沒有錯誤、同步是不是暫停了、是不是要重新登入，必要時結束 Dropbox 再打開（只說明步驟，由使用者自己做）。這個情況在 `on` 的程序上還沒有實測（#6）。
 
-輸出有 `stopped=timeouts` 時，表示連續三個檔案讀取逾時就停了。最常見的原因是這台 Mac 沒有網路；網路正常時，也可能是有一個很大的檔正在下載，接下來的幾個檔都等太久。請使用者確認網路後再跑一次。每個檔案的讀取上限是 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）；網路正常但檔案很大時，可以設大一點再跑。
+輸出有 `stopped=timeouts` 時，表示連續三個檔案讀取逾時就停了。最常見的原因是這台 Mac 沒有網路；網路正常時，也可能是有一個很大的檔正在下載，接下來的幾個檔都等太久。請使用者確認網路後再跑一次。每個檔案的讀取，在區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加時停；網路正常但檔案很大時，可以設大一點再跑。
+
+輸出沒有 `stopped=` 行、仍有檔案是僅線上時（例如只有一個大檔，它的讀取被停掉之後沒有下一輪），把清單與 `still_online_only_allocated_bytes`（這些檔已經在這台 Mac 上佔的空間；是不是等於已下載的量沒有量過）告訴使用者。要把 `DROPBOX_FIX_READ_WAIT` 或 `DROPBOX_FIX_READ_MAX` 設大一點再跑一次 `download`，先問使用者：第一次的同意不包含這一次。
 
 下載完再跑一次 `local-status`，確認 `online_only=0`。
 
@@ -285,6 +290,7 @@ dropbox-fix.sh terminal-result RUN_ID 120
 | `local-status` 在真的 Dropbox 資料夾上，分得出本機與僅線上 | 已實測（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔設為僅供線上存取後量到 `online_only=5`（當時還沒有 `materialize_policy` 這一行） |
 | `download` 在真的 Dropbox 資料夾上跑 | 已實測一次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：5 個檔、200 MB，712 秒，結束碼 0；大檔第一輪 300 秒被停、第二輪 1 秒讀完；沒有留下讀取程序。當時還沒有 `materialize_policy`，那個程序的 policy 沒量 |
 | 連線狀態下，讀到上限時停掉真的讀取 | 已實測兩次（macOS 27.3、Dropbox 280.3.5020，2026-11-14）：`stopped after 300s`，之後沒有殘留的讀取程序 |
+| 讀取期間，僅線上檔在本機佔的區塊數（`st_blocks`）會逐步增加，所以 `download` 能看出讀取有沒有進度；`st_blocks` × 512 等於已下載的量 | 未驗證（#57）。2026-12-18（macOS 27.4、Dropbox 284.3.5251）只在沒有讀取時量過一個 391 MB 的僅線上檔：早上約 88 MiB，14:09 約 216 MiB，之後 20 秒沒有變；那個檔同時帶 `compressed` flag。區塊數不增加時，讀取和以前一樣在 `DROPBOX_FIX_READ_WAIT` 秒停；有進度就延長與 `DROPBOX_FIX_READ_MAX` 只在替身測試裡驗過 |
 | Dropbox 的 domain 啟動失敗時先停下（Step 2〈先看 Dropbox 的 domain〉） | `probe` 量到 `domain_state=startup_failed`、`domain_startup_error=sqlite_locked` 實測一次（macOS 27.4、Dropbox 284.3.5251，2026-12-17，系統更新並重開機之後）；同一時間另一個 session 回報經 Terminal 讀兩個檔都在約 1 秒內失敗（不是這裡量的）；之後用 `dropbox-fix` 重啟 `fileproviderd`，`domain_state` 回到 `alive`（重啟後有沒有下載成功，沒有量）。照那張表停下並轉到 `dropbox-fix` 的流程沒有實際跑過，只有測試檢查 skill 的文字。`startup_failed` 時在 Finder 選「設為離線存取」能不能下載、錯誤不是 `sqlite_locked` 的 `startup_failed`、其他值（`no_process`、`absent`、`unknown`）之下下載會不會失敗，未驗證 |
 | 離線時 `download` 停得下來（`stopped=timeouts`） | 未驗證（只在替身測試裡驗過） |
 | Finder 右鍵選單裡 Dropbox 的「設為離線存取」與「設為僅供線上存取」 | 選單文字已核對（macOS 27.3、Dropbox 280.3.5020，繁體中文介面，2026-11-14）；英文介面的文字未核對 |

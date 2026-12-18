@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.3 — 2026-12-18
+
+`download` 對正在下載的大檔不再固定在 300 秒停下，也看得出一個檔已經有多少在本機（#56）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔；Terminal 那條路的 runner 只傳 `DROPBOX_FIX_RUN_DIR` 與 `DROPBOX_FIX_PAUSE`，所以那條路用下面的預設值。
+
+- 讀取期間，`download` 每秒讀一次檔案在本機佔的區塊數（`stat -f %b`，只讀 metadata）。區塊數連續 `DROPBOX_FIX_READ_WAIT` 秒（預設 300）沒有增加，或從開始讀已過新的 `DROPBOX_FIX_READ_MAX` 秒（預設 3600），就停掉這次讀取；停法（TERM、有上限地等、再 KILL）不變。`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字時是用法錯誤（結束碼 64）；小於 `DROPBOX_FIX_READ_WAIT` 時以 `DROPBOX_FIX_READ_WAIT` 為準。
+- 被停掉的讀取，stderr 那一行寫出是哪個上限停的（`with no growth for <秒>s` 或 `at the upper limit`），以及 `<位元組> of <大小> bytes allocated on this Mac`。
+- `local-status` 在 `online_only_bytes=` 之後多印 `online_only_allocated_bytes=`；`download` 結束時仍有僅線上的檔，在 `still_online_only=` 之後多印 `still_online_only_allocated_bytes=`。兩者都是區塊數 × 512。
+- `dropbox-use` Step 3：結果沒有 `stopped=`、仍有檔案僅線上時，把已在本機佔的空間告訴使用者；要把上限設大再跑一次之前先問（第一次的同意不包含這一次）。這是無人值守的診斷先取的保守做法（#56 的 Choice Default Record），維護者可以改。
+- 之前的行為：每次讀取固定在 `DROPBOX_FIX_READ_WAIT` 秒停，不看有沒有進度；輸出只用 dataless flag 計數，下載到一半的檔與完全沒下載的檔看起來一樣。2026-12-18 一個 391 MB 的僅線上檔讀到 300 秒被停、輸出 `downloaded=0`，事後量到本機已有約四分之一。
+- 未驗證（#57）：讀取期間區塊數會不會逐步增加，以及區塊數 × 512 是不是等於已下載的量。2026-12-18 只在沒有讀取時量過那個檔：早上約 88 MiB，14:09 約 216 MiB，之後 20 秒沒有變；那個檔同時帶 `compressed` flag。區塊數不增加時，讀取和以前一樣在 `DROPBOX_FIX_READ_WAIT` 秒停。讀到一半停下的檔同一次執行不會再讀，追蹤在 #58。
+
 ## 0.10.2 — 2026-12-17
 
 `dropbox-use` 在每次下載之前（要先徵求同意的在問之前）、交給 Finder 之前，以及 `download` 連續快速失敗之後，先看 Dropbox 的 File Provider domain 有沒有啟動成功（#49）。腳本沒有改：用的是既有的 `probe`。
