@@ -233,7 +233,7 @@ dropbox-fix.sh terminal-result RUN_ID 120
 還沒跑完就再呼叫一次，有兩個上限。這兩個上限限的是 Claude 在對話裡等多久，不是下載本身：停止等待之後，Terminal 那邊照樣會跑完，之後隨時可以用同一個 run id 再呼叫 `terminal-result` 讀結果。
 
 - `started=no`：最多等 2 分鐘（呼叫一次 `terminal-result RUN_ID 120`）。仍是 `started=no`，就跑 `terminal-cancel RUN_ID`：印 `cancelled=yes` 才是〈交給使用者在 Finder 下載〉第 2 種；印 `cancelled=no`、`started=yes` 表示剛好開始了，回到下一點繼續等；其他結束碼照上面 `terminal-cancel` 的表。
-- `started=yes`、`finished=no`，而且沒有 `interrupted=yes`（有的話照下一點，不繼續等）：最多等「僅線上檔數 × (300 + 180) 秒，再加 5 分鐘」（300 是讀取沒有進度時的上限。0.10.3 起讀取一直有進度時，一個檔最久可以讀 3600 秒，這時等待可能會比下載先結束，照這一點處理即可。Terminal 那條路通常用這兩個預設的上限，Claude 這邊改不了：Claude 設的環境變數傳不到 Terminal 新開的視窗；使用者在自己的 shell 設定檔設了這兩個上限時，用的是那裡的值）。超過就停止等待，告訴使用者 Terminal 那個視窗還沒跑完、run id 是什麼，請他之後再叫 Claude 讀結果；這時不建議同時在 Finder 下載同一批檔，Claude 也不自己開始 Finder 那一步。
+- `started=yes`、`finished=no`，而且沒有 `interrupted=yes`（有的話照下一點，不繼續等）：最多等「僅線上檔數 × (300 + 180) 秒，再加 5 分鐘」（300 是讀取沒有進度時的上限。0.10.3 起讀取一直有進度時，一個檔最久可以讀 3600 秒，這時等待可能會比下載先結束，照這一點處理即可。Terminal 那條路通常用這兩個預設的上限，Claude 這邊改不了：Claude 設的環境變數傳不到 Terminal 新開的視窗；使用者在自己的 shell 設定檔匯出（`export`）這兩個上限時，用的是那裡的值；這一點是讀程式得到的，沒有在真的 Terminal 量過）。超過就停止等待，告訴使用者 Terminal 那個視窗還沒跑完、run id 是什麼，請他之後再叫 Claude 讀結果；這時不建議同時在 Finder 下載同一批檔，Claude 也不自己開始 Finder 那一步。
 - `interrupted=yes`：視窗裡的程式在跑完之前就不在了（例如視窗被關掉）；它啟動的讀取可能還在收尾，狀態不明；鎖會在那些讀取結束時由系統釋放。不自己重跑、不建議另開下載；跑 `local-status`，照 Step 2 的規則先看有沒有 `scan_errors=`（有就照那一點停下，不把 `online_only=0` 當成都下載完了），再把結果給使用者看，由他決定。
 
 跑完之後照下表處理。由上往下找第一個符合的列，這張表是封閉列舉，不得依性質相似類推：
