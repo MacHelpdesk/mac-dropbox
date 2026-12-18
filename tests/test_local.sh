@@ -8,7 +8,11 @@
 #   - dd is the read that makes File Provider download a file: it records the read and
 #     clears the file's dataless flag, unless the file name is listed in
 #     $STUB_STATE/stubborn (stays dataless), $STUB_STATE/hang (the read never returns) or
-#     $STUB_STATE/refuse (the read fails at once and the file stays dataless);
+#     $STUB_STATE/refuse (the read fails at once and the file stays dataless); a file listed
+#     in $STUB_STATE/slow is made local only after a read of about five seconds;
+#   - a file's allocated blocks (stat %b) come from $STUB_STATE/blocks, one "name<TAB>blocks"
+#     line per file name (no line means 0); a file listed in $STUB_STATE/grow gets one more
+#     block at every stat call, as a file that is downloading;
 #   - osascript answers iopolicy.js with the materialization policy in $STUB_STATE/policy
 #     (`on` when the file is missing, so download reads) and runs every other script for real.
 # Every test is tagged with the spec Example it checks: `spec-example: <capability> / <title>`.
@@ -62,6 +66,7 @@ setup() {
   export HOME="$T/home"
   export TMPDIR="$T/tmp"
   export DROPBOX_FIX_READ_WAIT=5
+  unset DROPBOX_FIX_READ_MAX
   export DROPBOX_FIX_KILL_WAIT=2
   export DROPBOX_FIX_PAUSE=0
   export DROPBOX_FIX_TOOL="$TOOL_BIN"
@@ -74,6 +79,10 @@ setup() {
   : > "$STUB_STATE/refuse"
   : > "$STUB_STATE/hang"
   : > "$STUB_STATE/hang_pids"
+  : > "$STUB_STATE/blocks"
+  : > "$STUB_STATE/grow"
+  : > "$STUB_STATE/grow_calls"
+  : > "$STUB_STATE/slow"
   echo 5000 > "$STUB_STATE/free_kb"
   DBX="$HOME/Library/CloudStorage/Dropbox"
   mkdir -p "$DBX"
@@ -93,8 +102,15 @@ for p in "$@"; do
   size="$(/usr/bin/stat -f %z "$p")" || exit 1
   flags="$(STUB_NAME="$name" awk -F'\t' '$1 == ENVIRON["STUB_NAME"] { print $2; exit }' "$STUB_STATE/flags")"   # not -v: awk reads a backslash in it
   [ -n "$flags" ] || flags="-"
+  blocks="$(STUB_NAME="$name" awk -F'\t' '$1 == ENVIRON["STUB_NAME"] { print $2; exit }' "$STUB_STATE/blocks")"
+  [ -n "$blocks" ] || blocks=0
+  if grep -qxF "$name" "$STUB_STATE/grow"; then
+    printf '%s\n' "$name" >> "$STUB_STATE/grow_calls"
+    blocks=$((blocks + $(grep -cxF "$name" "$STUB_STATE/grow_calls")))
+  fi
   out="${fmt//"%z"/$size}"
   out="${out//"%Sf"/$flags}"
+  out="${out//"%b"/$blocks}"
   printf '%s\n' "$out"
 done
 EOF
@@ -123,6 +139,10 @@ fi
 if grep -qxF "$name" "$STUB_STATE/hang"; then
   echo $$ >> "$STUB_STATE/hang_pids"
   exec sleep 30
+fi
+if grep -qxF "$name" "$STUB_STATE/slow"; then
+  echo $$ >> "$STUB_STATE/hang_pids"
+  sleep 5
 fi
 grep -qxF "$name" "$STUB_STATE/stubborn" && exit 0
 if grep -qxF "$name" "$STUB_STATE/refuse"; then echo "dd: $src: Operation not permitted" >&2; exit 1; fi
@@ -185,12 +205,13 @@ EOF
 
 teardown() { PATH="$OLD_PATH"; export PATH; rm -rf "$T"; }
 
-mkfile() { # path under the Dropbox folder, size in bytes, flags ("" for none)
+mkfile() { # path under the Dropbox folder, size in bytes, flags ("" for none), [allocated blocks]
   mkdir -p "$(dirname "$DBX/$1")"
   head -c "$2" /dev/zero > "$DBX/$1"
   local key="${1##*/}"
   key="${key//$'\n'/|}"   # the stubs look files up by name, with a newline written as |
   [ -n "$3" ] && printf '%s\t%s\n' "$key" "$3" >> "$STUB_STATE/flags"
+  [ -n "${4:-}" ] && printf '%s\t%s\n' "$key" "$4" >> "$STUB_STATE/blocks"
   return 0
 }
 
@@ -219,8 +240,8 @@ fi
 
 # spec-example: dropbox-local-files / two of three files online-only
 setup
-mkfile a.pdf 1000 compressed,dataless
-mkfile sub/b.docx 500 dataless
+mkfile a.pdf 1000 compressed,dataless 2
+mkfile sub/b.docx 500 dataless 0
 mkfile c.txt 20 ""
 echo default > "$STUB_STATE/policy"
 OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>/dev/null)"; rc=$?
@@ -228,9 +249,10 @@ assert_eq "local-status: exit status"       0       "$rc"
 assert_eq "local-status: files"             3       "$(sig files)"
 assert_eq "local-status: online_only"       2       "$(sig online_only)"
 assert_eq "local-status: online_only_bytes" 1500    "$(sig online_only_bytes)"
+assert_eq "local-status: online_only_allocated_bytes" 1024 "$(sig online_only_allocated_bytes)"
 assert_eq "local-status: free_bytes"        5120000 "$(sig free_bytes)"
 assert_eq "local-status: materialize_policy" default "$(sig materialize_policy)"
-assert_eq "local-status: key order" "files online_only online_only_bytes free_bytes materialize_policy" \
+assert_eq "local-status: key order" "files online_only online_only_bytes online_only_allocated_bytes free_bytes materialize_policy" \
   "$(printf '%s\n' "$OUT" | sed 's/=.*//' | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "local-status: no file read"      0       "$(reads)"
 assert_no_reads_left "local-status"
@@ -361,7 +383,7 @@ assert_eq "offline: stopped"            timeouts "$(sig stopped)"
 assert_eq "offline: downloaded"         0 "$(sig downloaded)"
 assert_eq "offline: still_online_only"  5 "$(sig still_online_only)"
 assert_eq "offline: every file listed"  5 "$(printf '%s\n' "$OUT" | grep -c '^online_only_file=')"
-assert_eq "offline: stopped comes first" "stopped downloaded still_online_only" \
+assert_eq "offline: stopped comes first" "stopped downloaded still_online_only still_online_only_allocated_bytes" \
   "$(printf '%s\n' "$OUT" | sed 's/=.*//' | grep -v online_only_file | tr '\n' ' ' | sed 's/ $//')"
 assert_no_reads_left "offline"
 teardown
@@ -394,6 +416,96 @@ assert_has "progress: second read named" "pass 1, file 2/2: hang.pdf" "$ERR"
 assert_has "progress: second read stopped" "  stopped after 2s"       "$ERR"
 assert_eq  "progress: nothing on stdout" "" "$(grep '^pass ' "$T/stdout")"
 assert_no_reads_left "progress"
+teardown
+
+# spec-example: dropbox-local-files / a partly downloaded file reports its allocated bytes
+setup
+mkfile big.pdf 4000 dataless 3
+echo big.pdf >> "$STUB_STATE/stubborn"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "partly downloaded: exit status" 2 "$rc"
+assert_eq "partly downloaded: the lines before the file list" \
+  "downloaded=0 still_online_only=1 still_online_only_allocated_bytes=1536" \
+  "$(printf '%s\n' "$OUT" | grep -v '^online_only_file=' | tr '\n' ' ' | sed 's/ $//')"
+assert_no_reads_left "partly downloaded"
+teardown
+
+# spec-example: dropbox-local-files / no allocated-bytes line when everything is local
+setup
+mkfile a.pdf 1000 dataless 2
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+assert_eq "all local: exit status" 0 "$rc"
+assert_eq "all local: stdout" "downloaded=1 still_online_only=0" "$(printf '%s\n' "$OUT" | tr '\n' ' ' | sed 's/ $//')"
+assert_no_reads_left "all local"
+teardown
+
+# spec-example: dropbox-local-files / a stopped read names the limit and the allocated bytes
+setup
+export DROPBOX_FIX_READ_WAIT=2
+mkfile hang.pdf 2000 dataless 3
+echo hang.pdf >> "$STUB_STATE/hang"
+ERR="$(/bin/bash "$SCRIPT" download "$DBX" 2>&1 >/dev/null)"; rc=$?
+assert_eq "stop line: exit status" 2 "$rc"
+assert_eq "stop line: names the limit and the allocated bytes" 1 \
+  "$(printf '%s\n' "$ERR" | grep -cxF '  stopped after 2s with no growth for 2s (1536 of 2000 bytes allocated on this Mac)')"
+assert_no_reads_left "stop line"
+teardown
+
+# spec-example: dropbox-local-files / a growing file is read past DROPBOX_FIX_READ_WAIT
+setup
+export DROPBOX_FIX_READ_WAIT=2
+mkfile slow.pdf 3000 dataless
+echo slow.pdf >> "$STUB_STATE/slow"
+echo slow.pdf >> "$STUB_STATE/grow"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq     "growing: exit status" 0 "$rc"
+assert_eq     "growing: read once" 1 "$(reads slow.pdf)"
+assert_eq     "growing: downloaded" 1 "$(sig downloaded)"
+assert_eq     "growing: still_online_only" 0 "$(sig still_online_only)"
+assert_has    "growing: the read finished" "  done in " "$(cat "$T/stderr")"
+assert_lacks  "growing: the read was not stopped" "stopped after" "$(cat "$T/stderr")"
+assert_no_reads_left "growing"
+teardown
+
+# spec-example: dropbox-local-files / a growing file is stopped at DROPBOX_FIX_READ_MAX
+setup
+export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=4
+mkfile grow.pdf 3000 dataless
+echo grow.pdf >> "$STUB_STATE/hang"
+echo grow.pdf >> "$STUB_STATE/grow"
+started=$SECONDS
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+took=$((SECONDS - started))
+assert_eq  "upper limit: exit status" 2 "$rc"
+assert_has "upper limit: stopped at the upper limit" "  stopped after 4s at the upper limit (" "$(cat "$T/stderr")"
+assert_eq  "upper limit: still_online_only" 1 "$(sig still_online_only)"
+if [ "$took" -ge 4 ] && [ "$took" -le 15 ]; then ok "upper limit: stopped after the limit (took ${took}s)"
+else bad "upper limit: stopped after the limit" "took ${took}s; the read should end after about 4s"; fi
+assert_no_reads_left "upper limit"
+teardown
+
+# spec-example: dropbox-local-files / an upper limit below the wait counts as the wait
+setup
+export DROPBOX_FIX_READ_WAIT=3
+export DROPBOX_FIX_READ_MAX=1
+mkfile grow.pdf 3000 dataless
+echo grow.pdf >> "$STUB_STATE/hang"
+echo grow.pdf >> "$STUB_STATE/grow"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "limit below wait: exit status" 2 "$rc"
+assert_has "limit below wait: stopped at the wait, at the upper limit" "  stopped after 3s at the upper limit (" "$(cat "$T/stderr")"
+assert_no_reads_left "limit below wait"
+teardown
+
+# spec-example: dropbox-local-files / an upper limit that is not whole seconds is a usage error
+setup
+mkfile a.pdf 1000 dataless
+OUT="$(DROPBOX_FIX_READ_MAX=10m /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "upper limit 10m: exit status" 64 "$rc"
+assert_has "upper limit 10m: says what is wrong" "DROPBOX_FIX_READ_MAX" "$(cat "$T/stderr")"
+assert_has "upper limit 10m: usage text" "local-status" "$(cat "$T/stderr")"
+assert_eq  "upper limit 10m: no file read" 0 "$(reads)"
 teardown
 
 # spec-example: dropbox-local-files / download with no argument

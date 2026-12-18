@@ -45,10 +45,15 @@
 # it; it modifies, moves and deletes nothing. It reads nothing when this process may not
 # make File Provider download a file (materialize_policy off or default, exit 5): such a read fails
 # at once with "Resource deadlock avoided". It refuses to start when the free space is
-# smaller than the online-only total (exit 4), gives each read DROPBOX_FIX_READ_WAIT
-# seconds (default 300), retries only after a pass that made a file local (at most three
-# passes), and stops at once after three reads in a row time out. Files still online-only
-# at the end are listed (exit 2). Whether to run it is decided in the dropbox-use skill.
+# smaller than the online-only total (exit 4). While a read runs it reads the file's
+# allocated blocks (stat %b, metadata only) once a second, and stops the read when
+# DROPBOX_FIX_READ_WAIT seconds (default 300) pass without the blocks growing, or when
+# DROPBOX_FIX_READ_MAX seconds (default 3600) pass since the read started; whether the blocks
+# grow while a file is read is not measured, and without growth a read stops after
+# DROPBOX_FIX_READ_WAIT seconds as before. It retries only after a pass that made a file local
+# (at most three passes), and stops at once after three reads in a row time out. Files still
+# online-only at the end are listed (exit 2), with the space they already take on this Mac
+# (blocks x 512). Whether to run it is decided in the dropbox-use skill.
 #
 # download reads one file at a time and waits DROPBOX_FIX_PAUSE seconds (default 0) before
 # each read after the first. It notes this user's fileproviderd before the first read and
@@ -111,6 +116,8 @@ DUMP_WAIT="${DROPBOX_FIX_DUMP_WAIT:-20}"
 RESTART_WAIT="${DROPBOX_FIX_RESTART_WAIT:-30}"
 DUMP_LINES=400
 READ_WAIT="${DROPBOX_FIX_READ_WAIT:-300}"
+# The upper limit of one read however long its file keeps growing; download checks it.
+READ_MAX="${DROPBOX_FIX_READ_MAX-3600}"
 KILL_WAIT="${DROPBOX_FIX_KILL_WAIT:-5}"
 OSA_WAIT="${DROPBOX_FIX_OSA_WAIT-60}"
 SELF="$HERE/${0##*/}"
@@ -380,6 +387,22 @@ dataless_in() { # stat line
   return 1
 }
 
+# A file's allocated blocks (stat %b, 512-byte units): how much of its data is on this Mac,
+# metadata only, nothing is read. Prints nothing when the value is not a whole number.
+# Whether the blocks equal the bytes downloaded is not measured (the files also carry the
+# compressed flag), so the output calls them allocated.
+blocks_of() { # file
+  local b
+  b="$(stat -f '%b' "$1" 2>/dev/null)" || return 0
+  case "$b" in ''|*[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$((10#$b))"
+}
+allocated_bytes() { # file: blocks times 512, 0 when the blocks cannot be read
+  local b
+  b="$(blocks_of "$1")"
+  echo $(( ${b:-0} * 512 ))
+}
+
 # 0 online-only, 1 local, 2 the flags could not be read (counted as still online-only).
 is_online() { # file
   local line
@@ -388,14 +411,16 @@ is_online() { # file
 }
 
 # Counts the regular files under a path, sorted, and finds the online-only ones. Writes
-# them NUL-separated to $TMPD/online and sets FILES, ONLINE and ONLINE_BYTES. find runs
-# without -L, so a symlink inside the folder is not followed out of it.
+# them NUL-separated to $TMPD/online and sets FILES, ONLINE, ONLINE_BYTES and ONLINE_ALLOC
+# (the allocated bytes of the online-only files). find runs without -L, so a symlink inside
+# the folder is not followed out of it.
 # Must be called directly, not in $(...).
 scan() { # path
   local f line size frc src listed
   FILES=0
   ONLINE=0
   ONLINE_BYTES=0
+  ONLINE_ALLOC=0
   SCAN_ERRORS=0
   # The scan is incomplete when listing fails in any way: find exits non-zero or prints
   # anything (one error for the whole listing, however many lines it printed), sorting
@@ -421,6 +446,7 @@ scan() { # path
     case "$size" in ''|*[!0-9]*) size=0 ;; esac
     ONLINE=$((ONLINE + 1))
     ONLINE_BYTES=$((ONLINE_BYTES + size))
+    ONLINE_ALLOC=$((ONLINE_ALLOC + $(allocated_bytes "$f")))
     printf '%s\0' "$f" >> "$TMPD/online" || SCAN_ERRORS=$((SCAN_ERRORS + 1))
   done
   exec 3<&-
@@ -529,6 +555,7 @@ local_status() { # path
   echo "files=$FILES"
   echo "online_only=$ONLINE"
   echo "online_only_bytes=$ONLINE_BYTES"
+  echo "online_only_allocated_bytes=$ONLINE_ALLOC"
   [ "$SCAN_ERRORS" -gt 0 ] && echo "scan_errors=$SCAN_ERRORS"
   [ -n "$free" ] && echo "free_bytes=$free"
   echo "materialize_policy=$(materialize_policy)"
@@ -568,26 +595,45 @@ stop_read() {
   READ_PID=""
 }
 
-# Reads one file in the background so that File Provider downloads it, and stops the
-# read after READ_WAIT seconds. Returns 0 when the read finished, 1 when it failed, 2 when
-# it was stopped, and 3 when it could not be stopped. dd's standard output and error go to
-# /dev/null, so a read left behind holds no pipe of the caller. Must be called directly,
+# Reads one file in the background so that File Provider downloads it. Once a second it
+# reads the file's allocated blocks; it stops the read when READ_WAIT seconds have passed
+# since the later of the start and the last time the blocks grew (READ_STOPPED_BY=no_growth),
+# or when READ_MAX seconds have passed since the start (READ_STOPPED_BY=limit), and sets
+# READ_TOOK to the seconds it ran. Blocks that cannot be read count as no growth, so such a
+# read stops after READ_WAIT seconds. Returns 0 when the read finished, 1 when it failed, 2
+# when it was stopped, and 3 when it could not be stopped. dd's standard output and error go
+# to /dev/null, so a read left behind holds no pipe of the caller. Must be called directly,
 # not in $(...): it sets READ_PID.
 read_one() { # file
-  local waited=0 status
+  local waited=0 status since=0 last now
+  READ_STOPPED_BY=""
+  READ_TOOK=0
+  last="$(blocks_of "$1")"
   HOLD=yes
   dd if="$1" of=/dev/null bs=1048576 </dev/null >/dev/null 2>&1 &
   READ_PID=$!
   release_hold
   while kill -0 "$READ_PID" 2>/dev/null; do
-    if [ "$waited" -ge "$READ_WAIT" ]; then
+    if [ $((waited - since)) -ge "$READ_WAIT" ]; then
+      READ_STOPPED_BY=no_growth
+    elif [ "$waited" -ge "$READ_MAX" ]; then
+      READ_STOPPED_BY=limit
+    fi
+    if [ -n "$READ_STOPPED_BY" ]; then
+      READ_TOOK=$waited
       stop_read
       [ "$READ_STUCK" -eq 1 ] && return 3
       return 2
     fi
     sleep 1
     waited=$((waited + 1))
+    now="$(blocks_of "$1")"
+    if [ -n "$now" ]; then
+      if [ -n "$last" ] && [ "$now" -gt "$last" ]; then since=$waited; fi
+      last="$now"
+    fi
   done
+  READ_TOOK=$waited
   wait "$READ_PID" 2>/dev/null
   status=$?
   READ_PID=""
@@ -668,7 +714,7 @@ say() {
 }
 
 download() { # path
-  local phys f remaining pass made free timeouts stopped="" n i seen t0 rc first o took
+  local phys f remaining pass made free timeouts stopped="" n i seen t0 rc first o took why alloc
   local lines=""
   [ -n "${1:-}" ] || usage
   PAUSE="${DROPBOX_FIX_PAUSE-0}"
@@ -676,6 +722,13 @@ download() { # path
     [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) PAUSE=$((10#$PAUSE)) ;;
     *) echo "DROPBOX_FIX_PAUSE must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
   esac
+  case "$READ_MAX" in
+    [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) READ_MAX=$((10#$READ_MAX)) ;;
+    *) echo "DROPBOX_FIX_READ_MAX must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
+  esac
+  # An upper limit below the wait counts as the wait. When READ_WAIT is not a number the test
+  # fails and READ_MAX stays a number, so a read still has an upper limit.
+  if [ "$READ_MAX" -lt "$READ_WAIT" ] 2>/dev/null; then READ_MAX="$READ_WAIT"; fi
   dropbox_path "$1" || exit 1
   phys="$DBX_PHYS"
   if [ -n "${DROPBOX_FIX_RUN_DIR:-}" ]; then
@@ -764,10 +817,14 @@ download() { # path
       rc=$?
       took=$((SECONDS - t0))
       [ "$rc" -eq 3 ] || pace_mark done
+      case "$READ_STOPPED_BY" in
+        limit) why="at the upper limit" ;;
+        *) why="with no growth for ${READ_WAIT}s" ;;
+      esac
       case "$rc" in
         0) echo "  done in ${took}s" >&2 ;;
-        2) echo "  stopped after ${READ_WAIT}s" >&2 ;;
-        3) echo "  could not be stopped after ${READ_WAIT}s" >&2 ;;
+        2) echo "  stopped after ${READ_TOOK}s $why ($(allocated_bytes "$f") of $(stat -f %z "$f" 2>/dev/null || echo '?') bytes allocated on this Mac)" >&2 ;;
+        3) echo "  could not be stopped after ${READ_TOOK}s $why" >&2 ;;
         *) echo "  failed after ${took}s" >&2 ;;
       esac
       [ "$rc" -eq 3 ] && set_stopped read_not_stopped
@@ -807,11 +864,13 @@ download() { # path
   # The whole result is built and checked before any of it is printed.
   remaining="$(count_entries "$TMPD/todo")" || list_failed
   seen=0
+  alloc=0
   exec 3< "$TMPD/todo" || list_failed
   f=""
   while IFS= read -r -d '' f <&3; do
     seen=$((seen + 1))
     lines="${lines}online_only_file=$(relative "$f" "$phys")"$'\n' || list_failed
+    alloc=$((alloc + $(allocated_bytes "$f")))
     f=""
   done
   exec 3<&-
@@ -819,6 +878,7 @@ download() { # path
   [ -n "$stopped" ] && say "stopped=$stopped"
   say "downloaded=$((ONLINE - remaining))"
   say "still_online_only=$remaining"
+  [ "$remaining" -eq 0 ] || say "still_online_only_allocated_bytes=$alloc"
   [ -z "$lines" ] || printf '%s' "$lines" || { echo "could not write the result; the result is unknown, run local-status" >&2; exit 1; }
   [ "$remaining" -eq 0 ] || exit 2
   case "$stopped" in fileproviderd_restarted|read_not_stopped) exit 2 ;; esac
