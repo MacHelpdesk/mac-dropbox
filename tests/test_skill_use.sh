@@ -433,5 +433,32 @@ drow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'domain_state=startup_fail
 assert_eq "domain: exactly one verification row" 1 "$(printf '%s\n' "$drow" | grep -c .)"
 for k in "2026-12-17" "27.4" "sqlite_locked" "alive" "沒有實際跑過" "Finder" "未驗證"; do assert_has "domain: the verification row names $k" "$k" "$drow"; done
 
+# spec-example: dropbox-use-skill / the paragraph for a run without a stop reason
+nostop="$(printf '%s\n' "$step3" | grep '^輸出沒有 `stopped=`')"
+assert_eq "no stop reason: exactly one paragraph" 1 "$(printf '%s\n' "$nostop" | grep -c .)"
+for k in "still_online_only_allocated_bytes" "DROPBOX_FIX_READ_MAX" "先問"; do assert_has "no stop reason: the paragraph names $k" "$k" "$nostop"; done
+for k in "download-via-terminal" "terminal-result" "terminal-cancel"; do assert_lacks "no stop reason: the paragraph does not name $k" "$k" "$nostop"; done
+
+# spec-example: dropbox-use-skill / the verification table marks read progress as not verified
+prow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'st_blocks')"
+assert_eq "read progress: one verification row names st_blocks" 1 "$(printf '%s\n' "$prow" | grep -c .)"
+assert_has "read progress: the row says it is not verified" "未驗證" "$prow"
+
+# spec-example: dropbox-use-skill / the timeouts paragraph asks before a larger limit
+timeouts="$(printf '%s\n' "$step3" | grep '^輸出有 `stopped=timeouts`')"
+assert_eq "timeouts: exactly one paragraph" 1 "$(printf '%s\n' "$timeouts" | grep -c .)"
+for k in "DROPBOX_FIX_READ_MAX" "先問"; do assert_has "timeouts: the paragraph names $k" "$k" "$timeouts"; done
+
+# spec-example: dropbox-use-skill / the verification table records the measured allocated bytes
+arow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'online_only_allocated_bytes')"
+assert_eq "allocated bytes: one verification row names online_only_allocated_bytes" 1 "$(printf '%s\n' "$arow" | grep -c .)"
+assert_has "allocated bytes: the row says it was measured once" "已實測一次" "$arow"
+
+# spec-example: dropbox-use-skill / the Terminal waiting rule names the longest read
+waitline="$(grep '^- `started=yes`、`finished=no`' "$SKILL")"
+assert_eq "terminal wait: exactly one line" 1 "$(printf '%s\n' "$waitline" | grep -c .)"
+for k in "300 + 180" "3600" "可能會比下載先結束" "改不了"; do assert_has "terminal wait: the line names $k" "$k" "$waitline"; done
+for k in "DROPBOX_FIX_READ_WAIT" "DROPBOX_FIX_READ_MAX"; do assert_lacks "terminal wait: the line does not name $k" "$k" "$waitline"; done
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
