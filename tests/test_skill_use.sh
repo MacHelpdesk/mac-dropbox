@@ -454,5 +454,11 @@ arow="$(rows "$(chapter "## 驗證到哪裡")" | grep 'online_only_allocated_byt
 assert_eq "allocated bytes: one verification row names online_only_allocated_bytes" 1 "$(printf '%s\n' "$arow" | grep -c .)"
 assert_has "allocated bytes: the row says it was measured once" "已實測一次" "$arow"
 
+# spec-example: dropbox-use-skill / the Terminal waiting rule names the longest read
+waitline="$(grep '^- `started=yes`、`finished=no`' "$SKILL")"
+assert_eq "terminal wait: exactly one line" 1 "$(printf '%s\n' "$waitline" | grep -c .)"
+for k in "300 + 180" "3600" "可能會比下載先結束" "改不了"; do assert_has "terminal wait: the line names $k" "$k" "$waitline"; done
+for k in "DROPBOX_FIX_READ_WAIT" "DROPBOX_FIX_READ_MAX"; do assert_lacks "terminal wait: the line does not name $k" "$k" "$waitline"; done
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
