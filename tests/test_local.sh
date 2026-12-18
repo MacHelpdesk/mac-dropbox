@@ -303,15 +303,16 @@ fake_clock_ran() { # test name
 # A BASH_ENV file for download that makes a read end during read_one's first pause: when the
 # trap sees read_one's first `sleep 1` it lets a quick read go ($STUB_STATE/quick_release) and
 # waits, at most five seconds, until that read is gone, so the read has ended before the pause
-# ends and after the loop has seen it running. It leaves $STUB_STATE/handshake_done.
+# ends and after the loop has seen it running. It leaves $STUB_STATE/handshake_done when the read
+# ended in time and $STUB_STATE/handshake_timeout when it did not.
 pause_handshake_env() { # prints the path of the file
   cat > "$T/pause_handshake_env" <<'EOF'
 set -T
-trap 'if [ "$BASH_COMMAND" = "sleep 1" ] && [ "${FUNCNAME[0]:-}" = read_one ] && [ ! -e "$STUB_STATE/handshake_done" ]; then
+trap 'if [ "$BASH_COMMAND" = "sleep 1" ] && [ "${FUNCNAME[0]:-}" = read_one ] && [ ! -e "$STUB_STATE/handshake_done" ] && [ ! -e "$STUB_STATE/handshake_timeout" ]; then
   : > "$STUB_STATE/quick_release"
   __hs_n=0
   while kill -0 "$READ_PID" 2>/dev/null && [ "$__hs_n" -lt 100 ]; do /bin/sleep 0.05; __hs_n=$((__hs_n + 1)); done
-  : > "$STUB_STATE/handshake_done"
+  if kill -0 "$READ_PID" 2>/dev/null; then : > "$STUB_STATE/handshake_timeout"; else : > "$STUB_STATE/handshake_done"; fi
 fi' DEBUG
 EOF
   printf '%s\n' "$T/pause_handshake_env"
@@ -569,7 +570,8 @@ setup
 mkfile quick.pdf 1000 dataless
 echo quick.pdf >> "$STUB_STATE/quick"
 OUT="$(BASH_ENV="$(pause_handshake_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
-if [ -e "$STUB_STATE/handshake_done" ]; then ok "quick read: the read ended during the first pause (the hook ran)"
+if [ -e "$STUB_STATE/handshake_done" ] && [ ! -e "$STUB_STATE/handshake_timeout" ]; then ok "quick read: the read ended during the first pause (the hook ran)"
+elif [ -e "$STUB_STATE/handshake_timeout" ]; then bad "quick read: the read ended during the first pause" "the read was still running five seconds into the pause"
 else bad "quick read: the read ended during the first pause" "the hook never ran: the trap did not see read_one's sleep 1"; fi
 assert_eq "quick read: exit status" 0 "$rc"
 assert_eq "quick read: downloaded" 1 "$(sig downloaded)"
@@ -802,6 +804,7 @@ echo odd.pdf >> "$STUB_STATE/hang"
 echo odd.pdf >> "$STUB_STATE/bad_blocks"
 OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "bad %b: exit status" 2 "$rc"
+assert_eq  "bad %b: good.pdf is read first (the scan sorts by name)" 1 "$(grep -c 'file 1/2: good.pdf$' "$T/stderr")"
 assert_lacks "bad %b: no arithmetic error (value too great)" "value too great" "$(cat "$T/stderr")"
 assert_lacks "bad %b: no arithmetic error (syntax error)" "syntax error" "$(cat "$T/stderr")"
 n="$(secs_of "$T/stderr" '^  stopped after ([0-9]+)s with no growth for 2s \(0 of 2000 bytes allocated on this Mac\)$')"
@@ -813,6 +816,7 @@ teardown
 
 # spec-example: dropbox-local-files / a block count that is not a whole number adds 0 to the allocated bytes
 setup
+# good.pdf comes before odd.pdf because the scan sorts the paths by name (LC_ALL=C sort).
 mkfile good.pdf 2000 dataless 3
 mkfile odd.pdf 2000 dataless
 echo odd.pdf >> "$STUB_STATE/bad_blocks"
