@@ -12,7 +12,10 @@
 #     in $STUB_STATE/slow is made local only after a read of about five seconds;
 #   - a file's allocated blocks (stat %b) come from $STUB_STATE/blocks, one "name<TAB>blocks"
 #     line per file name (no line means 0); a file listed in $STUB_STATE/grow gets one more
-#     block at every stat call, as a file that is downloading;
+#     block at every %b read, as a file that is downloading, up to the count given for it in
+#     $STUB_STATE/grow_max ("name<TAB>count", no cap without a line); a %b read of a file
+#     listed in $STUB_STATE/slow_stat takes three seconds once $STUB_STATE/reading exists,
+#     which a read that never returns creates when it starts;
 #   - osascript answers iopolicy.js with the materialization policy in $STUB_STATE/policy
 #     (`on` when the file is missing, so download reads) and runs every other script for real.
 # Every test is tagged with the spec Example it checks: `spec-example: <capability> / <title>`.
@@ -82,6 +85,8 @@ setup() {
   : > "$STUB_STATE/blocks"
   : > "$STUB_STATE/grow"
   : > "$STUB_STATE/grow_calls"
+  : > "$STUB_STATE/grow_max"
+  : > "$STUB_STATE/slow_stat"
   : > "$STUB_STATE/slow"
   echo 5000 > "$STUB_STATE/free_kb"
   DBX="$HOME/Library/CloudStorage/Dropbox"
@@ -104,10 +109,17 @@ for p in "$@"; do
   [ -n "$flags" ] || flags="-"
   blocks="$(STUB_NAME="$name" awk -F'\t' '$1 == ENVIRON["STUB_NAME"] { print $2; exit }' "$STUB_STATE/blocks")"
   [ -n "$blocks" ] || blocks=0
-  if grep -qxF "$name" "$STUB_STATE/grow"; then
-    printf '%s\n' "$name" >> "$STUB_STATE/grow_calls"
-    blocks=$((blocks + $(grep -cxF "$name" "$STUB_STATE/grow_calls")))
-  fi
+  case "$fmt" in
+    *%b*)
+      if grep -qxF "$name" "$STUB_STATE/slow_stat" && [ -e "$STUB_STATE/reading" ]; then sleep 3; fi
+      if grep -qxF "$name" "$STUB_STATE/grow"; then
+        printf '%s\n' "$name" >> "$STUB_STATE/grow_calls"
+        grown="$(grep -cxF "$name" "$STUB_STATE/grow_calls")"
+        cap="$(STUB_NAME="$name" awk -F'\t' '$1 == ENVIRON["STUB_NAME"] { print $2; exit }' "$STUB_STATE/grow_max")"
+        if [ -n "$cap" ] && [ "$grown" -gt "$cap" ]; then grown="$cap"; fi
+        blocks=$((blocks + grown))
+      fi ;;
+  esac
   out="${fmt//"%z"/$size}"
   out="${out//"%Sf"/$flags}"
   out="${out//"%b"/$blocks}"
@@ -138,6 +150,7 @@ if [ -f "$STUB_STATE/block" ] && grep -qxF "$name" "$STUB_STATE/block"; then
 fi
 if grep -qxF "$name" "$STUB_STATE/hang"; then
   echo $$ >> "$STUB_STATE/hang_pids"
+  : > "$STUB_STATE/reading"
   exec sleep 30
 fi
 if grep -qxF "$name" "$STUB_STATE/slow"; then
@@ -506,6 +519,44 @@ assert_eq  "upper limit 10m: exit status" 64 "$rc"
 assert_has "upper limit 10m: says what is wrong" "DROPBOX_FIX_READ_MAX" "$(cat "$T/stderr")"
 assert_has "upper limit 10m: usage text" "local-status" "$(cat "$T/stderr")"
 assert_eq  "upper limit 10m: no file read" 0 "$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / a read that grows and then stops is stopped after the wait
+setup
+export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=60
+mkfile stall.pdf 3000 dataless
+echo stall.pdf >> "$STUB_STATE/hang"
+echo stall.pdf >> "$STUB_STATE/grow"
+printf 'stall.pdf\t4\n' >> "$STUB_STATE/grow_max"
+started=$SECONDS
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+took=$((SECONDS - started))
+assert_eq     "grows then stalls: exit status" 2 "$rc"
+assert_has    "grows then stalls: stopped with no growth" "with no growth for 2s" "$(cat "$T/stderr")"
+assert_lacks  "grows then stalls: not at the upper limit" "at the upper limit" "$(cat "$T/stderr")"
+if [ "$took" -le 20 ]; then ok "grows then stalls: stopped soon after the growth ended (took ${took}s)"
+else bad "grows then stalls: stopped soon after the growth ended" "took ${took}s; the read should stop about 2s after the last growth"; fi
+assert_no_reads_left "grows then stalls"
+teardown
+
+# spec-example: dropbox-local-files / a slow stat does not stretch the upper limit
+setup
+export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=3
+mkfile slowstat.pdf 3000 dataless
+echo slowstat.pdf >> "$STUB_STATE/hang"
+echo slowstat.pdf >> "$STUB_STATE/grow"
+echo slowstat.pdf >> "$STUB_STATE/slow_stat"
+started=$SECONDS
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+took=$((SECONDS - started))
+assert_eq  "slow stat: exit status" 2 "$rc"
+assert_eq  "slow stat: stopped at the upper limit after one poll" 1 \
+  "$(grep -cE '^  stopped after [456]s at the upper limit \(' "$T/stderr")"
+if [ "$took" -le 14 ]; then ok "slow stat: the limit was not stretched (took ${took}s)"
+else bad "slow stat: the limit was not stretched" "took ${took}s; each poll takes about 4s, the limit is 3s"; fi
+assert_no_reads_left "slow stat"
 teardown
 
 # spec-example: dropbox-local-files / download with no argument

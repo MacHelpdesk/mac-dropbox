@@ -600,12 +600,14 @@ stop_read() {
 # since the later of the start and the last time the blocks grew (READ_STOPPED_BY=no_growth),
 # or when READ_MAX seconds have passed since the start (READ_STOPPED_BY=limit), and sets
 # READ_TOOK to the seconds it ran. Blocks that cannot be read count as no growth, so such a
-# read stops after READ_WAIT seconds. Returns 0 when the read finished, 1 when it failed, 2
-# when it was stopped, and 3 when it could not be stopped. dd's standard output and error go
-# to /dev/null, so a read left behind holds no pipe of the caller. Must be called directly,
-# not in $(...): it sets READ_PID.
+# read stops after READ_WAIT seconds. Both times are counted in polls and also on the shell's
+# clock (SECONDS): each poll runs a stat, and a slow stat must not stretch a limit. The clock
+# stops a read once it has passed a limit; with a fast stat the poll count gets there first.
+# Returns 0 when the read finished, 1 when it failed, 2 when it was stopped, and 3 when it
+# could not be stopped. dd's standard output and error go to /dev/null, so a read left behind
+# holds no pipe of the caller. Must be called directly, not in $(...): it sets READ_PID.
 read_one() { # file
-  local waited=0 status since=0 last now
+  local waited=0 status since=0 last now t0 grew_at elapsed
   READ_STOPPED_BY=""
   READ_TOOK=0
   last="$(blocks_of "$1")"
@@ -613,14 +615,18 @@ read_one() { # file
   dd if="$1" of=/dev/null bs=1048576 </dev/null >/dev/null 2>&1 &
   READ_PID=$!
   release_hold
+  t0=$SECONDS
+  grew_at=$t0
   while kill -0 "$READ_PID" 2>/dev/null; do
-    if [ $((waited - since)) -ge "$READ_WAIT" ]; then
+    elapsed=$((SECONDS - t0))
+    if [ $((waited - since)) -ge "$READ_WAIT" ] || [ $((SECONDS - grew_at)) -gt "$READ_WAIT" ]; then
       READ_STOPPED_BY=no_growth
-    elif [ "$waited" -ge "$READ_MAX" ]; then
+    elif [ "$waited" -ge "$READ_MAX" ] || [ "$elapsed" -gt "$READ_MAX" ]; then
       READ_STOPPED_BY=limit
     fi
     if [ -n "$READ_STOPPED_BY" ]; then
       READ_TOOK=$waited
+      if [ "$elapsed" -gt $((waited + 1)) ]; then READ_TOOK=$elapsed; fi
       stop_read
       [ "$READ_STUCK" -eq 1 ] && return 3
       return 2
@@ -629,7 +635,7 @@ read_one() { # file
     waited=$((waited + 1))
     now="$(blocks_of "$1")"
     if [ -n "$now" ]; then
-      if [ -n "$last" ] && [ "$now" -gt "$last" ]; then since=$waited; fi
+      if [ -n "$last" ] && [ "$now" -gt "$last" ]; then since=$waited; grew_at=$SECONDS; fi
       last="$now"
     fi
   done
