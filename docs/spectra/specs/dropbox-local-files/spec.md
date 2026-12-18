@@ -221,7 +221,7 @@ Before its first read, `download` SHALL compare the online-only total (`st_size`
 ---
 ### Requirement: each download read is bounded by a timeout
 
-While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %b`, metadata only) once a second. It SHALL stop a read that has not finished (TERM, then KILL after a bounded wait) when `DROPBOX_FIX_READ_WAIT` seconds have passed since the later of the read's start and the last time the file's allocated blocks grew, or when `DROPBOX_FIX_READ_MAX` seconds have passed since the read's start, whichever comes first; a `%b` that is not a whole number counts as no growth, so a read whose file never grows is stopped after `DROPBOX_FIX_READ_WAIT` seconds. `DROPBOX_FIX_READ_MAX` SHALL default to 3600; a value that is not 1 to 5 digits SHALL print the usage text and exit 64 before anything is read (leading zeros are read as decimal); a value smaller than `DROPBOX_FIX_READ_WAIT` SHALL count as `DROPBOX_FIX_READ_WAIT`. The stderr line for a stopped read SHALL be `  stopped after <n>s with no growth for <w>s (<a> of <s> bytes allocated on this Mac)` or `  stopped after <n>s at the upper limit (<a> of <s> bytes allocated on this Mac)`, where n is the seconds the read ran, w is `DROPBOX_FIX_READ_WAIT`, a is the file's allocated bytes (`%b` times 512, 0 when it is not a whole number) and s its size. `download` SHALL count that file as still online-only for this pass, and SHALL continue with the next file unless the stop rule for consecutive timeouts applies or the read could not be stopped (then no further file is read, see the pacing requirement); a read stopped at either limit counts as a timed-out read. The read's standard output and error SHALL go to `/dev/null`, so a read left behind holds no pipe of the caller. A SIGINT, SIGTERM or SIGHUP that arrives while a read is being started SHALL be kept until the read's process id has been recorded and handled then, so that the exit cleanup always has a read to stop.
+While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %b`, metadata only) once a second. It SHALL stop a read that has not finished (TERM, then KILL after a bounded wait) when `DROPBOX_FIX_READ_WAIT` seconds have passed since the later of the read's start and the last time the file's allocated blocks grew, or when `DROPBOX_FIX_READ_MAX` seconds have passed since the read's start, whichever comes first; a `%b` that is not a whole number counts as no growth, so a read whose file never grows is stopped after `DROPBOX_FIX_READ_WAIT` seconds. Each of the two times SHALL be measured both as the number of one-second polls and on the shell's clock (`SECONDS`), and the read SHALL stop as soon as either measure reaches the limit (on the clock, once it has passed the limit), so a slow `stat` does not stretch a limit beyond about one second plus one `stat`. `DROPBOX_FIX_READ_MAX` SHALL default to 3600; a value that is not 1 to 5 digits SHALL print the usage text and exit 64 before anything is read (leading zeros are read as decimal); a value smaller than `DROPBOX_FIX_READ_WAIT` SHALL count as `DROPBOX_FIX_READ_WAIT`. The stderr line for a stopped read SHALL be `  stopped after <n>s with no growth for <w>s (<a> of <s> bytes allocated on this Mac)` or `  stopped after <n>s at the upper limit (<a> of <s> bytes allocated on this Mac)`, where n is the seconds the read ran (the number of polls, or the clock's count when that is more than one larger), w is `DROPBOX_FIX_READ_WAIT`, a is the file's allocated bytes (`%b` times 512, 0 when it is not a whole number) and s its size. `download` SHALL count that file as still online-only for this pass, and SHALL continue with the next file unless the stop rule for consecutive timeouts applies or the read could not be stopped (then no further file is read, see the pacing requirement); a read stopped at either limit counts as a timed-out read. The read's standard output and error SHALL go to `/dev/null`, so a read left behind holds no pipe of the caller. A SIGINT, SIGTERM or SIGHUP that arrives while a read is being started SHALL be kept until the read's process id has been recorded and handled then, so that the exit cleanup always has a read to stop.
 
 #### Scenario: a read hangs
 
@@ -275,15 +275,25 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 - **WHEN** `dropbox-fix.sh download <folder>` runs
 - **THEN** the read of `grow.pdf` is stopped at the upper limit after three seconds or more, not after one, and the exit code is 2
 
+##### Example: a read that grows and then stops is stopped after the wait
+
+- **GIVEN** `DROPBOX_FIX_READ_WAIT=2`, `DROPBOX_FIX_READ_MAX=60`, and `stall.pdf` whose read never returns and whose allocated blocks grow at its first four `%b` reads and then stay the same
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** stderr has a stop line that contains `with no growth for 2s` and none that contains `at the upper limit`, the run ends within 20 seconds, and the exit code is 2
+
+##### Example: a slow stat does not stretch the upper limit
+
+- **GIVEN** `DROPBOX_FIX_READ_WAIT=2`, `DROPBOX_FIX_READ_MAX=3`, and `slowstat.pdf` whose read never returns, whose allocated blocks grow at every `%b` read, and whose `%b` reads take three seconds once its read has started
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** stderr has a stop line `  stopped after <n>s at the upper limit` with n from 4 to 6 (one poll, not three), the run ends within 14 seconds, and the exit code is 2
+
 
 <!-- @trace
-source: idd-56-read-progress
+source: idd-56-fix0
 updated: 2026-12-18
 code:
   - CHANGELOG.md
-  - CLAUDE.md
   - README.md
-  - plugin/.claude-plugin/plugin.json
   - plugin/scripts/dropbox-fix.sh
   - plugin/skills/dropbox-use/SKILL.md
 tests:
