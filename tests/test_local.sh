@@ -270,14 +270,19 @@ EOF
 # that hinge on a second are exact: a DEBUG trap (functrace, so it runs inside read_one) sets
 # SECONDS before every command; `sleep 1` moves the fake clock one second (stop_read's too)
 # and read_one's %b sample FAKE_SAMPLE_COST seconds (default 3, which is how a slow stat looks
-# on the clock). Before the sample it waits until the read of that file (read_one's $1) has
-# started, at most FAKE_START_TICKS times 0.05 seconds (default 100, five seconds), so the
-# order of events does not depend on how fast the dd stub starts; when the wait runs out it
-# leaves fake_clock_late. Every sample appends the file's name to fake_clock_samples. The
-# trap matches the text of the two commands of read_one and leaves a mark for each:
-# fake_clock_pause for its `sleep 1` (only inside read_one) and fake_clock_used for its
-# sample; fake_clock_ran fails when either mark is missing (the hook never ran) or when
-# fake_clock_late exists. With an argument, the file starts with the stuck_env kill function.
+# on the clock). At read_one's `READ_PID=$!` it appends the file's name (read_one's $1) to
+# fake_clock_reads; before a sample it waits until read_started lists that file as many times,
+# so it waits for the current read of the file, also when the file is read again; at most
+# FAKE_START_TICKS times 0.05 seconds (default 100, five seconds), so the order of events does
+# not depend on how fast the dd stub starts; when the wait runs out it leaves fake_clock_late.
+# Every sample appends the file's name to fake_clock_samples. After setting SECONDS at a sample
+# it reads it back and leaves fake_clock_set when the value is the fake one (the fake clock
+# starts at 1000; the script's own clock starts near 0). The trap matches the text of three
+# commands of read_one and leaves a mark for each: fake_clock_pause for its `sleep 1` (only
+# inside read_one), fake_clock_reads for `READ_PID=$!` and fake_clock_used for its sample;
+# fake_clock_ran fails when one of them or fake_clock_set is missing (the hook never ran, or
+# the clock was not replaced) or when fake_clock_late exists. With an argument, the file starts
+# with the stuck_env kill function.
 fake_clock_env() { # [stuck]; prints the path of the file
   : > "$T/fake_clock_env"
   [ "${1:-}" = stuck ] && cat "$(stuck_env)" >> "$T/fake_clock_env"
@@ -287,21 +292,27 @@ __FAKE_CLOCK=1000
 trap 'case "$BASH_COMMAND" in
   "sleep 1") __FAKE_CLOCK=$((__FAKE_CLOCK + 1))
     [ "${FUNCNAME[0]:-}" = read_one ] && : > "$STUB_STATE/fake_clock_pause" ;;
+  "READ_PID=\$!") [ "${FUNCNAME[0]:-}" = read_one ] && printf "%s\n" "${1##*/}" >> "$STUB_STATE/fake_clock_reads" ;;
   now=*blocks_of*)
     __fc_f="${1##*/}"; __fc_n=0
-    while ! grep -qxF -- "$__fc_f" "$STUB_STATE/read_started" 2>/dev/null && [ "$__fc_n" -lt "${FAKE_START_TICKS:-100}" ]; do /bin/sleep 0.05; __fc_n=$((__fc_n + 1)); done
-    grep -qxF -- "$__fc_f" "$STUB_STATE/read_started" 2>/dev/null || : > "$STUB_STATE/fake_clock_late"
+    __fc_k=$(grep -cxF -- "$__fc_f" "$STUB_STATE/fake_clock_reads" 2>/dev/null); [ "${__fc_k:-0}" -ge 1 ] || __fc_k=1
+    while __fc_s=$(grep -cxF -- "$__fc_f" "$STUB_STATE/read_started" 2>/dev/null); [ "${__fc_s:-0}" -lt "$__fc_k" ] && [ "$__fc_n" -lt "${FAKE_START_TICKS:-100}" ]; do /bin/sleep 0.05; __fc_n=$((__fc_n + 1)); done
+    [ "${__fc_s:-0}" -ge "$__fc_k" ] || : > "$STUB_STATE/fake_clock_late"
     printf "%s\n" "$__fc_f" >> "$STUB_STATE/fake_clock_samples"
     __FAKE_CLOCK=$((__FAKE_CLOCK + ${FAKE_SAMPLE_COST:-3})); : > "$STUB_STATE/fake_clock_used" ;;
-esac; SECONDS=$__FAKE_CLOCK' DEBUG
+esac; SECONDS=$__FAKE_CLOCK
+case "$BASH_COMMAND" in now=*blocks_of*) [ "$SECONDS" -ge 1000 ] && : > "$STUB_STATE/fake_clock_set" ;; esac' DEBUG
 EOF
   printf '%s\n' "$T/fake_clock_env"
 }
 fake_clock_ran() { # test name
   if [ -e "$STUB_STATE/fake_clock_late" ]; then
     bad "$1: the fake clock ran" "a sample came before the read of its file had started (the wait for read_started ran out); the order of events was not the one the test sets up"
-  elif [ -e "$STUB_STATE/fake_clock_pause" ] && [ -e "$STUB_STATE/fake_clock_used" ]; then ok "$1: the fake clock ran"
-  else bad "$1: the fake clock ran" "the hook never ran: the trap did not see read_one's sleep 1 ($( [ -e "$STUB_STATE/fake_clock_pause" ] && echo seen || echo missing)) or its %b sample ($( [ -e "$STUB_STATE/fake_clock_used" ] && echo seen || echo missing))"; fi
+  elif [ -e "$STUB_STATE/fake_clock_pause" ] && [ -s "$STUB_STATE/fake_clock_reads" ] && [ -e "$STUB_STATE/fake_clock_used" ] && [ -e "$STUB_STATE/fake_clock_set" ]; then ok "$1: the fake clock ran"
+  else bad "$1: the fake clock ran" "the hook never ran or the clock was not replaced: read_one's sleep 1 ($( [ -e "$STUB_STATE/fake_clock_pause" ] && echo seen || echo missing)), its READ_PID=\$! ($( [ -s "$STUB_STATE/fake_clock_reads" ] && echo seen || echo missing)), its %b sample ($( [ -e "$STUB_STATE/fake_clock_used" ] && echo seen || echo missing)), SECONDS read back as the fake clock at a sample ($( [ -e "$STUB_STATE/fake_clock_set" ] && echo yes || echo no))"; fi
+}
+one_stop_line() { # test name: $T/stderr has one stop line in all, stopped or could not be stopped
+  assert_eq "$1: one stop line in all" 1 "$(grep -cE '^  (stopped|could not be stopped) after ' "$T/stderr")"
 }
 fake_clock_samples() { # file name: how many %b samples read_one took of it
   grep -cxF -- "$1" "$STUB_STATE/fake_clock_samples" 2>/dev/null || true
@@ -469,12 +480,15 @@ mkfile a.pdf 1000 dataless
 mkfile hang.pdf 2000 dataless
 echo hang.pdf >> "$STUB_STATE/hang"
 started=$SECONDS
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
+fake_clock_ran "hang"
 assert_eq "hang: exit status"        2 "$rc"
 assert_eq "hang: a.pdf downloaded"   1 "$(sig downloaded)"
 assert_eq "hang: listed" "hang.pdf" "$(sig online_only_file)"
 assert_eq "hang: hang.pdf read twice" 2 "$(reads hang.pdf)"
+assert_eq "hang: two stop lines in all, each read stopped after exactly 2s" "2|2" \
+  "$(grep -cE '^  (stopped|could not be stopped) after ' "$T/stderr")|$(grep -cxF '  stopped after 2s with no growth for 2s (0 of 2000 bytes allocated on this Mac)' "$T/stderr")"
 if [ "$took" -le 15 ]; then ok "hang: reads stopped (took ${took}s)"
 else bad "hang: reads stopped" "took ${took}s; each read should end after about 2s"; fi
 assert_no_reads_left "hang"
@@ -525,10 +539,10 @@ fake_clock_ran "progress"
 assert_has "progress: first read named"  "pass 1, file 1/2: a.pdf"    "$ERR"
 assert_has "progress: first read done"   "  done in "                 "$ERR"
 assert_has "progress: second read named" "pass 1, file 2/2: hang.pdf" "$ERR"
-# a.pdf becomes local in pass 1, so pass 2 reads hang.pdf again: one stop line per read of it
-assert_eq  "progress: each read of hang.pdf stopped after exactly 2s, one line per read" \
-  "$(reads hang.pdf)|$(reads hang.pdf)" \
-  "$(printf '%s\n' "$ERR" | grep -c '^  stopped after ')|$(printf '%s\n' "$ERR" | grep -cxF '  stopped after 2s with no growth for 2s (0 of 2000 bytes allocated on this Mac)')"
+# a.pdf becomes local in pass 1, so pass 2 reads hang.pdf again: two reads, one stop line each
+assert_eq  "progress: two reads of hang.pdf, two stop lines in all, each stopped after exactly 2s" \
+  "2|2|2" \
+  "$(reads hang.pdf)|$(printf '%s\n' "$ERR" | grep -cE '^  (stopped|could not be stopped) after ')|$(printf '%s\n' "$ERR" | grep -cxF '  stopped after 2s with no growth for 2s (0 of 2000 bytes allocated on this Mac)')"
 assert_eq  "progress: nothing on stdout" "" "$(grep '^pass ' "$T/stdout")"
 assert_no_reads_left "progress"
 teardown
@@ -561,6 +575,7 @@ mkfile hang.pdf 2000 dataless 3
 echo hang.pdf >> "$STUB_STATE/hang"
 FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" >/dev/null 2>"$T/stderr"; rc=$?
 fake_clock_ran "stop line"
+one_stop_line "stop line"
 assert_eq "stop line: exit status" 2 "$rc"
 assert_eq "stop line: names the limit and the allocated bytes after exactly 2s, in one line" 1 \
   "$(grep -cxF '  stopped after 2s with no growth for 2s (1536 of 2000 bytes allocated on this Mac)' "$T/stderr")"
@@ -610,6 +625,7 @@ started=$SECONDS
 OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
 fake_clock_ran "upper limit"
+one_stop_line "upper limit"
 assert_eq  "upper limit: exit status" 2 "$rc"
 assert_eq  "upper limit: stopped at the upper limit after exactly 4s, in one line" 1 \
   "$(grep -cE '^  stopped after 4s at the upper limit \(' "$T/stderr")"
@@ -630,6 +646,7 @@ started=$SECONDS
 OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
 fake_clock_ran "limit below wait"
+one_stop_line "limit below wait"
 assert_eq  "limit below wait: exit status" 2 "$rc"
 assert_eq  "limit below wait: stopped at the upper limit after exactly three seconds" 1 \
   "$(grep -cE '^  stopped after 3s at the upper limit \(' "$T/stderr")"
@@ -660,6 +677,7 @@ started=$SECONDS
 OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
 fake_clock_ran "grows then stalls"
+one_stop_line "grows then stalls"
 assert_eq     "grows then stalls: exit status" 2 "$rc"
 assert_eq     "grows then stalls: the wait counts from the last growth, exactly 4s, in one line" 1 \
   "$(grep -cE '^  stopped after 4s with no growth for 2s \(' "$T/stderr")"
@@ -678,6 +696,7 @@ echo slowstat.pdf >> "$STUB_STATE/hang"
 echo slowstat.pdf >> "$STUB_STATE/grow"
 OUT="$(FAKE_SAMPLE_COST=3 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 fake_clock_ran "slow stat"
+one_stop_line "slow stat"
 assert_eq  "slow stat: exit status" 2 "$rc"
 assert_eq  "slow stat: one %b sample" 1 "$(fake_clock_samples slowstat.pdf)"
 assert_eq  "slow stat: stopped at the upper limit after exactly 4s, in one line" 1 \
@@ -693,6 +712,7 @@ mkfile still.pdf 3000 dataless
 echo still.pdf >> "$STUB_STATE/hang"
 OUT="$(FAKE_SAMPLE_COST=3 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 fake_clock_ran "slow stat, no growth"
+one_stop_line "slow stat, no growth"
 assert_eq  "slow stat, no growth: exit status" 2 "$rc"
 assert_eq  "slow stat, no growth: one %b sample" 1 "$(fake_clock_samples still.pdf)"
 assert_eq  "slow stat, no growth: stopped after exactly 4s, in one line" 1 \
@@ -718,6 +738,7 @@ both_limits() { # READ_MAX
 setup
 both_limits 5
 fake_clock_ran "both passed, limit first"
+one_stop_line "both passed, limit first"
 assert_eq     "both passed, limit first: exit status" 2 "$rc"
 assert_eq     "both passed, limit first: stopped at the upper limit after 8s" 1 \
   "$(grep -cxF '  stopped after 8s at the upper limit (512 of 3000 bytes allocated on this Mac)' "$T/stderr")"
@@ -729,6 +750,7 @@ teardown
 setup
 both_limits 7
 fake_clock_ran "both passed, wait first"
+one_stop_line "both passed, wait first"
 assert_eq     "both passed, wait first: exit status" 2 "$rc"
 assert_eq     "both passed, wait first: stopped with no growth after 8s" 1 \
   "$(grep -cxF '  stopped after 8s with no growth for 2s (512 of 3000 bytes allocated on this Mac)' "$T/stderr")"
@@ -740,6 +762,7 @@ teardown
 setup
 both_limits 6
 fake_clock_ran "both passed, same second"
+one_stop_line "both passed, same second"
 assert_eq     "both passed, same second: exit status" 2 "$rc"
 assert_eq     "both passed, same second: counted as no growth" 1 \
   "$(grep -cxF '  stopped after 8s with no growth for 2s (512 of 3000 bytes allocated on this Mac)' "$T/stderr")"
@@ -756,6 +779,7 @@ echo grow.pdf >> "$STUB_STATE/hang"
 echo grow.pdf >> "$STUB_STATE/grow"
 OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 fake_clock_ran "upper limit 08"
+one_stop_line "upper limit 08"
 assert_eq     "upper limit 08: exit status" 2 "$rc"
 assert_eq     "upper limit 08: stopped at the upper limit after exactly 8 seconds" 1 \
   "$(grep -cE '^  stopped after 8s at the upper limit \(' "$T/stderr")"
@@ -773,6 +797,7 @@ echo grow.pdf >> "$STUB_STATE/hang"
 echo grow.pdf >> "$STUB_STATE/grow"
 OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 fake_clock_ran "upper limit 0"
+one_stop_line "upper limit 0"
 assert_eq     "upper limit 0: exit status" 2 "$rc"
 assert_eq     "upper limit 0: counted as the wait, exactly 2 seconds" 1 \
   "$(grep -cE '^  stopped after 2s at the upper limit \(' "$T/stderr")"
@@ -801,6 +826,7 @@ echo odd.pdf >> "$STUB_STATE/hang"
 echo odd.pdf >> "$STUB_STATE/bad_blocks"
 OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 fake_clock_ran "bad %b"
+one_stop_line "bad %b"
 assert_eq  "bad %b: exit status" 2 "$rc"
 assert_eq  "bad %b: good.pdf is read first (the scan sorts by name)" 1 "$(grep -c 'file 1/2: good.pdf$' "$T/stderr")"
 assert_lacks "bad %b: no arithmetic error (value too great)" "value too great" "$(cat "$T/stderr")"
@@ -840,6 +866,7 @@ printf 'stuck.pdf\t2\n' >> "$STUB_STATE/grow_max"
 : > "$STUB_STATE/stuck"
 OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env stuck)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 fake_clock_ran "not stopped"
+one_stop_line "not stopped"
 assert_eq  "not stopped: exit status" 2 "$rc"
 assert_eq  "not stopped: the line names the 4 seconds the read ran and no growth" 1 \
   "$(grep -cxF '  could not be stopped after 4s with no growth for 2s' "$T/stderr")"
@@ -861,6 +888,7 @@ echo stuck.pdf >> "$STUB_STATE/grow"
 : > "$STUB_STATE/stuck"
 OUT="$(BASH_ENV="$(fake_clock_env stuck)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 fake_clock_ran "not stopped at the limit"
+one_stop_line "not stopped at the limit"
 assert_eq  "not stopped at the limit: exit status" 2 "$rc"
 assert_eq  "not stopped at the limit: the line names the 4 seconds the read ran and the limit" 1 \
   "$(grep -cxF '  could not be stopped after 4s at the upper limit' "$T/stderr")"
