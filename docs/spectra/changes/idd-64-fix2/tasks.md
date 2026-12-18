@@ -10,4 +10,4 @@
 
 ## 3. Documents
 
-- [ ] 3.1 [after: 2.3] `CHANGELOG.md` 0.10.4: the handshake order, the tests whose seconds are exact on the fake clock (named), the wall-time bounds left on the real clock (named), the per-file wait and its timeout mark. `CLAUDE.md`: the poll sentence names the stop line and `still_online_only_allocated_bytes`; the fake clock's wait, timeout mark and sample count; the handshake order; no slow `stat` in the stub. `README.md`: test counts. Verification: content review.
+- [x] 3.1 [after: 2.3] `CHANGELOG.md` 0.10.4: the handshake order, the tests whose seconds are exact on the fake clock (named), the wall-time bounds left on the real clock (named), the per-file wait and its timeout mark. `CLAUDE.md`: the poll sentence names the stop line and `still_online_only_allocated_bytes`; the fake clock's wait, timeout mark and sample count; the handshake order; no slow `stat` in the stub. `README.md`: test counts. Verification: content review.
