@@ -4,10 +4,10 @@
 
 `pgrep` 查詢失敗不再當成「沒有這個程序」（#68）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔。
 
-- 原因：在 UTF-8 的 locale 下，只要有一個屬於使用者的程序，參數帶有不合法的 UTF-8，macOS 的 `pgrep` 就什麼都不印、以 3 結束（macOS 27.4 上重現過）。腳本只看有沒有印出 pid，於是把正在跑的程序報成沒在跑。`pgrep -g` 不受影響。
+- 原因：在 UTF-8 的 locale 下，只要有一個屬於使用者的程序帶有不合法的 UTF-8，macOS 的 `pgrep` 就可能什麼都不印、以 3 結束。在 macOS 27.4 上量到：位元組在任何一個參數裡時，`pgrep -f` 失敗（`probe` 的延伸與殘留的 `sqlite3`）；在程序的名稱（argv[0]）裡時，`pgrep -x` 也失敗（Dropbox 主程式與 `fileproviderd`，包括 `download` 與 `restart-fileproviderd`）。腳本只看有沒有印出 pid，於是把正在跑的程序報成沒在跑。沒有樣式的 `pgrep -g` 不受影響。
 - `dropbox-fix.sh` 的每一次查詢都改用 `LC_ALL=C`，這種程序不再影響結果。
-- 查詢仍然失敗時（結束碼不是 0 或 1）：`probe` 的 `dropbox_app`、`dropbox_extension`、`fileproviderd`、`stray_sqlite3` 印 `unknown`，知識庫裡靠它們的條目不成立；`download` 照常讀下一個檔，在 stderr 說這次沒有查到 `fileproviderd`，下一次查到時照常比對（開始時就查不到，這次下載不比對，也說一聲）；`restart-fileproviderd` 說查不到，不送訊號，也不說沒在執行。送了訊號之後才查不到時，說不知道新的有沒有出現，結束碼仍是 2。
-- `dropbox-fix` 說明 `unknown` 的意思，以及 `confirm` 指令裡的 `pgrep` 印出 `illegal byte sequence` 時怎麼辦。
+- 查詢仍然失敗時（結束碼不是 0 或 1）：`probe` 的 `dropbox_app`、`dropbox_extension`、`fileproviderd`、`stray_sqlite3` 印 `unknown`，知識庫裡靠它們的條目不成立；`download` 照常讀下一個檔，在 stderr 說這次沒有查到 `fileproviderd`，下一次查到時照常比對（開始時就查不到，這次下載不比對，也說一聲）；`restart-fileproviderd` 說查不到，不送訊號，也不說沒在執行。送了訊號之後才查不到時，說不知道新的有沒有出現，結束碼仍是 2。`pgrep` 的錯誤與結束碼都留在 stderr。這些行為只在測試裡用替身驗過；`LC_ALL=C` 讓 `probe` 找得到程序，是用真的 `pgrep` 與真的起來的程序驗的（macOS 27.4）。
+- `dropbox-fix` 說明 `unknown` 的意思、`restart-fileproviderd` 的結束碼 1 與 2 各有哪幾種情形，以及 `confirm` 指令裡的 `pgrep` 印出 `illegal byte sequence` 時怎麼辦。`dropbox-use` 說明 stderr 出現 `fileproviderd could not be looked up` 時要告訴使用者。
 - 測試裡找真的程序的地方（`tests/test_local.sh` 的 `pids_of`）也改用 `LC_ALL=C`，並把查詢失敗和「沒有這個程序」分開。
 
 ## 0.10.4 — 2026-12-19

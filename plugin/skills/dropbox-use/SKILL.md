@@ -131,7 +131,7 @@ dropbox-fix.sh probe
 DROPBOX_FIX_PAUSE=180 dropbox-fix.sh download PATH
 ```
 
-一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（不設時不停；連續讀檔時看過 Dropbox 的 `fileproviderd` 自己結束，見 #34，所以一律帶 180）。兩次執行之間的等待只有 Terminal 那條路有，這裡沒有。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對；pid 變了就不再讀，印出 `stopped=fileproviderd_restarted`，結束碼 2（開始時讀不到 pid 就不比對）。某個讀取停不下來也不再讀，印出 `stopped=read_not_stopped`。
+一次只讀一個檔，檔與檔之間停 `DROPBOX_FIX_PAUSE` 秒（不設時不停；連續讀檔時看過 Dropbox 的 `fileproviderd` 自己結束，見 #34，所以一律帶 180）。兩次執行之間的等待只有 Terminal 那條路有，這裡沒有。讀檔前記下 `fileproviderd` 的 pid，每讀完一個、每停完一次都比對；pid 變了就不再讀，印出 `stopped=fileproviderd_restarted`，結束碼 2（開始時沒有 `fileproviderd` 在跑就不比對）。查 pid 失敗時（stderr 有 `fileproviderd could not be looked up`）那一次不比對、照常往下讀，一開始就失敗則整次都不比對；看到這一行就告訴使用者，這次下載期間 `fileproviderd` 有沒有重啟沒有全部檢查到。某個讀取停不下來也不再讀，印出 `stopped=read_not_stopped`。
 
 結束碼 1 的幾列由上往下，先符合的為準；比對的是 stderr 每一行的**開頭**，不是行內任何位置（檔名裡可能剛好有同樣的字）。
 
@@ -172,7 +172,7 @@ dropbox-fix.sh download-via-terminal PATH
 
 它在使用者的桌面開一個 Terminal.app 視窗跑同一個 `download`，等 Terminal 接下指令就返回（最多等 60 秒），印出 `run_id=<8 個英數字>`。這條路的檢查、鎖與計時由 plugin 附的小工具 `dropbox-run` 做（#36）；沒有核對過的 `dropbox-run` 時結束碼 10，改走〈交給使用者在 Finder 下載〉第 5 種。路徑不會寫進 AppleScript 或視窗裡的指令；它的契約是：交給視窗的東西與這次執行寫出的所有檔案（下載清單、進度、結果、停止原因），都只放在它自己建立的執行目錄 `~/.local/state/mac-dropbox/runs/<run id>` 裡；`runs` 資料夾與執行目錄都必須是使用者自己的、權限剛好 700、沒有任何 ACL；從家目錄到 `runs` 的每一層不可以是捷徑，從 `/` 到 `runs` 的每一層都不能讓別的帳號修改（屬於使用者或 root、group 與 others 不能寫（有 sticky bit 的除外）、沒有允許權限的 ACL 項目；只收回權限的 deny 項目不擋），由上往下逐層開啟、逐層檢查，交給 Terminal 的是檢查過的實體路徑；否則不開 Terminal。只防別的帳號：同一個帳號的程序本來就能改這些檔案，視為可信。視窗跑的是建立執行目錄當下複製的腳本與 `dropbox-run`，之後更新 plugin 不影響它。一次只能有一個 Terminal 下載：視窗裡的程式對 `runs/lock` 取得系統的檔案鎖，它啟動的下載與每一個讀取都持有同一把鎖，最後一個結束時由系統釋放，所以不會有殘留的鎖要清；另一個在跑時，新的會被拒絕（結束碼 9；建立執行目錄前與叫 Terminal 前各查一次）。
 
-視窗那邊一次只下載一個檔，檔與檔之間停 180 秒；每次執行的第一個讀取前，都先等到距離上一次執行最後一個讀取滿 180 秒（時間記在 `runs/last-read`）；沒有可信的紀錄（第一次用、紀錄寫不進去或讀不到、上次執行沒跑完、重開過機）就等滿 180 秒；計時不看系統時鐘，改系統時間不影響。`fileproviderd` 的 pid 中途變了就整批停下，輸出 `stopped=fileproviderd_restarted`（2026-12-05 連續讀檔時 `fileproviderd` 自己結束過一次，見 #34）；開始時讀不到 pid 就不做這個比對。某個讀取停不下來也整批停下，輸出 `stopped=read_not_stopped`。這兩個停止原因優先於 `stopped=timeouts`、`stopped=fast_failures`。每個檔的讀取上限是預設的 300 秒。結束碼：
+視窗那邊一次只下載一個檔，檔與檔之間停 180 秒；每次執行的第一個讀取前，都先等到距離上一次執行最後一個讀取滿 180 秒（時間記在 `runs/last-read`）；沒有可信的紀錄（第一次用、紀錄寫不進去或讀不到、上次執行沒跑完、重開過機）就等滿 180 秒；計時不看系統時鐘，改系統時間不影響。`fileproviderd` 的 pid 中途變了就整批停下，輸出 `stopped=fileproviderd_restarted`（2026-12-05 連續讀檔時 `fileproviderd` 自己結束過一次，見 #34）；開始時沒有 `fileproviderd` 在跑就不做這個比對。查 pid 失敗時（`--- download messages ---` 之後有 `fileproviderd could not be looked up`）那一次不比對、照常往下讀，一開始就失敗則整次都不比對；看到這一行就告訴使用者，這次下載期間 `fileproviderd` 有沒有重啟沒有全部檢查到。某個讀取停不下來也整批停下，輸出 `stopped=read_not_stopped`。這兩個停止原因優先於 `stopped=timeouts`、`stopped=fast_failures`。每個檔的讀取上限是預設的 300 秒。結束碼：
 
 | 結束碼 | 意思 | 接下來 |
 |---|---|---|

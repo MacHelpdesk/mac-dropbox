@@ -222,8 +222,8 @@ echo "tab 1 of window id 1"
 exit 0
 EOF
   # pgrep answers fileproviderd's pid from $STUB_STATE/fpd, one line per call in order and the
-  # last one repeated; a line `error` prints no pid and exits 3, as pgrep does on an internal
-  # error. Without the file it answers 100, so the pid never changes. A call in another locale
+  # last one repeated; a line `none` prints nothing and exits 1 (no such process), a line
+  # `error` prints no pid and exits 3, as pgrep does on an internal error. Without the file it answers 100, so the pid never changes. A call in another locale
   # than C (#68) is recorded in $STUB_STATE/pgrep_locale.
   cat > "$T/bin/pgrep" <<'EOF'
 #!/bin/bash
@@ -232,6 +232,7 @@ f="$STUB_STATE/fpd"
 if [ -s "$f" ]; then
   line="$(head -1 "$f")"
   if [ "$(wc -l < "$f" | tr -d ' ')" -gt 1 ]; then tail -n +2 "$f" > "$f.new" && mv "$f.new" "$f"; fi
+  [ "$line" != none ] || exit 1
   if [ "$line" = error ]; then echo "pgrep: Regular expression evaluation error (illegal byte sequence)" >&2; exit 3; fi
   echo "$line"
 else
@@ -1470,7 +1471,7 @@ mkfile a.pdf 1000 dataless
 mkfile b.pdf 1000 dataless
 echo on > "$STUB_STATE/policy"
 printf '100\n200\n' > "$STUB_STATE/fpd"
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+OUT="$(env -u LC_ALL /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "fpd restart: exit status" 2 "$rc"
 assert_has "fpd restart: stopped" "stopped=fileproviderd_restarted" "$OUT"
 assert_eq  "fpd restart: one read" 1 "$(reads)"
@@ -1486,7 +1487,7 @@ printf '100\nerror\n100\n' > "$STUB_STATE/fpd"
 OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "fpd lookup fails: exit status" 0 "$rc"
 assert_eq  "fpd lookup fails: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
-assert_eq  "fpd lookup fails: one line says it was not checked" 1 "$(grep -c 'fileproviderd could not be looked up' "$T/stderr")"
+assert_eq  "fpd lookup fails: one line says it was not checked" 1 "$(grep -c 'fileproviderd could not be looked up.*exit status 3.*was not checked this time' "$T/stderr")"
 assert_lacks "fpd lookup fails: not called a change" "fileproviderd changed" "$(cat "$T/stderr")"
 teardown
 
@@ -1507,7 +1508,31 @@ printf 'error\n100\n200\n' > "$STUB_STATE/fpd"
 OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "fpd lookup fails at the start: exit status" 0 "$rc"
 assert_eq  "fpd lookup fails at the start: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
-assert_eq  "fpd lookup fails at the start: one line says a restart will not be noticed" 1 "$(grep -c 'fileproviderd could not be looked up' "$T/stderr")"
+assert_eq  "fpd lookup fails at the start: one line says a restart will not be noticed" 1 "$(grep -c 'fileproviderd could not be looked up.*will not be noticed' "$T/stderr")"
+assert_eq  "fpd lookup fails at the start: not looked up again" "100 200" "$(tr '\n' ' ' < "$STUB_STATE/fpd" | sed 's/ $//')"
+teardown
+
+# spec-example: dropbox-local-files / fileproviderd is gone during the download
+# pgrep exits 1: none runs, which is a change and not a lookup that failed.
+setup
+for f in a b c; do mkfile $f.pdf 1000 dataless; done
+printf '100\nnone\n' > "$STUB_STATE/fpd"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "fpd gone: exit status" 2 "$rc"
+assert_eq  "fpd gone: stopped after the first read" "fileproviderd_restarted|1" "$(sig stopped)|$(reads)"
+assert_has "fpd gone: says that none runs" "fileproviderd changed (pid 100 -> none)" "$(cat "$T/stderr")"
+assert_lacks "fpd gone: not called a failed lookup" "could not be looked up" "$(cat "$T/stderr")"
+teardown
+
+# spec-example: dropbox-local-files / no fileproviderd at the start skips the check
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.pdf 1000 dataless
+printf 'none\n100\n200\n' > "$STUB_STATE/fpd"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "no fpd at the start: exit status" 0 "$rc"
+assert_eq  "no fpd at the start: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
+assert_lacks "no fpd at the start: not called a failed lookup" "could not be looked up" "$(cat "$T/stderr")"
 teardown
 
 # spec-example: dropbox-local-files / unreadable subfolder reported

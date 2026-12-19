@@ -85,7 +85,7 @@ marketplace 索引在 [`MacHelpdesk/mac-helpdesk`](https://github.com/MacHelpdes
 | `plugin/scripts/skill-hint.sh prompt`／`bash`／`read` | hook 的入口：從 stdin 讀 hook 的輸入，印出零個或一個 JSON 物件，結束碼一律是 0 | 會：在 plugin 的資料目錄寫空的記號檔；只附說明，不擋也不核准任何指令 |
 | `plugin/scripts/hint.js` | 由 `skill-hint.sh` 呼叫，解讀 hook 的輸入並判斷；詞表、動詞、路徑的封閉列舉在檔案開頭 | 不會 |
 
-測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`）與 `stat`、`df`、`dd`、`osascript`（`iopolicy.js` 照設定回答；叫 Terminal 的那一次只記錄參數與輸入，不開視窗）、`pgrep`（照設定回答 `fileproviderd` 的 pid）（`test_local.sh`），不碰真的 daemon 與 Dropbox：
+測試用替身指令取代 `pgrep`、`fileproviderctl`、`kill`（`test_probe.sh`；其中一段用系統的 `pgrep` 查它自己起的兩個程序，只讀）與 `stat`、`df`、`dd`、`osascript`（`iopolicy.js` 照設定回答；叫 Terminal 的那一次只記錄參數與輸入，不開視窗）、`pgrep`（照設定回答 `fileproviderd` 的 pid）（`test_local.sh`），不碰真的 daemon 與 Dropbox：
 
 ```bash
 bash tests/test_probe.sh
@@ -107,7 +107,7 @@ bash tests/test_privacy.sh     # scripts/check-privacy.sh 的四條規則、允�
 - **新增一個 `class` 是 `direct` 或 `ask` 的解法時**，同時改三處：`problems.json`、skill〈行為界線〉對應的那張表、README。只改 JSON，skill 的表會比 JSON 嚴，那個解法實際上不會被執行。
 - **新增訊號時**，同時改四處：`dropbox-fix.sh` 的 `probe`、`problems.json` 的 `signals`、`tests/test_probe.sh`、README 的輸出範例。
 - **`probe` 沒有回報的訊號，以及值是 `unknown` 的訊號，條件一律不成立**（`kb.js` 的 `holds`；指名要 `unknown` 的 `equals` 除外）。讀不到 domain 時不可以輸出猜測的值；寧可少一行。
-- **查程序一律經 `pgrep_mine`**（#68）：它只查目前的使用者，用 `LC_ALL=C`，並把結束碼留給呼叫端。在 UTF-8 的 locale 下，只要有一個程序的參數帶不合法的 UTF-8，`pgrep` 就什麼都不印、以 3 結束。結束碼 1 才是「沒有這個程序」；2 以上是查詢失敗，`probe` 印 `unknown`、`download` 照常往下讀並在 stderr 說這次沒查到、`restart-fileproviderd` 說查不到。不要接 `| head` 或 `| grep -c`，那會把結束碼丟掉。測試裡看有沒有殘留的程序用 `pids_of`（查詢失敗時印一個字，不會被當成沒有）；看程序有沒有在跑則看結束碼是不是 0。寫進 hook 檔的查詢跑在被測的腳本裡，用不到測試檔的函式，直接寫 `LC_ALL=C /usr/bin/pgrep`。
+- **查程序一律經 `pgrep_mine`**（#68）：它只查目前的使用者，用 `LC_ALL=C`，並把結束碼留給呼叫端。在 UTF-8 的 locale 下，只要有一個這個使用者的程序帶不合法的 UTF-8，`pgrep` 就可能什麼都不印、以 3 結束：位元組在任何一個參數裡時 `-f` 失敗，在 argv[0] 裡時 `-x` 也失敗（macOS 27.4 量到）。結束碼 1 才是「沒有這個程序」；2 以上是查詢失敗，`pgrep` 的錯誤與結束碼留在 stderr，`probe` 印 `unknown`、`download` 照常往下讀並在 stderr 說這次沒查到、`restart-fileproviderd` 說查不到。不要接 `| head` 或 `| grep -c`，那會把結束碼丟掉。測試裡看有沒有殘留的程序用 `pids_of`（查詢失敗時印一個字，不會被當成沒有）；看程序有沒有在跑則看結束碼是不是 0。寫進 hook 檔的查詢跑在被測的腳本裡，用不到測試檔的函式，直接寫 `LC_ALL=C /usr/bin/pgrep`。
 - **不要解析 dump 裡會翻譯的文字**。結構性的字（`alive`、`unable to startup`、`needs-auth`、`SqliteErrorDomain 5`）與 `last-drop-reason` 的值不會跟著系統語言變（在繁體中文的系統上看到的是英文）；`NSError` 行裡的說明文字會，所以不解析。
 - **結束 `fileproviderctl dump` 要明確 kill**。把它接到提早結束的讀取端，它不會跟著停（實測掛了兩分鐘以上）。`read_dump` 要直接呼叫，不可以放在 `$(...)` 裡：它設定的 `DUMP_PID` 要留在主 shell，中途被打斷時 `cleanup` 才結束得了那個 dump。暫存檔一律放在 `need_tmpd` 建的資料夾裡。
 - **`dump_result` 先看有沒有讀到欄位，再看有沒有 Dropbox**。dump 印出 provider 標頭後卡住是 `timeout`，不是「沒有 domain」；這正是延伸卡死時的樣子。

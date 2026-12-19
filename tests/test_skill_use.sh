@@ -346,6 +346,12 @@ assert_eq "attempts: the download exit-code table has a row for 7" 1 \
 # spec-example: dropbox-use-skill / pacing and a restart of fileproviderd
 for k in "180" "fileproviderd" "stopped=fileproviderd_restarted"; do assert_has "pacing: the Terminal section names $k" "$k" "$term"; done
 assert_has "pacing: the restart line names #34" "#34" "$(printf '%s\n' "$term" | grep 'stopped=fileproviderd_restarted' | head -1)"
+# spec-example: dropbox-use-skill / a check that did not run is passed on
+for h in "### 在 Claude 的程序裡下載" "### 在 Terminal.app 的視窗裡下載"; do
+  l="$(section "$h" | grep 'fileproviderd could not be looked up')"
+  assert_eq "restart not checked: one line in ${h#* }" 1 "$(printf '%s\n' "$l" | grep -c .)"
+  assert_has "restart not checked: ${h#* } tells the user" "告訴使用者" "$l"
+done
 # spec-example: dropbox-use-skill / scan errors are checked before online_only
 assert_has "scan errors: Step 2 says not to go on to Step 4" "Step 4" "$(printf '%s\n' "$step2" | grep 'scan_errors=')"
 # spec-example: dropbox-use-skill / Terminal row wording
