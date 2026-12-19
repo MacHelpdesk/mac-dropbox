@@ -1305,7 +1305,7 @@ When the scan is incomplete as `local-status` defines it (the listing fails, sor
 
 - **GIVEN** a Dropbox folder with `a.pdf` and `b.pdf` online-only, a policy of `on`, and a `pgrep` stub that fails with exit 2 and then answers 100 and 200
 - **WHEN** `dropbox-fix.sh download <folder>` runs
-- **THEN** the exit code is 0, `downloaded=2` is printed and no `stopped=`, and stderr has one line that says `fileproviderd could not be looked up`, names exit status 2 and says `will not be noticed`, and `pgrep` was not called again
+- **THEN** the exit code is 0, `downloaded=2` is printed and no `stopped=`, and stderr has one line that says `fileproviderd could not be looked up`, names exit status 2 and says `will not be noticed`, and `pgrep`'s own error, and `pgrep` was not called again
 
 ##### Example: fileproviderd is gone during the download
 

@@ -8,7 +8,7 @@ How `plugin/scripts/dropbox-fix.sh` looks up the processes of Dropbox and the Fi
 
 ### Requirement: probe tells a failed process lookup from no such process
 
-Every process lookup of `dropbox-fix.sh` SHALL run `pgrep` limited to the current user and with `LC_ALL=C`, and SHALL leave `pgrep`'s own error on stderr. `dropbox-fix.sh probe` SHALL print `running` for `dropbox_app`, `dropbox_extension` and `fileproviderd` when `pgrep` exits 0, `not_running` when it exits 1, and `unknown` for any other exit status; it SHALL print the number of matching processes for `stray_sqlite3` when `pgrep` exits 0 or 1 and `unknown` for any other exit status. For every lookup that failed it SHALL add one line on stderr that names the signal, the arguments and the exit status. A failed lookup SHALL NOT change the exit status of `probe` or keep it from reading the dump. `plugin/data/problems.json` SHALL list `unknown` among the values of `dropbox_app`, `dropbox_extension` and `fileproviderd`. `plugin/skills/dropbox-fix/SKILL.md` SHALL say in one paragraph that `unknown` for these four signals means that the lookup failed, that it is not treated as `not_running` or 0, that it is measured again after a minute and, when it stays `unknown`, the user is given the reason from stderr while the other signals are compared as usual, and that a `confirm` command whose `pgrep` prints `illegal byte sequence` is run again with that `pgrep` written as `LC_ALL=C pgrep` (in front of the whole command it would not reach a `pgrep` inside `$(...)`), a command of a `local` entry only after the user agreed to the rewritten form. Its Step 2 SHALL say that `match` measures again, so that the stderr of `match` and not the output of Step 1 tells which signals are unknown, and that an entry, shipped or personal, whose conditions use such a signal and that did not match could not be judged, unless another of its conditions does not hold anyway.
+Every process lookup of `dropbox-fix.sh` SHALL run `pgrep` limited to the current user and with `LC_ALL=C`, and SHALL leave `pgrep`'s own error on stderr. `dropbox-fix.sh probe` SHALL print `running` for `dropbox_app`, `dropbox_extension` and `fileproviderd` when `pgrep` exits 0, `not_running` when it exits 1, and `unknown` for any other exit status; it SHALL print the number of matching processes for `stray_sqlite3` when `pgrep` exits 0 or 1 and `unknown` for any other exit status. For every lookup that failed it SHALL add one line on stderr that names the signal, the arguments and the exit status. A failed lookup SHALL NOT change the exit status of `probe` or keep it from reading the dump. `plugin/data/problems.json` SHALL list `unknown` among the values of `dropbox_app`, `dropbox_extension` and `fileproviderd`. `plugin/skills/dropbox-fix/SKILL.md` SHALL say in one paragraph that `unknown` for these four signals means that the lookup failed, that it is not treated as `not_running` or 0, that it is measured again after a minute and, when it stays `unknown`, the user is given the reason from stderr while the other signals are compared as usual, and that a `confirm` command whose `pgrep` prints `illegal byte sequence` is run again with that `pgrep` written as `LC_ALL=C pgrep` (in front of the whole command it would not reach a `pgrep` inside `$(...)`), a command of a `local` entry only after the user agreed to the rewritten form. Its Step 1 SHALL keep the output of `probe` in a file and its Step 2 SHALL run `match` on that file, so that the signals shown and the signals compared are the same, and SHALL say that an entry, shipped or personal, whose conditions use a signal that is `unknown` because its lookup failed could not be judged when its other conditions hold by that output, and does not fit when one of them does not hold. `match` without a file runs a `probe` of its own and SHALL pass its stderr on.
 
 #### Scenario: pgrep fails
 
@@ -19,7 +19,7 @@ Every process lookup of `dropbox-fix.sh` SHALL run `pgrep` limited to the curren
 
 - **GIVEN** Dropbox, its extension and `fileproviderd` running, a dump of a healthy domain, and a `pgrep` stub that prints no pid and exits 3, and then one that exits 2
 - **WHEN** `dropbox-fix.sh probe` and `dropbox-fix.sh match` run
-- **THEN** each time `probe` exits 0, `dropbox_app`, `dropbox_extension`, `fileproviderd` and `stray_sqlite3` are `unknown`, `domain_state` is `alive`, stderr holds `pgrep`'s error and, for each of the four signals, one line with the signal, its lookup and the exit status, and `match` exits 0 or 3 and prints neither `dropbox-app-not-running` nor `stray-sqlite3-on-nucleus`
+- **THEN** each time `probe` exits 0, `dropbox_app`, `dropbox_extension`, `fileproviderd` and `stray_sqlite3` are `unknown`, `domain_state` is `alive`, stderr holds `pgrep`'s error and, for each of the four signals, one line with the signal, its lookup and the exit status, and `match` exits 0 or 3, without a file passes those four lines on, prints the same entries when it is given the saved signals, and prints neither `dropbox-app-not-running` nor `stray-sqlite3-on-nucleus`
 
 ##### Example: a process whose arguments are not valid UTF-8
 
@@ -39,11 +39,11 @@ Every process lookup of `dropbox-fix.sh` SHALL run `pgrep` limited to the curren
 - **WHEN** a test reads the values of `dropbox_app`, `dropbox_extension` and `fileproviderd`
 - **THEN** each list holds `unknown`
 
-##### Example: the skill judges a match by its own measurement
+##### Example: the skill matches the signals it showed
 
 - **GIVEN** `plugin/skills/dropbox-fix/SKILL.md`
-- **WHEN** a test reads Step 2
-- **THEN** it says 自己再量一次, names `is unknown`, `failed with exit status` and `problems.json`, and says 沒辦法判斷 and 個人條目
+- **WHEN** a test reads Step 1 and Step 2
+- **THEN** Step 1 writes the output of `probe` to a file and prints its path, the only `match` command of Step 2 takes that path, and Step 2 says 沒辦法判斷, 不符合 and 個人條目 and names `problems.json`
 
 ---
 ### Requirement: restart-fileproviderd tells a failed lookup from a daemon that is not running
@@ -65,7 +65,7 @@ When the lookup of `fileproviderd` fails before anything is signalled, `dropbox-
 
 - **GIVEN** `fileproviderd` running as pid 300 and a `pgrep` stub that answers until `kill` was called and exits 3 afterwards, and in a second run one that still answers 300 after `kill` and exits 3 only at the last lookup
 - **WHEN** `dropbox-fix.sh restart-fileproviderd` runs
-- **THEN** the exit code is 2, `kill -TERM 300` was called, and stderr says `could not be looked up` with exit status 3 and `is not known`, and not `no new one appeared`
+- **THEN** the exit code is 2, `kill -TERM 300` was called, and stderr holds `pgrep`'s own error, says `could not be looked up` with exit status 3 and `is not known`, and not `no new one appeared`
 
 ##### Example: a lookup that fails once does not decide the restart
 
