@@ -280,6 +280,24 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 - **WHEN** `dropbox-fix.sh download <folder>` runs
 - **THEN** `read_one` takes exactly one `%b` sample of `still.pdf` (one poll, not two), stderr has exactly one stop line, which starts with `  stopped after 4s with no growth for 2s`, and the exit code is 2
 
+##### Example: a clock exactly at the wait has not passed it
+
+- **GIVEN** `DROPBOX_FIX_READ_WAIT=4`, `DROPBOX_FIX_READ_MAX=60`, `edge.pdf` (3000 bytes) whose read never returns and whose allocated blocks do not change, and a `BASH_ENV` file whose DEBUG trap sets the shell's clock so that each one-second pause of `read_one` takes one second and its `%b` sample three seconds, and that waits before each sample until the read of that file has started (the first check finds the clock at four seconds and one poll, the second at eight and two)
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** `read_one` takes exactly two `%b` samples of `edge.pdf`, stderr has exactly one stop line, which is `  stopped after 8s with no growth for 4s (0 of 3000 bytes allocated on this Mac)`, and the exit code is 2
+
+##### Example: a clock one second ahead of the polls reports the polls
+
+- **GIVEN** `DROPBOX_FIX_READ_WAIT=1`, `DROPBOX_FIX_READ_MAX=60`, `edge.pdf` (3000 bytes) whose read never returns and whose allocated blocks do not change, and a `BASH_ENV` file whose DEBUG trap sets the shell's clock so that each one-second pause of `read_one` takes one second and its `%b` sample one second, and that waits before each sample until the read of that file has started (the read is stopped after one poll, with the clock at two seconds)
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** stderr has exactly one stop line, which is `  stopped after 1s with no growth for 1s (0 of 3000 bytes allocated on this Mac)`, and the exit code is 2
+
+##### Example: a clock two seconds ahead of the polls reports the clock
+
+- **GIVEN** the same as the Example above but with a `%b` sample that takes two seconds (the read is stopped after one poll, with the clock at three seconds)
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** stderr has exactly one stop line, which is `  stopped after 3s with no growth for 1s (0 of 3000 bytes allocated on this Mac)`, and the exit code is 2
+
 ##### Example: a read that cannot be stopped names its limit
 
 - **GIVEN** `DROPBOX_FIX_READ_WAIT=2`, `DROPBOX_FIX_READ_MAX=60`, `DROPBOX_FIX_KILL_WAIT=1`, `stuck.pdf` whose read never returns, whose allocated blocks grow at its first two `%b` reads after its read starts and then stay the same, and which a `BASH_ENV` file reports as still running after TERM and KILL, and a `BASH_ENV` file whose DEBUG trap sets the shell's clock so that each one-second pause of `read_one` takes one second and its `%b` sample no time (the read runs four seconds, not the two of the wait; stopping it takes two more)
@@ -315,6 +333,12 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 - **WHEN** `dropbox-fix.sh download <folder>` runs
 - **THEN** stderr has exactly one stop line, which starts with `  stopped after 4s at the upper limit`, the run takes four to ten seconds of wall time, stdout contains `still_online_only=1`, no read process is left running, and the exit code is 2
 
+##### Example: the blocks are read once after each pause
+
+- **GIVEN** `DROPBOX_FIX_READ_WAIT=2`, `DROPBOX_FIX_READ_MAX=4`, `grow.pdf` whose read never returns and whose allocated blocks grow at every `%b` read once its read has started, and a `BASH_ENV` file whose DEBUG trap sets the shell's clock so that each one-second pause of `read_one` takes one second and its `%b` sample no time, and that waits before each sample until the read of that file has started
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** `stat -f %b` reads the blocks of `grow.pdf` exactly four times between the start of its read and the moment `download` stops it at four seconds, once after each pause, and the exit code is 2
+
 ##### Example: an upper limit below the wait counts as the wait
 
 - **GIVEN** `DROPBOX_FIX_READ_WAIT=3`, `DROPBOX_FIX_READ_MAX=1`, `grow.pdf` whose read never returns and whose allocated blocks grow by one at every `%b` read once its read has started, and a `BASH_ENV` file whose DEBUG trap sets the shell's clock so that each one-second pause of `read_one` takes one second and its `%b` sample no time
@@ -332,6 +356,12 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 - **GIVEN** `DROPBOX_FIX_READ_WAIT=2`, `DROPBOX_FIX_READ_MAX=3`, `slowstat.pdf` whose read never returns and whose allocated blocks grow at every `%b` read once its read has started, and a `BASH_ENV` file whose DEBUG trap sets the shell's clock so that each one-second pause of `read_one` takes one second and its `%b` sample three seconds (a slow `stat`), and that waits before each sample until the read of that file has started, and that counts the samples
 - **WHEN** `dropbox-fix.sh download <folder>` runs
 - **THEN** `read_one` takes exactly one `%b` sample of `slowstat.pdf` (one poll, not three), stderr has exactly one stop line, which starts with `  stopped after 4s at the upper limit`, and the exit code is 2
+
+##### Example: a clock exactly at the upper limit has not passed it
+
+- **GIVEN** `DROPBOX_FIX_READ_WAIT=2`, `DROPBOX_FIX_READ_MAX=4`, `edge.pdf` whose read never returns and whose allocated blocks grow at every `%b` read once its read has started, and a `BASH_ENV` file whose DEBUG trap sets the shell's clock so that each one-second pause of `read_one` takes one second and its `%b` sample three seconds, and that waits before each sample until the read of that file has started (the first check finds the clock at four seconds and one poll, the second at eight and two)
+- **WHEN** `dropbox-fix.sh download <folder>` runs
+- **THEN** `read_one` takes exactly two `%b` samples of `edge.pdf`, stderr has exactly one stop line, which starts with `  stopped after 8s at the upper limit`, and the exit code is 2
 
 ##### Example: when both limits have passed, the stop line names the one that came first
 
@@ -371,7 +401,7 @@ While a read runs, `download` SHALL read the file's allocated blocks (`stat -f %
 
 
 <!-- @trace
-source: idd-64-fix3
+source: idd-66-clock-rules
 updated: 2026-12-19
 code:
   - CHANGELOG.md
