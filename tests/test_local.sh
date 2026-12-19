@@ -272,17 +272,20 @@ EOF
 # and read_one's %b sample FAKE_SAMPLE_COST seconds (default 3, which is how a slow stat looks
 # on the clock). At read_one's `READ_PID=$!` it appends the file's name (read_one's $1) to
 # fake_clock_reads; before a sample it waits until read_started lists that file as many times,
-# so it waits for the current read of the file, also when the file is read again; at most
-# FAKE_START_TICKS times 0.05 seconds (default 100, five seconds), so the order of events does
-# not depend on how fast the dd stub starts; when the wait runs out it leaves fake_clock_late.
-# Every sample appends the file's name to fake_clock_samples. After setting SECONDS at a sample
-# it reads it back and leaves fake_clock_set when the value is the fake one (the fake clock
-# starts at 1000; the script's own clock starts near 0). The trap matches the text of three
-# commands of read_one and leaves a mark for each: fake_clock_pause for its `sleep 1` (only
-# inside read_one), fake_clock_reads for `READ_PID=$!` and fake_clock_used for its sample;
-# fake_clock_ran fails when one of them or fake_clock_set is missing (the hook never ran, or
-# the clock was not replaced) or when fake_clock_late exists. With an argument, the file starts
-# with the stuck_env kill function.
+# so it waits for the current read of the file, also when the file is read again, and the
+# order of events does not depend on how fast the dd stub starts. It waits at most
+# FAKE_START_TICKS rounds (default 100) of 0.05 seconds and a grep, then leaves
+# fake_clock_late. Every sample appends the file's name to fake_clock_samples.
+# The clock starts at 1000 and jumps 1000 seconds at download's own `t0=$SECONDS`, right before
+# each read, so a clock that runs on real time is off at the first sample even when a sample
+# costs nothing; download and read_one use SECONDS only as differences taken after that line.
+# After setting SECONDS at a sample the trap reads it back: within one second of the value just
+# set, after a jump, leaves fake_clock_set; anything else leaves fake_clock_off.
+# The trap matches the text of commands of the script. fake_clock_ran fails when one was not
+# seen (read_one's `sleep 1`: fake_clock_pause; its `READ_PID=$!`: fake_clock_reads; its sample:
+# fake_clock_used; download's `t0=$SECONDS`: no fake_clock_set), when fake_clock_late or
+# fake_clock_off exists, or when fake_clock_reads does not list the same reads as read_started.
+# With an argument, the file starts with the stuck_env kill function.
 fake_clock_env() { # [stuck]; prints the path of the file
   : > "$T/fake_clock_env"
   [ "${1:-}" = stuck ] && cat "$(stuck_env)" >> "$T/fake_clock_env"
@@ -292,6 +295,7 @@ __FAKE_CLOCK=1000
 trap 'case "$BASH_COMMAND" in
   "sleep 1") __FAKE_CLOCK=$((__FAKE_CLOCK + 1))
     [ "${FUNCNAME[0]:-}" = read_one ] && : > "$STUB_STATE/fake_clock_pause" ;;
+  "t0=\$SECONDS") [ "${FUNCNAME[0]:-}" = read_one ] || __FAKE_CLOCK=$((__FAKE_CLOCK + 1000)) ;;
   "READ_PID=\$!") [ "${FUNCNAME[0]:-}" = read_one ] && printf "%s\n" "${1##*/}" >> "$STUB_STATE/fake_clock_reads" ;;
   now=*blocks_of*)
     __fc_f="${1##*/}"; __fc_n=0
@@ -301,15 +305,23 @@ trap 'case "$BASH_COMMAND" in
     printf "%s\n" "$__fc_f" >> "$STUB_STATE/fake_clock_samples"
     __FAKE_CLOCK=$((__FAKE_CLOCK + ${FAKE_SAMPLE_COST:-3})); : > "$STUB_STATE/fake_clock_used" ;;
 esac; SECONDS=$__FAKE_CLOCK
-case "$BASH_COMMAND" in now=*blocks_of*) [ "$SECONDS" -ge 1000 ] && : > "$STUB_STATE/fake_clock_set" ;; esac' DEBUG
+case "$BASH_COMMAND" in now=*blocks_of*)
+  __fc_d=$((SECONDS - __FAKE_CLOCK))
+  if [ "$__FAKE_CLOCK" -ge 2000 ] && [ "$__fc_d" -ge 0 ] && [ "$__fc_d" -le 1 ]; then : > "$STUB_STATE/fake_clock_set"; else : > "$STUB_STATE/fake_clock_off"; fi ;;
+esac' DEBUG
 EOF
   printf '%s\n' "$T/fake_clock_env"
 }
 fake_clock_ran() { # test name
   if [ -e "$STUB_STATE/fake_clock_late" ]; then
     bad "$1: the fake clock ran" "a sample came before the read of its file had started (the wait for read_started ran out); the order of events was not the one the test sets up"
-  elif [ -e "$STUB_STATE/fake_clock_pause" ] && [ -s "$STUB_STATE/fake_clock_reads" ] && [ -e "$STUB_STATE/fake_clock_used" ] && [ -e "$STUB_STATE/fake_clock_set" ]; then ok "$1: the fake clock ran"
-  else bad "$1: the fake clock ran" "the hook never ran or the clock was not replaced: read_one's sleep 1 ($( [ -e "$STUB_STATE/fake_clock_pause" ] && echo seen || echo missing)), its READ_PID=\$! ($( [ -s "$STUB_STATE/fake_clock_reads" ] && echo seen || echo missing)), its %b sample ($( [ -e "$STUB_STATE/fake_clock_used" ] && echo seen || echo missing)), SECONDS read back as the fake clock at a sample ($( [ -e "$STUB_STATE/fake_clock_set" ] && echo yes || echo no))"; fi
+  elif [ ! -e "$STUB_STATE/fake_clock_pause" ] || [ ! -s "$STUB_STATE/fake_clock_reads" ] || [ ! -e "$STUB_STATE/fake_clock_used" ]; then
+    bad "$1: the fake clock ran" "the hook never ran: the trap did not see read_one's sleep 1 ($( [ -e "$STUB_STATE/fake_clock_pause" ] && echo seen || echo missing)), its READ_PID=\$! ($( [ -s "$STUB_STATE/fake_clock_reads" ] && echo seen || echo missing)) or its %b sample ($( [ -e "$STUB_STATE/fake_clock_used" ] && echo seen || echo missing))"
+  elif [ -e "$STUB_STATE/fake_clock_off" ] || [ ! -e "$STUB_STATE/fake_clock_set" ]; then
+    bad "$1: the fake clock ran" "the clock was not replaced: at a sample SECONDS was not the value just set, or the trap did not see download's t0=\$SECONDS"
+  elif [ "$(sort "$STUB_STATE/fake_clock_reads")" != "$(sort "$STUB_STATE/read_started")" ]; then
+    bad "$1: the fake clock ran" "the trap and the dd stub saw different reads: [$(sort "$STUB_STATE/fake_clock_reads" | tr '\n' ' ')] and [$(sort "$STUB_STATE/read_started" | tr '\n' ' ')]"
+  else ok "$1: the fake clock ran"; fi
 }
 one_stop_line() { # test name: $T/stderr has one stop line in all, stopped or could not be stopped
   assert_eq "$1: one stop line in all" 1 "$(grep -cE '^  (stopped|could not be stopped) after ' "$T/stderr")"
@@ -543,6 +555,14 @@ assert_has "progress: second read named" "pass 1, file 2/2: hang.pdf" "$ERR"
 assert_eq  "progress: two reads of hang.pdf, two stop lines in all, each stopped after exactly 2s" \
   "2|2|2" \
   "$(reads hang.pdf)|$(printf '%s\n' "$ERR" | grep -cE '^  (stopped|could not be stopped) after ')|$(printf '%s\n' "$ERR" | grep -cxF '  stopped after 2s with no growth for 2s (0 of 2000 bytes allocated on this Mac)')"
+assert_eq  "progress: each read is followed by its own result line" \
+"pass 1, file 1/2: a.pdf
+  done
+pass 1, file 2/2: hang.pdf
+  stopped
+pass 2, file 1/1: hang.pdf
+  stopped" \
+  "$(printf '%s\n' "$ERR" | sed -nE -e '/^pass /p' -e 's/^  (done|stopped|failed|could not be stopped) .*/  \1/p')"
 assert_eq  "progress: nothing on stdout" "" "$(grep '^pass ' "$T/stdout")"
 assert_no_reads_left "progress"
 teardown
