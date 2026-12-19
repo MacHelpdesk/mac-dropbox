@@ -200,8 +200,20 @@ kb() { # command [arg]
   osascript -l JavaScript "$KBJS" "$1" "$KB" "$LOCAL_KB" ${2+"$2"}
 }
 
-state_of() { # prints running or not_running for the pgrep arguments given
-  if pgrep -u "$ME" "$@" >/dev/null 2>&1; then echo running; else echo not_running; fi
+# pgrep among this user's processes, with its exit status: 0 found, 1 none, anything else a
+# failure, which is not "none". LC_ALL=C, because in a UTF-8 locale one process whose arguments
+# are not valid UTF-8 makes pgrep print nothing and exit 3 (#68); every pattern here is ASCII.
+pgrep_mine() { # pgrep arguments
+  LC_ALL=C pgrep -u "$ME" "$@" 2>/dev/null
+}
+
+state_of() { # prints running, not_running or (the lookup failed) unknown for the pgrep arguments given
+  pgrep_mine "$@" >/dev/null
+  case $? in
+    0) echo running ;;
+    1) echo not_running ;;
+    *) echo unknown ;;
+  esac
 }
 
 # True once the dump holds the fields the probe reads, in complete lines. A dump cut in
@@ -308,8 +320,8 @@ probe() {
   echo "dropbox_app=$(state_of -x Dropbox)"
   echo "dropbox_extension=$(state_of -f "$EXTENSION_PATTERN")"
   echo "fileproviderd=$(state_of -x fileproviderd)"
-  stray="$(pgrep -u "$ME" -f 'sqlite3.*nucleus\.sqlite3' 2>/dev/null | grep -c .)"
-  echo "stray_sqlite3=${stray:-0}"
+  stray="$(pgrep_mine -f 'sqlite3.*nucleus\.sqlite3')"
+  if [ $? -le 1 ]; then echo "stray_sqlite3=$(printf '%s' "$stray" | grep -c .)"; else echo "stray_sqlite3=unknown"; fi
 
   count="$(domain_count)"
   [ -n "$count" ] && echo "domain_count=$count"
@@ -664,9 +676,16 @@ read_one() { # file
   return 0
 }
 
-# This user's fileproviderd pid, or nothing.
+# Prints this user's fileproviderd pid, or nothing. Returns 1 when none is running and 2 when
+# the lookup failed, so that whether one is running is not known.
 fpd_pid() {
-  pgrep -u "$ME" -x fileproviderd 2>/dev/null | head -1
+  local pids
+  pids="$(pgrep_mine -x fileproviderd)"
+  case $? in
+    0) printf '%s\n' "${pids%%$'\n'*}" ;;
+    1) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 # Sets stopped to a reason unless a higher-ranked one is already set: a restart of
@@ -686,11 +705,16 @@ set_stopped() { # reason
 }
 
 # Sets stopped=fileproviderd_restarted when fileproviderd's pid is no longer FPD0. Without
-# a pid at the start there is nothing to compare, and this check does nothing.
+# a pid at the start there is nothing to compare, and this check does nothing. A lookup that
+# failed says nothing about the pid: download goes on and compares again at the next check.
 fpd_check() {
   local now
   [ -n "$FPD0" ] || return 0
   now="$(fpd_pid)"
+  if [ $? -eq 2 ]; then
+    echo "  fileproviderd could not be looked up (pgrep failed); whether it restarted was not checked this time" >&2
+    return 0
+  fi
   if [ "$now" != "$FPD0" ]; then
     set_stopped fileproviderd_restarted
     echo "fileproviderd changed (pid $FPD0 -> ${now:-none}) during the download; stopped before reading another file. Check Dropbox before going on" >&2
@@ -800,6 +824,7 @@ download() { # path
     exit 7
   fi
   FPD0="$(fpd_pid)"
+  [ $? -ne 2 ] || echo "fileproviderd could not be looked up (pgrep failed); if it restarts during this download, that will not be noticed" >&2
   if pace_wait; then fpd_check; fi
   first=1
   pass=0
@@ -1280,8 +1305,12 @@ match() { # [signals file]
 }
 
 restart_fileproviderd() {
-  local old new waited=0
-  old="$(pgrep -u "$ME" -x fileproviderd 2>/dev/null | head -1)"
+  local old new found=1 waited=0
+  old="$(fpd_pid)"
+  if [ $? -eq 2 ]; then
+    echo "fileproviderd could not be looked up (pgrep failed); nothing was signalled" >&2
+    exit 1
+  fi
   if [ -z "$old" ]; then
     echo "fileproviderd is not running for this user; nothing to restart" >&2
     exit 1
@@ -1293,7 +1322,8 @@ restart_fileproviderd() {
     exit 1
   fi
   while [ "$waited" -lt "$RESTART_WAIT" ]; do
-    new="$(pgrep -u "$ME" -x fileproviderd 2>/dev/null | head -1)"
+    new="$(fpd_pid)"
+    found=$?
     if [ -n "$new" ] && [ "$new" != "$old" ]; then
       echo "fileproviderd restarted: pid $old -> $new after ${waited}s"
       echo "the Dropbox domain needs a minute or two to start; then run: dropbox-fix.sh probe"
@@ -1302,6 +1332,11 @@ restart_fileproviderd() {
     sleep 1
     waited=$((waited + 1))
   done
+  if [ "$found" -eq 2 ]; then
+    echo "fileproviderd (pid $old) was signalled, but it could not be looked up afterwards (pgrep failed); whether a new one is running is not known" >&2
+    echo "run dropbox-fix.sh probe in a minute or two" >&2
+    exit 2
+  fi
   echo "fileproviderd (pid $old) was signalled but no new one appeared within ${RESTART_WAIT}s" >&2
   echo "open the Dropbox folder in Finder, which asks launchd for it, then run: dropbox-fix.sh probe" >&2
   exit 2

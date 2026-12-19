@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.5 — 2026-12-20
+
+`pgrep` 查詢失敗不再當成「沒有這個程序」（#68）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔。
+
+- 原因：在 UTF-8 的 locale 下，只要有一個屬於使用者的程序，參數帶有不合法的 UTF-8，macOS 的 `pgrep` 就什麼都不印、以 3 結束（macOS 27.4 上重現過）。腳本只看有沒有印出 pid，於是把正在跑的程序報成沒在跑。`pgrep -g` 不受影響。
+- `dropbox-fix.sh` 的每一次查詢都改用 `LC_ALL=C`，這種程序不再影響結果。
+- 查詢仍然失敗時（結束碼不是 0 或 1）：`probe` 的 `dropbox_app`、`dropbox_extension`、`fileproviderd`、`stray_sqlite3` 印 `unknown`，知識庫裡靠它們的條目不成立；`download` 照常讀下一個檔，在 stderr 說這次沒有查到 `fileproviderd`，下一次查到時照常比對（開始時就查不到，這次下載不比對，也說一聲）；`restart-fileproviderd` 說查不到，不送訊號，也不說沒在執行。送了訊號之後才查不到時，說不知道新的有沒有出現，結束碼仍是 2。
+- `dropbox-fix` 說明 `unknown` 的意思，以及 `confirm` 指令裡的 `pgrep` 印出 `illegal byte sequence` 時怎麼辦。
+- 測試裡找真的程序的地方（`tests/test_local.sh` 的 `pids_of`）也改用 `LC_ALL=C`，並把查詢失敗和「沒有這個程序」分開。
+
 ## 0.10.4 — 2026-12-19
 
 #56 第 2 輪 verify 留下的九項（#64）。只有第一項改變行為，其餘是測試與文件。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔。

@@ -221,14 +221,19 @@ esac
 echo "tab 1 of window id 1"
 exit 0
 EOF
-  # pgrep answers fileproviderd's pid from $STUB_STATE/fpd, one pid per call in order and the
-  # last one repeated; without the file it answers 100, so the pid never changes.
+  # pgrep answers fileproviderd's pid from $STUB_STATE/fpd, one line per call in order and the
+  # last one repeated; a line `error` prints no pid and exits 3, as pgrep does on an internal
+  # error. Without the file it answers 100, so the pid never changes. A call in another locale
+  # than C (#68) is recorded in $STUB_STATE/pgrep_locale.
   cat > "$T/bin/pgrep" <<'EOF'
 #!/bin/bash
 f="$STUB_STATE/fpd"
+[ "${LC_ALL:-}" = C ] || echo "pgrep $*" >> "$STUB_STATE/pgrep_locale"
 if [ -s "$f" ]; then
-  head -1 "$f"
+  line="$(head -1 "$f")"
   if [ "$(wc -l < "$f" | tr -d ' ')" -gt 1 ]; then tail -n +2 "$f" > "$f.new" && mv "$f.new" "$f"; fi
+  if [ "$line" = error ]; then echo "pgrep: Regular expression evaluation error (illegal byte sequence)" >&2; exit 3; fi
+  echo "$line"
 else
   echo 100
 fi
@@ -347,6 +352,16 @@ trap 'if [ "$BASH_COMMAND" = "sleep 1" ] && [ "${FUNCNAME[0]:-}" = read_one ] &&
 fi' DEBUG
 EOF
   printf '%s\n' "$T/pause_handshake_env"
+}
+
+# Prints the pids the system's pgrep finds, each followed by a space. LC_ALL=C: in a UTF-8
+# locale one process whose arguments are not valid UTF-8 makes pgrep print nothing and exit 3
+# (#68). A failure prints a word instead of pids, so it is never read as "no such process".
+pids_of() { # pgrep arguments
+  local out rc
+  out="$(LC_ALL=C /usr/bin/pgrep "$@")"; rc=$?
+  if [ "$rc" -gt 1 ]; then printf 'pgrep-failed-%s ' "$rc"; return 0; fi
+  [ -z "$out" ] || printf '%s\n' "$out" | tr '\n' ' '
 }
 
 # No read may be left running and the temporary directory must be empty afterwards.
@@ -1460,6 +1475,39 @@ assert_eq  "fpd restart: exit status" 2 "$rc"
 assert_has "fpd restart: stopped" "stopped=fileproviderd_restarted" "$OUT"
 assert_eq  "fpd restart: one read" 1 "$(reads)"
 assert_has "fpd restart: reason on stderr" "fileproviderd changed" "$(cat "$T/stderr")"
+assert_eq  "fpd restart: pgrep runs in the C locale" "" "$(cat "$STUB_STATE/pgrep_locale" 2>/dev/null)"
+teardown
+
+# spec-example: dropbox-local-files / a pid lookup that fails does not stop the download
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.pdf 1000 dataless
+printf '100\nerror\n100\n' > "$STUB_STATE/fpd"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "fpd lookup fails: exit status" 0 "$rc"
+assert_eq  "fpd lookup fails: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
+assert_eq  "fpd lookup fails: one line says it was not checked" 1 "$(grep -c 'fileproviderd could not be looked up' "$T/stderr")"
+assert_lacks "fpd lookup fails: not called a change" "fileproviderd changed" "$(cat "$T/stderr")"
+teardown
+
+# spec-example: dropbox-local-files / a restart is seen at the next lookup that works
+setup
+for f in a b c; do mkfile $f.pdf 1000 dataless; done
+printf '100\nerror\n200\n' > "$STUB_STATE/fpd"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "fpd restart after a failed lookup: exit status" 2 "$rc"
+assert_eq  "fpd restart after a failed lookup: stopped after the second read" "fileproviderd_restarted|2" "$(sig stopped)|$(reads)"
+teardown
+
+# spec-example: dropbox-local-files / a pid lookup that fails at the start skips the check
+setup
+mkfile a.pdf 1000 dataless
+mkfile b.pdf 1000 dataless
+printf 'error\n100\n200\n' > "$STUB_STATE/fpd"
+OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "fpd lookup fails at the start: exit status" 0 "$rc"
+assert_eq  "fpd lookup fails at the start: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
+assert_eq  "fpd lookup fails at the start: one line says a restart will not be noticed" 1 "$(grep -c 'fileproviderd could not be looked up' "$T/stderr")"
 teardown
 
 # spec-example: dropbox-local-files / unreadable subfolder reported
@@ -1650,9 +1698,9 @@ case "$dp$pp" in ''|*[!0-9]*) bad "read left behind: the read and its shell are 
 # and so would the read.
 # The listing of the group is what finds the other holders: it must see the read, which is
 # known to be alive, or an empty answer would mean nothing.
-case " $(/usr/bin/pgrep -g "$pp" | tr '\n' ' ')" in
+case " $(pids_of -g "$pp")" in
   *" $dp "*) ok "read left behind: the listing of the download's group sees the read" ;;
-  *) bad "read left behind: the listing of the download's group sees the read" "group of $pp: [$(/usr/bin/pgrep -g "$pp" | tr '\n' ' ')], read $dp" ;;
+  *) bad "read left behind: the listing of the download's group sees the read" "group of $pp: [$(pids_of -g "$pp")], read $dp" ;;
 esac
 kill -9 "$RP" 2>/dev/null; wait "$RP" 2>/dev/null
 kill -9 "$pp" 2>/dev/null
@@ -1660,7 +1708,7 @@ n=0
 while [ "$n" -lt 50 ]; do
   alive=""
   kill -0 "$RP" 2>/dev/null && alive="$alive $RP"
-  for o in $(/usr/bin/pgrep -g "$pp"); do
+  for o in $(pids_of -g "$pp"); do
     [ "$o" = "$dp" ] && continue
     [ "$(ps -o ppid= -p "$o" 2>/dev/null | tr -d ' ')" = "$dp" ] && continue
     alive="$alive $o"
@@ -2505,7 +2553,7 @@ for sg in TERM HUP; do
   wait "$WP"; rc=$?
   assert_eq "wrapper becomes the tool ($sg): the exit status is the tool's" "$want" "$rc"
   assert_eq "wrapper becomes the tool ($sg): the tool got the signal" "$sg" "$(cat "$STUB_STATE/tool_signals" 2>/dev/null)"
-  assert_eq "wrapper becomes the tool ($sg): nothing of it is left" "" "$(/usr/bin/pgrep -f "$T/fake-tool" | tr '\n' ' ')"
+  assert_eq "wrapper becomes the tool ($sg): nothing of it is left" "" "$(pids_of -f "$T/fake-tool")"
   teardown
 done
 
@@ -3415,14 +3463,16 @@ hook_at() {
 trap 'hook_at "$BASH_COMMAND"' DEBUG
 EOF
 }
-readers_left() { /usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" | tr '\n' ' '; }
+readers_left() { pids_of -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0"; }
+# Whether one runs; false also when the lookup failed.
+reader_runs() { LC_ALL=C /usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" >/dev/null; }
 setup
 fifo_swap_fixture
 mkfile a.pdf 1000 dataless
 env -u DROPBOX_FIX_TOOL BASH_ENV="$T/hook.sh" /bin/bash "$PSCRIPT" download-via-terminal "$DBX" >/dev/null 2>&1 &
 WP=$!
-n=0; while [ -z "$(readers_left)" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-[ -e "$STUB_STATE/hooked" ] && [ -n "$(readers_left)" ] && ok "blocked read, TERM: the read is blocked on the FIFO" || bad "blocked read, TERM: the read is blocked on the FIFO" "hooked=$([ -e "$STUB_STATE/hooked" ] && echo yes || echo no) readers=[$(readers_left)]"
+n=0; while ! reader_runs && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+[ -e "$STUB_STATE/hooked" ] && reader_runs && ok "blocked read, TERM: the read is blocked on the FIFO" || bad "blocked read, TERM: the read is blocked on the FIFO" "hooked=$([ -e "$STUB_STATE/hooked" ] && echo yes || echo no) readers=[$(readers_left)]"
 t0=$SECONDS
 kill -TERM "$WP"
 wait "$WP"; rc=$?
@@ -3733,8 +3783,8 @@ hook_pid() {
   case "$1" in
     'COPY_PID=$!')
       n=0
-      while [ -z "$(/usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0")" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-      [ -n "$(/usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0")" ] || return 0
+      while ! LC_ALL=C /usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" >/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+      LC_ALL=C /usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" >/dev/null || return 0
       : > "$STUB_STATE/hooked_pid"
       kill -TERM $$ ;;
   esac

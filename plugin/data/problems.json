@@ -3,19 +3,19 @@
   "about": "Dropbox 在 Mac 上不同步時的已知問題。每一筆寫明：看得到的症狀、probe 量得到的訊號、原因、解法（誰可以動手）、試過無效的做法、這一筆驗證到哪裡。problems 的順序就是比對的優先順序。",
   "signals": {
     "dropbox_app": {
-      "description": "Dropbox 主程式有沒有在執行",
-      "values": ["running", "not_running"]
+      "description": "Dropbox 主程式有沒有在執行。unknown：查不到（pgrep 以錯誤結束），不代表沒在執行",
+      "values": ["running", "not_running", "unknown"]
     },
     "dropbox_extension": {
-      "description": "Dropbox 的 File Provider 延伸（DropboxFileProvider.appex）有沒有在執行。實際搬檔案的是它，不是主程式",
-      "values": ["running", "not_running"]
+      "description": "Dropbox 的 File Provider 延伸（DropboxFileProvider.appex）有沒有在執行。實際搬檔案的是它，不是主程式。unknown：查不到（pgrep 以錯誤結束），不代表沒在執行",
+      "values": ["running", "not_running", "unknown"]
     },
     "fileproviderd": {
-      "description": "macOS 的 File Provider daemon 有沒有在執行",
-      "values": ["running", "not_running"]
+      "description": "macOS 的 File Provider daemon 有沒有在執行。unknown：查不到（pgrep 以錯誤結束），不代表沒在執行",
+      "values": ["running", "not_running", "unknown"]
     },
     "stray_sqlite3": {
-      "description": "指令列提到 nucleus.sqlite3 的 sqlite3 程序數量",
+      "description": "指令列提到 nucleus.sqlite3 的 sqlite3 程序數量；查不到（pgrep 以錯誤結束）時是 unknown，不是 0",
       "values": "number"
     },
     "dump_result": {

@@ -82,6 +82,8 @@ dropbox-fix.sh probe
 | `domain_state` | `alive` 正常；`startup_failed` 是 `fileproviderd` 那一側啟動失敗；`no_process` 是已註冊但沒人服務 |
 | `dump_result` | `timeout` 表示 20 秒內沒有讀到 domain 的欄位，不論 dump 前面印了什麼。系統很忙時也會這樣，等一分鐘再量一次，兩次都 `timeout` 才當成訊號。`failed` 表示 dump 指令本身出錯，把這一點告訴使用者，不往下比對 |
 
+`dropbox_app`、`dropbox_extension`、`fileproviderd`、`stray_sqlite3` 是 `unknown` 時，是 `pgrep` 查詢失敗，不是沒在跑：不當成 `not_running` 或 0 處理，隔一分鐘再量一次，仍是 `unknown` 就照實告訴使用者。條目的 `confirm` 指令裡的 `pgrep` 印出 `illegal byte sequence` 也一樣，那次沒有結果可用；把指令裡的 `pgrep` 改寫成 `LC_ALL=C pgrep` 再跑一次（加在整個指令前面時，管不到 `$(...)` 裡的 `pgrep`）。
+
 `dump_result=no_provider` 或 `domain_state=absent` 表示這台 Mac 上的 Dropbox 沒有 File Provider domain（沒登入、沒裝，或是舊式的同步方式）。這不在範圍內，照實告訴使用者，停在這裡。
 
 `domain_count` 大於 1（連結了兩個 Dropbox 帳號）時，`probe` 不讀 domain 的狀態，`domain_state` 是 `unknown`。這一版只讀得了一個 domain，照實告訴使用者，停在這裡；不要拿其中一個的狀態當成全部。
