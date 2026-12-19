@@ -22,7 +22,8 @@
 #     downloading, up to the count given for it in $STUB_STATE/grow_max ("name<TAB>count", no
 #     cap without a line); the reads before the file's first read starts (the scan's, the
 #     first one of that read) do not count as growth; a %b read of a file whose latest read has ended
-#     appends its name to $STUB_STATE/b_after_end; a %b read of a file listed in
+#     appends its name to $STUB_STATE/b_after_end; every %b read adds a line `blocks <name>`
+#     to $STUB_STATE/fake_clock_log (see fake_clock_env); a %b read of a file listed in
 #     $STUB_STATE/bad_blocks prints `12a`, a value that is not a whole number;
 #   - osascript answers iopolicy.js with the materialization policy in $STUB_STATE/policy
 #     (`on` when the file is missing, so download reads) and runs every other script for real.
@@ -100,6 +101,7 @@ setup() {
   : > "$STUB_STATE/read_started"
   : > "$STUB_STATE/read_ended"
   : > "$STUB_STATE/b_after_end"
+  : > "$STUB_STATE/fake_clock_log"
   echo 5000 > "$STUB_STATE/free_kb"
   DBX="$HOME/Library/CloudStorage/Dropbox"
   mkdir -p "$DBX"
@@ -123,6 +125,7 @@ for p in "$@"; do
   [ -n "$blocks" ] || blocks=0
   case "$fmt" in
     *%b*)
+      printf 'blocks %s\n' "$name" >> "$STUB_STATE/fake_clock_log"
       started=no
       grep -qxF "$name" "$STUB_STATE/read_started" && started=yes
       grep -qxF "$name" "$STUB_STATE/read_ended" && printf '%s\n' "$name" >> "$STUB_STATE/b_after_end"
@@ -273,67 +276,90 @@ EOF
 }
 
 # A BASH_ENV file for download that puts the shell's clock on a fake one, so the Examples
-# that hinge on a second are exact: a DEBUG trap (functrace, so it runs inside read_one) sets
-# SECONDS before every command; `sleep 1` moves the fake clock one second (stop_read's too)
-# and read_one's %b sample FAKE_SAMPLE_COST seconds (default 3, which is how a slow stat looks
-# on the clock). At read_one's `READ_PID=$!` it appends the file's name (read_one's $1) to
-# fake_clock_reads; before a sample it waits until read_started lists that file as many times,
-# so it waits for the current read of the file, also when the file is read again, and the
-# order of events does not depend on how fast the dd stub starts. It waits at most
-# FAKE_START_TICKS rounds (default 100) of 0.05 seconds and a grep, then leaves
-# fake_clock_late. Every sample appends the file's name to fake_clock_samples.
-# The clock starts at 1000 and jumps 1000 seconds at download's own `t0=$SECONDS`, right before
-# each read, so a clock that runs on real time is off at the first sample even when a sample
-# costs nothing; download and read_one use SECONDS only as differences taken after that line.
-# After setting SECONDS at a sample the trap reads it back: within one second of the value just
-# set, after a jump, leaves fake_clock_set; anything else leaves fake_clock_off.
-# The trap matches the text of commands of the script. fake_clock_ran fails when one was not
-# seen (read_one's `sleep 1`: fake_clock_pause; its `READ_PID=$!`: fake_clock_reads; its sample:
-# fake_clock_used; download's `t0=$SECONDS`: no fake_clock_set), when fake_clock_late or
-# fake_clock_off exists, or when fake_clock_reads does not list the same reads as read_started.
+# that hinge on a second are exact. It unsets SECONDS, which makes it a plain variable that no
+# longer follows real time, and sets it to 1000; a DEBUG trap (functrace, so it runs inside
+# read_one) then moves it: one second at each `sleep 1` (stop_read's too), FAKE_SAMPLE_COST
+# seconds at each of read_one's %b reads, the one before the read starts and the samples
+# (default 3, which is how a slow stat looks on the clock), and 1000 seconds at download's own
+# `t0=$SECONDS`, before each read (download and read_one use SECONDS only as differences taken
+# after that line). Before every command the trap checks that
+# SECONDS is still the value it set last; when it is not (it runs on real time, or the script
+# set it) the trap leaves fake_clock_off.
+# The trap writes what it sees to $STUB_STATE/fake_clock_log, one line each, in order, with the
+# file's name: `jump` (the one of 1000 seconds), `first` (read_one's %b read before the read
+# starts), `read` (read_one's `READ_PID=$!`: the read was
+# started), `pause` (read_one's `sleep 1`), `sample` (read_one's %b sample) and `end`
+# (download's `rc=$?`, right after read_one). The stat stub adds `blocks` at every %b read.
+# Before a sample the trap waits until read_started lists the file as many times as the log has
+# a `read` of it, so it waits for the current read of the file, also when the file is read
+# again, and the order of events does not depend on how fast the dd stub starts. It waits at
+# most FAKE_START_TICKS rounds (default 100) of 0.05 seconds and a grep, then leaves
+# fake_clock_late.
 # With an argument, the file starts with the stuck_env kill function.
 fake_clock_env() { # [stuck]; prints the path of the file
   : > "$T/fake_clock_env"
   [ "${1:-}" = stuck ] && cat "$(stuck_env)" >> "$T/fake_clock_env"
   cat >> "$T/fake_clock_env" <<'EOF'
 set -T
+unset SECONDS
+SECONDS=1000
 __FAKE_CLOCK=1000
-trap 'case "$BASH_COMMAND" in
-  "sleep 1") __FAKE_CLOCK=$((__FAKE_CLOCK + 1))
-    [ "${FUNCNAME[0]:-}" = read_one ] && : > "$STUB_STATE/fake_clock_pause" ;;
-  "t0=\$SECONDS") [ "${FUNCNAME[0]:-}" = read_one ] || __FAKE_CLOCK=$((__FAKE_CLOCK + 1000)) ;;
-  "READ_PID=\$!") [ "${FUNCNAME[0]:-}" = read_one ] && printf "%s\n" "${1##*/}" >> "$STUB_STATE/fake_clock_reads" ;;
-  now=*blocks_of*)
-    __fc_f="${1##*/}"; __fc_n=0
-    __fc_k=$(grep -cxF -- "$__fc_f" "$STUB_STATE/fake_clock_reads" 2>/dev/null); [ "${__fc_k:-0}" -ge 1 ] || __fc_k=1
-    while __fc_s=$(grep -cxF -- "$__fc_f" "$STUB_STATE/read_started" 2>/dev/null); [ "${__fc_s:-0}" -lt "$__fc_k" ] && [ "$__fc_n" -lt "${FAKE_START_TICKS:-100}" ]; do /bin/sleep 0.05; __fc_n=$((__fc_n + 1)); done
-    [ "${__fc_s:-0}" -ge "$__fc_k" ] || : > "$STUB_STATE/fake_clock_late"
-    printf "%s\n" "$__fc_f" >> "$STUB_STATE/fake_clock_samples"
-    __FAKE_CLOCK=$((__FAKE_CLOCK + ${FAKE_SAMPLE_COST:-3})); : > "$STUB_STATE/fake_clock_used" ;;
-esac; SECONDS=$__FAKE_CLOCK
-case "$BASH_COMMAND" in now=*blocks_of*)
-  __fc_d=$((SECONDS - __FAKE_CLOCK))
-  if [ "$__FAKE_CLOCK" -ge 2000 ] && [ "$__fc_d" -ge 0 ] && [ "$__fc_d" -le 1 ]; then : > "$STUB_STATE/fake_clock_set"; else : > "$STUB_STATE/fake_clock_off"; fi ;;
-esac' DEBUG
+__fc_log() { printf "%s %s\n" "$1" "${2##*/}" >> "$STUB_STATE/fake_clock_log"; }
+__fc_count() { grep -cxF -- "$1" "$2" 2>/dev/null; }
+__fc_wait() { # file: until its current read has started
+  local n=0 k
+  k=$(__fc_count "read ${1##*/}" "$STUB_STATE/fake_clock_log")
+  while [ "$(__fc_count "${1##*/}" "$STUB_STATE/read_started")" -lt "$k" ]; do
+    [ "$n" -lt "${FAKE_START_TICKS:-100}" ] || { : > "$STUB_STATE/fake_clock_late"; return 0; }
+    /bin/sleep 0.05; n=$((n + 1))
+  done
+}
+trap '[ "$SECONDS" = "$__FAKE_CLOCK" ] || : > "$STUB_STATE/fake_clock_off"
+case "${FUNCNAME[0]:-} $BASH_COMMAND" in
+  "read_one sleep 1") __FAKE_CLOCK=$((__FAKE_CLOCK + 1)); __fc_log pause "$1" ;;
+  *" sleep 1") __FAKE_CLOCK=$((__FAKE_CLOCK + 1)) ;;
+  "download t0=\$SECONDS") __FAKE_CLOCK=$((__FAKE_CLOCK + 1000)); __fc_log jump "$f" ;;
+  "read_one last="*blocks_of*) __fc_log first "$1"; __FAKE_CLOCK=$((__FAKE_CLOCK + ${FAKE_SAMPLE_COST:-3})) ;;
+  "read_one READ_PID=\$!") __fc_log read "$1" ;;
+  "read_one now="*blocks_of*) __fc_wait "$1"; __fc_log sample "$1"; __FAKE_CLOCK=$((__FAKE_CLOCK + ${FAKE_SAMPLE_COST:-3})) ;;
+  "download rc=\$?") __fc_log end "$f" ;;
+esac; SECONDS=$__FAKE_CLOCK' DEBUG
 EOF
   printf '%s\n' "$T/fake_clock_env"
 }
+# Checks the harness and the log of a run with fake_clock_env. The first check fails when the
+# trap missed one of the six lines of the script it matches by their text, when it left
+# fake_clock_late or fake_clock_off, or when it saw other reads than the dd stub. The second
+# follows the log: one jump right before each read, and in a read each pause is followed by one
+# sample with one %b read, or by the end of the read; no other %b read of the file in between.
 fake_clock_ran() { # test name
+  local k missing="" log="$STUB_STATE/fake_clock_log"
+  for k in jump first read pause sample end; do grep -q "^$k " "$log" || missing="$missing $k"; done
   if [ -e "$STUB_STATE/fake_clock_late" ]; then
     bad "$1: the fake clock ran" "a sample came before the read of its file had started (the wait for read_started ran out); the order of events was not the one the test sets up"
-  elif [ ! -e "$STUB_STATE/fake_clock_pause" ] || [ ! -s "$STUB_STATE/fake_clock_reads" ] || [ ! -e "$STUB_STATE/fake_clock_used" ]; then
-    bad "$1: the fake clock ran" "the hook never ran: the trap did not see read_one's sleep 1 ($( [ -e "$STUB_STATE/fake_clock_pause" ] && echo seen || echo missing)), its READ_PID=\$! ($( [ -s "$STUB_STATE/fake_clock_reads" ] && echo seen || echo missing)) or its %b sample ($( [ -e "$STUB_STATE/fake_clock_used" ] && echo seen || echo missing))"
-  elif [ -e "$STUB_STATE/fake_clock_off" ] || [ ! -e "$STUB_STATE/fake_clock_set" ]; then
-    bad "$1: the fake clock ran" "the clock was not replaced: at a sample SECONDS was not the value just set, or the trap did not see download's t0=\$SECONDS"
-  elif [ "$(sort "$STUB_STATE/fake_clock_reads")" != "$(sort "$STUB_STATE/read_started")" ]; then
-    bad "$1: the fake clock ran" "the trap and the dd stub saw different reads: [$(sort "$STUB_STATE/fake_clock_reads" | tr '\n' ' ')] and [$(sort "$STUB_STATE/read_started" | tr '\n' ' ')]"
+  elif [ -n "$missing" ]; then
+    bad "$1: the fake clock ran" "the hook never ran: the trap did not see the line of the script that stands for:$missing"
+  elif [ -e "$STUB_STATE/fake_clock_off" ]; then
+    bad "$1: the fake clock ran" "the clock was not replaced: SECONDS was not the value the trap had set"
+  elif [ "$(sed -n 's/^read //p' "$log" | sort)" != "$(sort "$STUB_STATE/read_started")" ]; then
+    bad "$1: the fake clock ran" "the trap and the dd stub saw different reads: [$(sed -n 's/^read //p' "$log" | sort | tr '\n' ' ')] and [$(sort "$STUB_STATE/read_started" | tr '\n' ' ')]"
   else ok "$1: the fake clock ran"; fi
+  assert_eq "$1: one jump before each read, one %b read after each pause" "" "$(awk '
+    function bad(m) { if (!said) print "line " NR ": " m; said = 1 }
+    { k = $1; name = substr($0, length($1) + 2) }
+    k == "jump" { if (due != "") bad("a jump inside a read"); jumps++ }
+    k == "read" { if (due != "" || jumps != 1) bad((jumps + 0) " jumps before the read of " name); jumps = 0; cur = name; due = "pause" }
+    k == "pause" { if (due != "pause") bad("a pause where a " (due == "" ? "read" : due) " was expected"); due = "sample" }
+    k == "sample" { if (due != "sample") bad("a sample that does not follow a pause"); due = "blocks" }
+    k == "blocks" && due != "" && name == cur { if (due != "blocks") bad("a %b read of " name " that is not the one of a sample"); due = "pause" }
+    k == "end" { if (due == "") bad("an end without a read"); if (due == "blocks") bad("a sample without its %b read"); due = "" }
+    END { if (due != "") bad("a read without an end") }' "$log")"
 }
 one_stop_line() { # test name: $T/stderr has one stop line in all, stopped or could not be stopped
   assert_eq "$1: one stop line in all" 1 "$(grep -cE '^  (stopped|could not be stopped) after ' "$T/stderr")"
 }
 fake_clock_samples() { # file name: how many %b samples read_one took of it
-  grep -cxF -- "$1" "$STUB_STATE/fake_clock_samples" 2>/dev/null || true
+  grep -cxF -- "sample $1" "$STUB_STATE/fake_clock_log"
 }
 
 # A BASH_ENV file for download that ends a read after read_one's loop has seen it running and
@@ -741,8 +767,11 @@ assert_no_reads_left "slow stat"
 teardown
 
 # spec-example: dropbox-local-files / a slow stat does not stretch the wait
+# The wait is 3, so the clock, at four seconds after one poll, is one second past it: a check that
+# waits one second longer takes a second sample. The slow %b read before the read starts costs
+# three seconds too; they are not part of the four.
 setup
-export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_WAIT=3
 export DROPBOX_FIX_READ_MAX=60
 mkfile still.pdf 3000 dataless
 echo still.pdf >> "$STUB_STATE/hang"
@@ -752,8 +781,96 @@ one_stop_line "slow stat, no growth"
 assert_eq  "slow stat, no growth: exit status" 2 "$rc"
 assert_eq  "slow stat, no growth: one %b sample" 1 "$(fake_clock_samples still.pdf)"
 assert_eq  "slow stat, no growth: stopped after exactly 4s, in one line" 1 \
-  "$(grep -cE '^  stopped after 4s with no growth for 2s \(' "$T/stderr")"
+  "$(grep -cE '^  stopped after 4s with no growth for 3s \(' "$T/stderr")"
 assert_no_reads_left "slow stat, no growth"
+teardown
+
+# The next four Examples put the fake clock on the edge of a rule: exactly at a limit it has not
+# passed it, and the seconds of the stop line come from it only when it is at least two ahead of
+# the polls.
+
+# spec-example: dropbox-local-files / a clock exactly at the upper limit has not passed it
+setup
+export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=4
+mkfile edge.pdf 3000 dataless
+echo edge.pdf >> "$STUB_STATE/hang"
+echo edge.pdf >> "$STUB_STATE/grow"
+OUT="$(FAKE_SAMPLE_COST=3 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "clock at the limit"
+one_stop_line "clock at the limit"
+assert_eq  "clock at the limit: exit status" 2 "$rc"
+assert_eq  "clock at the limit: not stopped at 4s, so two %b samples" 2 "$(fake_clock_samples edge.pdf)"
+assert_eq  "clock at the limit: stopped after exactly 8s, in one line" 1 \
+  "$(grep -cE '^  stopped after 8s at the upper limit \(' "$T/stderr")"
+assert_no_reads_left "clock at the limit"
+teardown
+
+# spec-example: dropbox-local-files / a clock exactly at the wait has not passed it
+setup
+export DROPBOX_FIX_READ_WAIT=4
+export DROPBOX_FIX_READ_MAX=60
+mkfile edge.pdf 3000 dataless
+echo edge.pdf >> "$STUB_STATE/hang"
+OUT="$(FAKE_SAMPLE_COST=3 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "clock at the wait"
+one_stop_line "clock at the wait"
+assert_eq  "clock at the wait: exit status" 2 "$rc"
+assert_eq  "clock at the wait: not stopped at 4s, so two %b samples" 2 "$(fake_clock_samples edge.pdf)"
+assert_eq  "clock at the wait: stopped after exactly 8s, in one line" 1 \
+  "$(grep -cxF '  stopped after 8s with no growth for 4s (0 of 3000 bytes allocated on this Mac)' "$T/stderr")"
+assert_no_reads_left "clock at the wait"
+teardown
+
+# spec-example: dropbox-local-files / a clock one second ahead of the polls reports the polls
+setup
+export DROPBOX_FIX_READ_WAIT=1
+export DROPBOX_FIX_READ_MAX=60
+mkfile edge.pdf 3000 dataless
+echo edge.pdf >> "$STUB_STATE/hang"
+OUT="$(FAKE_SAMPLE_COST=1 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "clock one ahead"
+one_stop_line "clock one ahead"
+assert_eq  "clock one ahead: exit status" 2 "$rc"
+assert_eq  "clock one ahead: one %b sample" 1 "$(fake_clock_samples edge.pdf)"
+assert_eq  "clock one ahead: the line names the 1 poll, not the 2 seconds of the clock" 1 \
+  "$(grep -cxF '  stopped after 1s with no growth for 1s (0 of 3000 bytes allocated on this Mac)' "$T/stderr")"
+assert_no_reads_left "clock one ahead"
+teardown
+
+# spec-example: dropbox-local-files / a clock two seconds ahead of the polls reports the clock
+setup
+export DROPBOX_FIX_READ_WAIT=1
+export DROPBOX_FIX_READ_MAX=60
+mkfile edge.pdf 3000 dataless
+echo edge.pdf >> "$STUB_STATE/hang"
+OUT="$(FAKE_SAMPLE_COST=2 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "clock two ahead"
+one_stop_line "clock two ahead"
+assert_eq  "clock two ahead: exit status" 2 "$rc"
+assert_eq  "clock two ahead: one %b sample" 1 "$(fake_clock_samples edge.pdf)"
+assert_eq  "clock two ahead: the line names the 3 seconds of the clock, not the 1 poll" 1 \
+  "$(grep -cxF '  stopped after 3s with no growth for 1s (0 of 3000 bytes allocated on this Mac)' "$T/stderr")"
+assert_no_reads_left "clock two ahead"
+teardown
+
+# spec-example: dropbox-local-files / the blocks are read once after each pause
+setup
+export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=4
+mkfile grow.pdf 3000 dataless
+echo grow.pdf >> "$STUB_STATE/hang"
+echo grow.pdf >> "$STUB_STATE/grow"
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "one block read a second"
+one_stop_line "one block read a second"
+assert_eq  "one block read a second: exit status" 2 "$rc"
+assert_eq  "one block read a second: stopped after exactly 4s, in one line" 1 \
+  "$(grep -cE '^  stopped after 4s at the upper limit \(' "$T/stderr")"
+assert_eq  "one block read a second: a sample and one %b read after each of four pauses, nothing else" \
+  "read pause sample blocks pause sample blocks pause sample blocks pause sample blocks end" \
+  "$(sed -n '/^read /,/^end /s/ .*//p' "$STUB_STATE/fake_clock_log" | tr '\n' ' ' | sed 's/ $//')"
+assert_no_reads_left "one block read a second"
 teardown
 
 # The three Examples on which limit came first run on the fake clock: each one-second pause
