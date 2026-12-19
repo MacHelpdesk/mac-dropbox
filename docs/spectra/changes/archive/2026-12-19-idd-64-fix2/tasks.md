@@ -1,0 +1,13 @@
+## 1. Fake clock
+
+- [x] 1.1 In `tests/test_local.sh`, `fake_clock_env` waits before each sample until the read of `read_one`'s `$1` has started, at most `FAKE_START_TICKS` times 0.05 seconds (default 100); when the wait runs out it leaves `fake_clock_late`, and `fake_clock_ran` fails on it with a message that names the harness, not the seconds. Every sample appends the file's name to `fake_clock_samples`; `fake_clock_samples` counts them. Requirement: `each download read is bounded by a timeout`. Verification: with the dd stub delayed two seconds and `FAKE_START_TICKS=4`, a fake-clock test fails on `fake_clock_ran` with that message.
+
+## 2. Tests
+
+- [x] 2.1 [after: 1.1] The tests tagged `progress lines name each read and its result`, `a stopped read names the limit and the allocated bytes`, `a growing file is stopped at DROPBOX_FIX_READ_MAX`, `a read that grows and then stops is stopped after the wait` and `a block count that is not a whole number counts as no growth` run on the fake clock with no sample cost and check the exact stop lines and their number. Requirements: `download reads online-only files until none remain`, `each download read is bounded by a timeout`. Verification: the 22 mutants of the earlier rounds still fail the tests that target them.
+- [x] 2.2 [after: 1.1] The tests tagged `a slow stat does not stretch the upper limit` and `a slow stat does not stretch the wait` run on the fake clock with a sample cost of three seconds and check one sample and an exact stop line. Requirement: `each download read is bounded by a timeout`. Verification: the mutants that measure a limit in polls only, or raise the upper limit by three seconds, fail them.
+- [x] 2.3 The test tagged `a read that ends during the pause is not sampled again` names the order it sets up: the read ends after the loop has seen it running and before the first pause. `secs_of`, `in_range` and the stub's `slow_stat` are removed; the stub comment says which reads record their end. Requirement: `each download read is bounded by a timeout`. Verification: the test still fails without the check after the pause.
+
+## 3. Documents
+
+- [x] 3.1 [after: 2.3] `CHANGELOG.md` 0.10.4: the handshake order, the tests whose seconds are exact on the fake clock (named), the wall-time bounds left on the real clock (named), the per-file wait and its timeout mark. `CLAUDE.md`: the poll sentence names the stop line and `still_online_only_allocated_bytes`; the fake clock's wait, timeout mark and sample count; the handshake order; no slow `stat` in the stub. `README.md`: test counts. Verification: content review.

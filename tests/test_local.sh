@@ -9,13 +9,20 @@
 #     clears the file's dataless flag, unless the file name is listed in
 #     $STUB_STATE/stubborn (stays dataless), $STUB_STATE/hang (the read never returns) or
 #     $STUB_STATE/refuse (the read fails at once and the file stays dataless); a file listed
-#     in $STUB_STATE/slow is made local only after a read of about five seconds;
+#     in $STUB_STATE/slow is made local only after a read of about five seconds; one listed in
+#     $STUB_STATE/quick waits (at most ten seconds) for $STUB_STATE/quick_release and is then
+#     made local; every read writes the file's name to $STUB_STATE/read_started when it starts
+#     and drops it from $STUB_STATE/read_ended; a read that gets past the hang branch writes
+#     its name to $STUB_STATE/read_ended when its stub exits, also when TERM ends it (not when
+#     KILL does), and a hanging read (hang) execs sleep and records no end; the marks are kept
+#     per file name, as every list here is;
 #   - a file's allocated blocks (stat %b) come from $STUB_STATE/blocks, one "name<TAB>blocks"
-#     line per file name (no line means 0); a file listed in $STUB_STATE/grow gets one more
-#     block at every %b read, as a file that is downloading, up to the count given for it in
-#     $STUB_STATE/grow_max ("name<TAB>count", no cap without a line); a %b read of a file
-#     listed in $STUB_STATE/slow_stat takes three seconds once $STUB_STATE/reading exists,
-#     which a read that never returns creates when it starts; a %b read of a file listed in
+#     line per file name (no line means 0); once the file's first read has started, a file
+#     listed in $STUB_STATE/grow gets one more block at every %b read, as a file that is
+#     downloading, up to the count given for it in $STUB_STATE/grow_max ("name<TAB>count", no
+#     cap without a line); the reads before the file's first read starts (the scan's, the
+#     first one of that read) do not count as growth; a %b read of a file whose latest read has ended
+#     appends its name to $STUB_STATE/b_after_end; a %b read of a file listed in
 #     $STUB_STATE/bad_blocks prints `12a`, a value that is not a whole number;
 #   - osascript answers iopolicy.js with the materialization policy in $STUB_STATE/policy
 #     (`on` when the file is missing, so download reads) and runs every other script for real.
@@ -87,9 +94,12 @@ setup() {
   : > "$STUB_STATE/grow"
   : > "$STUB_STATE/grow_calls"
   : > "$STUB_STATE/grow_max"
-  : > "$STUB_STATE/slow_stat"
   : > "$STUB_STATE/bad_blocks"
   : > "$STUB_STATE/slow"
+  : > "$STUB_STATE/quick"
+  : > "$STUB_STATE/read_started"
+  : > "$STUB_STATE/read_ended"
+  : > "$STUB_STATE/b_after_end"
   echo 5000 > "$STUB_STATE/free_kb"
   DBX="$HOME/Library/CloudStorage/Dropbox"
   mkdir -p "$DBX"
@@ -113,8 +123,10 @@ for p in "$@"; do
   [ -n "$blocks" ] || blocks=0
   case "$fmt" in
     *%b*)
-      if grep -qxF "$name" "$STUB_STATE/slow_stat" && [ -e "$STUB_STATE/reading" ]; then sleep 3; fi
-      if grep -qxF "$name" "$STUB_STATE/grow"; then
+      started=no
+      grep -qxF "$name" "$STUB_STATE/read_started" && started=yes
+      grep -qxF "$name" "$STUB_STATE/read_ended" && printf '%s\n' "$name" >> "$STUB_STATE/b_after_end"
+      if grep -qxF "$name" "$STUB_STATE/grow" && [ "$started" = yes ]; then
         printf '%s\n' "$name" >> "$STUB_STATE/grow_calls"
         grown="$(grep -cxF "$name" "$STUB_STATE/grow_calls")"
         cap="$(STUB_NAME="$name" awk -F'\t' '$1 == ENVIRON["STUB_NAME"] { print $2; exit }' "$STUB_STATE/grow_max")"
@@ -146,6 +158,9 @@ name="${src##*/}"
 name="${name//$'\n'/|}"
 echo "read $name" >> "$STUB_STATE/calls"
 echo "$(/bin/date +%s) $name" >> "$STUB_STATE/read_at"
+printf '%s\n' "$name" >> "$STUB_STATE/read_started"
+# A new read of the file has not ended yet: drop its earlier end mark.
+grep -vxF -- "$name" "$STUB_STATE/read_ended" > "$STUB_STATE/read_ended.new"; mv "$STUB_STATE/read_ended.new" "$STUB_STATE/read_ended"
 if [ -f "$STUB_STATE/block" ] && grep -qxF "$name" "$STUB_STATE/block"; then
   echo $$ >> "$STUB_STATE/hang_pids"
   echo $PPID >> "$STUB_STATE/dd_parents"
@@ -153,8 +168,13 @@ if [ -f "$STUB_STATE/block" ] && grep -qxF "$name" "$STUB_STATE/block"; then
 fi
 if grep -qxF "$name" "$STUB_STATE/hang"; then
   echo $$ >> "$STUB_STATE/hang_pids"
-  : > "$STUB_STATE/reading"
   exec sleep 30
+fi
+# Every read from here on returns; its end is recorded when this stub exits.
+trap 'printf "%s\n" "$name" >> "$STUB_STATE/read_ended"' EXIT
+if grep -qxF "$name" "$STUB_STATE/quick"; then
+  n=0
+  while [ ! -e "$STUB_STATE/quick_release" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
 fi
 if grep -qxF "$name" "$STUB_STATE/slow"; then
   echo $$ >> "$STUB_STATE/hang_pids"
@@ -244,6 +264,89 @@ kill() {
 }
 EOF
   printf '%s\n' "$T/stuck_env"
+}
+
+# A BASH_ENV file for download that puts the shell's clock on a fake one, so the Examples
+# that hinge on a second are exact: a DEBUG trap (functrace, so it runs inside read_one) sets
+# SECONDS before every command; `sleep 1` moves the fake clock one second (stop_read's too)
+# and read_one's %b sample FAKE_SAMPLE_COST seconds (default 3, which is how a slow stat looks
+# on the clock). At read_one's `READ_PID=$!` it appends the file's name (read_one's $1) to
+# fake_clock_reads; before a sample it waits until read_started lists that file as many times,
+# so it waits for the current read of the file, also when the file is read again, and the
+# order of events does not depend on how fast the dd stub starts. It waits at most
+# FAKE_START_TICKS rounds (default 100) of 0.05 seconds and a grep, then leaves
+# fake_clock_late. Every sample appends the file's name to fake_clock_samples.
+# The clock starts at 1000 and jumps 1000 seconds at download's own `t0=$SECONDS`, right before
+# each read, so a clock that runs on real time is off at the first sample even when a sample
+# costs nothing; download and read_one use SECONDS only as differences taken after that line.
+# After setting SECONDS at a sample the trap reads it back: within one second of the value just
+# set, after a jump, leaves fake_clock_set; anything else leaves fake_clock_off.
+# The trap matches the text of commands of the script. fake_clock_ran fails when one was not
+# seen (read_one's `sleep 1`: fake_clock_pause; its `READ_PID=$!`: fake_clock_reads; its sample:
+# fake_clock_used; download's `t0=$SECONDS`: no fake_clock_set), when fake_clock_late or
+# fake_clock_off exists, or when fake_clock_reads does not list the same reads as read_started.
+# With an argument, the file starts with the stuck_env kill function.
+fake_clock_env() { # [stuck]; prints the path of the file
+  : > "$T/fake_clock_env"
+  [ "${1:-}" = stuck ] && cat "$(stuck_env)" >> "$T/fake_clock_env"
+  cat >> "$T/fake_clock_env" <<'EOF'
+set -T
+__FAKE_CLOCK=1000
+trap 'case "$BASH_COMMAND" in
+  "sleep 1") __FAKE_CLOCK=$((__FAKE_CLOCK + 1))
+    [ "${FUNCNAME[0]:-}" = read_one ] && : > "$STUB_STATE/fake_clock_pause" ;;
+  "t0=\$SECONDS") [ "${FUNCNAME[0]:-}" = read_one ] || __FAKE_CLOCK=$((__FAKE_CLOCK + 1000)) ;;
+  "READ_PID=\$!") [ "${FUNCNAME[0]:-}" = read_one ] && printf "%s\n" "${1##*/}" >> "$STUB_STATE/fake_clock_reads" ;;
+  now=*blocks_of*)
+    __fc_f="${1##*/}"; __fc_n=0
+    __fc_k=$(grep -cxF -- "$__fc_f" "$STUB_STATE/fake_clock_reads" 2>/dev/null); [ "${__fc_k:-0}" -ge 1 ] || __fc_k=1
+    while __fc_s=$(grep -cxF -- "$__fc_f" "$STUB_STATE/read_started" 2>/dev/null); [ "${__fc_s:-0}" -lt "$__fc_k" ] && [ "$__fc_n" -lt "${FAKE_START_TICKS:-100}" ]; do /bin/sleep 0.05; __fc_n=$((__fc_n + 1)); done
+    [ "${__fc_s:-0}" -ge "$__fc_k" ] || : > "$STUB_STATE/fake_clock_late"
+    printf "%s\n" "$__fc_f" >> "$STUB_STATE/fake_clock_samples"
+    __FAKE_CLOCK=$((__FAKE_CLOCK + ${FAKE_SAMPLE_COST:-3})); : > "$STUB_STATE/fake_clock_used" ;;
+esac; SECONDS=$__FAKE_CLOCK
+case "$BASH_COMMAND" in now=*blocks_of*)
+  __fc_d=$((SECONDS - __FAKE_CLOCK))
+  if [ "$__FAKE_CLOCK" -ge 2000 ] && [ "$__fc_d" -ge 0 ] && [ "$__fc_d" -le 1 ]; then : > "$STUB_STATE/fake_clock_set"; else : > "$STUB_STATE/fake_clock_off"; fi ;;
+esac' DEBUG
+EOF
+  printf '%s\n' "$T/fake_clock_env"
+}
+fake_clock_ran() { # test name
+  if [ -e "$STUB_STATE/fake_clock_late" ]; then
+    bad "$1: the fake clock ran" "a sample came before the read of its file had started (the wait for read_started ran out); the order of events was not the one the test sets up"
+  elif [ ! -e "$STUB_STATE/fake_clock_pause" ] || [ ! -s "$STUB_STATE/fake_clock_reads" ] || [ ! -e "$STUB_STATE/fake_clock_used" ]; then
+    bad "$1: the fake clock ran" "the hook never ran: the trap did not see read_one's sleep 1 ($( [ -e "$STUB_STATE/fake_clock_pause" ] && echo seen || echo missing)), its READ_PID=\$! ($( [ -s "$STUB_STATE/fake_clock_reads" ] && echo seen || echo missing)) or its %b sample ($( [ -e "$STUB_STATE/fake_clock_used" ] && echo seen || echo missing))"
+  elif [ -e "$STUB_STATE/fake_clock_off" ] || [ ! -e "$STUB_STATE/fake_clock_set" ]; then
+    bad "$1: the fake clock ran" "the clock was not replaced: at a sample SECONDS was not the value just set, or the trap did not see download's t0=\$SECONDS"
+  elif [ "$(sort "$STUB_STATE/fake_clock_reads")" != "$(sort "$STUB_STATE/read_started")" ]; then
+    bad "$1: the fake clock ran" "the trap and the dd stub saw different reads: [$(sort "$STUB_STATE/fake_clock_reads" | tr '\n' ' ')] and [$(sort "$STUB_STATE/read_started" | tr '\n' ' ')]"
+  else ok "$1: the fake clock ran"; fi
+}
+one_stop_line() { # test name: $T/stderr has one stop line in all, stopped or could not be stopped
+  assert_eq "$1: one stop line in all" 1 "$(grep -cE '^  (stopped|could not be stopped) after ' "$T/stderr")"
+}
+fake_clock_samples() { # file name: how many %b samples read_one took of it
+  grep -cxF -- "$1" "$STUB_STATE/fake_clock_samples" 2>/dev/null || true
+}
+
+# A BASH_ENV file for download that ends a read after read_one's loop has seen it running and
+# before its first one-second pause: when the trap sees read_one's first `sleep 1` (before the
+# command runs) it lets a quick read go ($STUB_STATE/quick_release) and waits, at most five
+# seconds, until that read is gone. For read_one this is a read that ends during the pause: the
+# next look at the read is the check after the pause. It leaves $STUB_STATE/handshake_done when
+# the read ended in time and $STUB_STATE/handshake_timeout when it did not.
+pause_handshake_env() { # prints the path of the file
+  cat > "$T/pause_handshake_env" <<'EOF'
+set -T
+trap 'if [ "$BASH_COMMAND" = "sleep 1" ] && [ "${FUNCNAME[0]:-}" = read_one ] && [ ! -e "$STUB_STATE/handshake_done" ] && [ ! -e "$STUB_STATE/handshake_timeout" ]; then
+  : > "$STUB_STATE/quick_release"
+  __hs_n=0
+  while kill -0 "$READ_PID" 2>/dev/null && [ "$__hs_n" -lt 100 ]; do /bin/sleep 0.05; __hs_n=$((__hs_n + 1)); done
+  if kill -0 "$READ_PID" 2>/dev/null; then : > "$STUB_STATE/handshake_timeout"; else : > "$STUB_STATE/handshake_done"; fi
+fi' DEBUG
+EOF
+  printf '%s\n' "$T/pause_handshake_env"
 }
 
 # No read may be left running and the temporary directory must be empty afterwards.
@@ -389,12 +492,15 @@ mkfile a.pdf 1000 dataless
 mkfile hang.pdf 2000 dataless
 echo hang.pdf >> "$STUB_STATE/hang"
 started=$SECONDS
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>/dev/null)"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
+fake_clock_ran "hang"
 assert_eq "hang: exit status"        2 "$rc"
 assert_eq "hang: a.pdf downloaded"   1 "$(sig downloaded)"
 assert_eq "hang: listed" "hang.pdf" "$(sig online_only_file)"
 assert_eq "hang: hang.pdf read twice" 2 "$(reads hang.pdf)"
+assert_eq "hang: two stop lines in all, each read stopped after exactly 2s" "2|2" \
+  "$(grep -cE '^  (stopped|could not be stopped) after ' "$T/stderr")|$(grep -cxF '  stopped after 2s with no growth for 2s (0 of 2000 bytes allocated on this Mac)' "$T/stderr")"
 if [ "$took" -le 15 ]; then ok "hang: reads stopped (took ${took}s)"
 else bad "hang: reads stopped" "took ${took}s; each read should end after about 2s"; fi
 assert_no_reads_left "hang"
@@ -440,11 +546,23 @@ export DROPBOX_FIX_READ_WAIT=2
 mkfile a.pdf 1000 dataless
 mkfile hang.pdf 2000 dataless
 echo hang.pdf >> "$STUB_STATE/hang"
-ERR="$(/bin/bash "$SCRIPT" download "$DBX" 2>&1 >"$T/stdout")"
+ERR="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>&1 >"$T/stdout")"
+fake_clock_ran "progress"
 assert_has "progress: first read named"  "pass 1, file 1/2: a.pdf"    "$ERR"
 assert_has "progress: first read done"   "  done in "                 "$ERR"
 assert_has "progress: second read named" "pass 1, file 2/2: hang.pdf" "$ERR"
-assert_has "progress: second read stopped" "  stopped after 2s"       "$ERR"
+# a.pdf becomes local in pass 1, so pass 2 reads hang.pdf again: two reads, one stop line each
+assert_eq  "progress: two reads of hang.pdf, two stop lines in all, each stopped after exactly 2s" \
+  "2|2|2" \
+  "$(reads hang.pdf)|$(printf '%s\n' "$ERR" | grep -cE '^  (stopped|could not be stopped) after ')|$(printf '%s\n' "$ERR" | grep -cxF '  stopped after 2s with no growth for 2s (0 of 2000 bytes allocated on this Mac)')"
+assert_eq  "progress: each read is followed by its own result line" \
+"pass 1, file 1/2: a.pdf
+  done
+pass 1, file 2/2: hang.pdf
+  stopped
+pass 2, file 1/1: hang.pdf
+  stopped" \
+  "$(printf '%s\n' "$ERR" | sed -nE -e '/^pass /p' -e 's/^  (done|stopped|failed|could not be stopped) .*/  \1/p')"
 assert_eq  "progress: nothing on stdout" "" "$(grep '^pass ' "$T/stdout")"
 assert_no_reads_left "progress"
 teardown
@@ -475,11 +593,29 @@ setup
 export DROPBOX_FIX_READ_WAIT=2
 mkfile hang.pdf 2000 dataless 3
 echo hang.pdf >> "$STUB_STATE/hang"
-ERR="$(/bin/bash "$SCRIPT" download "$DBX" 2>&1 >/dev/null)"; rc=$?
+FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" >/dev/null 2>"$T/stderr"; rc=$?
+fake_clock_ran "stop line"
+one_stop_line "stop line"
 assert_eq "stop line: exit status" 2 "$rc"
-assert_eq "stop line: names the limit and the allocated bytes" 1 \
-  "$(printf '%s\n' "$ERR" | grep -cxF '  stopped after 2s with no growth for 2s (1536 of 2000 bytes allocated on this Mac)')"
+assert_eq "stop line: names the limit and the allocated bytes after exactly 2s, in one line" 1 \
+  "$(grep -cxF '  stopped after 2s with no growth for 2s (1536 of 2000 bytes allocated on this Mac)' "$T/stderr")"
 assert_no_reads_left "stop line"
+teardown
+
+# spec-example: dropbox-local-files / a read that ends during the pause is not sampled again
+setup
+mkfile quick.pdf 1000 dataless
+echo quick.pdf >> "$STUB_STATE/quick"
+OUT="$(BASH_ENV="$(pause_handshake_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+if [ -e "$STUB_STATE/handshake_done" ] && [ ! -e "$STUB_STATE/handshake_timeout" ]; then ok "quick read: the read ended after the loop saw it running, before the first pause (the hook ran)"
+elif [ -e "$STUB_STATE/handshake_timeout" ]; then bad "quick read: the read ended after the loop saw it running, before the first pause" "the read was still running five seconds after it was let go"
+else bad "quick read: the read ended after the loop saw it running, before the first pause" "the hook never ran: the trap did not see read_one's sleep 1"; fi
+assert_eq "quick read: exit status" 0 "$rc"
+assert_eq "quick read: downloaded" 1 "$(sig downloaded)"
+assert_eq "quick read: the read started and ended" "quick.pdf|quick.pdf" \
+  "$(cat "$STUB_STATE/read_started" | tr -d '\n')|$(cat "$STUB_STATE/read_ended" | tr -d '\n')"
+assert_eq "quick read: no %b read after the read ended" 0 "$(grep -cxF quick.pdf "$STUB_STATE/b_after_end")"
+assert_no_reads_left "quick read"
 teardown
 
 # spec-example: dropbox-local-files / a growing file is read past DROPBOX_FIX_READ_WAIT
@@ -506,11 +642,13 @@ mkfile grow.pdf 3000 dataless
 echo grow.pdf >> "$STUB_STATE/hang"
 echo grow.pdf >> "$STUB_STATE/grow"
 started=$SECONDS
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
+fake_clock_ran "upper limit"
+one_stop_line "upper limit"
 assert_eq  "upper limit: exit status" 2 "$rc"
-assert_eq  "upper limit: stopped at the upper limit after four to six seconds" 1 \
-  "$(grep -cE '^  stopped after [456]s at the upper limit \(' "$T/stderr")"
+assert_eq  "upper limit: stopped at the upper limit after exactly 4s, in one line" 1 \
+  "$(grep -cE '^  stopped after 4s at the upper limit \(' "$T/stderr")"
 assert_eq  "upper limit: still_online_only" 1 "$(sig still_online_only)"
 if [ "$took" -ge 4 ] && [ "$took" -le 10 ]; then ok "upper limit: stopped after the limit (took ${took}s)"
 else bad "upper limit: stopped after the limit" "took ${took}s; the read should end after about 4s"; fi
@@ -525,11 +663,13 @@ mkfile grow.pdf 3000 dataless
 echo grow.pdf >> "$STUB_STATE/hang"
 echo grow.pdf >> "$STUB_STATE/grow"
 started=$SECONDS
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
+fake_clock_ran "limit below wait"
+one_stop_line "limit below wait"
 assert_eq  "limit below wait: exit status" 2 "$rc"
-assert_eq  "limit below wait: stopped at the upper limit after three seconds or more" 1 \
-  "$(grep -cE '^  stopped after [3456]s at the upper limit \(' "$T/stderr")"
+assert_eq  "limit below wait: stopped at the upper limit after exactly three seconds" 1 \
+  "$(grep -cE '^  stopped after 3s at the upper limit \(' "$T/stderr")"
 if [ "$took" -ge 3 ]; then ok "limit below wait: not stopped after one second (took ${took}s)"
 else bad "limit below wait: not stopped after one second" "took ${took}s"; fi
 assert_no_reads_left "limit below wait"
@@ -552,14 +692,15 @@ export DROPBOX_FIX_READ_MAX=60
 mkfile stall.pdf 3000 dataless
 echo stall.pdf >> "$STUB_STATE/hang"
 echo stall.pdf >> "$STUB_STATE/grow"
-printf 'stall.pdf\t4\n' >> "$STUB_STATE/grow_max"
+printf 'stall.pdf\t2\n' >> "$STUB_STATE/grow_max"
 started=$SECONDS
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 took=$((SECONDS - started))
+fake_clock_ran "grows then stalls"
+one_stop_line "grows then stalls"
 assert_eq     "grows then stalls: exit status" 2 "$rc"
-assert_has    "grows then stalls: stopped with no growth" "with no growth for 2s" "$(cat "$T/stderr")"
-assert_eq     "grows then stalls: the wait counts from the last growth (4 to 6 seconds)" 1 \
-  "$(grep -cE '^  stopped after [456]s with no growth for 2s \(' "$T/stderr")"
+assert_eq     "grows then stalls: the wait counts from the last growth, exactly 4s, in one line" 1 \
+  "$(grep -cE '^  stopped after 4s with no growth for 2s \(' "$T/stderr")"
 assert_lacks  "grows then stalls: not at the upper limit" "at the upper limit" "$(cat "$T/stderr")"
 if [ "$took" -le 20 ]; then ok "grows then stalls: stopped soon after the growth ended (took ${took}s)"
 else bad "grows then stalls: stopped soon after the growth ended" "took ${took}s; the read should stop about 2s after the last growth"; fi
@@ -573,15 +714,13 @@ export DROPBOX_FIX_READ_MAX=3
 mkfile slowstat.pdf 3000 dataless
 echo slowstat.pdf >> "$STUB_STATE/hang"
 echo slowstat.pdf >> "$STUB_STATE/grow"
-echo slowstat.pdf >> "$STUB_STATE/slow_stat"
-started=$SECONDS
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
-took=$((SECONDS - started))
+OUT="$(FAKE_SAMPLE_COST=3 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "slow stat"
+one_stop_line "slow stat"
 assert_eq  "slow stat: exit status" 2 "$rc"
-assert_eq  "slow stat: stopped at the upper limit after one poll" 1 \
-  "$(grep -cE '^  stopped after [456]s at the upper limit \(' "$T/stderr")"
-if [ "$took" -le 14 ]; then ok "slow stat: the limit was not stretched (took ${took}s)"
-else bad "slow stat: the limit was not stretched" "took ${took}s; each poll takes about 4s, the limit is 3s"; fi
+assert_eq  "slow stat: one %b sample" 1 "$(fake_clock_samples slowstat.pdf)"
+assert_eq  "slow stat: stopped at the upper limit after exactly 4s, in one line" 1 \
+  "$(grep -cE '^  stopped after 4s at the upper limit \(' "$T/stderr")"
 assert_no_reads_left "slow stat"
 teardown
 
@@ -591,43 +730,99 @@ export DROPBOX_FIX_READ_WAIT=2
 export DROPBOX_FIX_READ_MAX=60
 mkfile still.pdf 3000 dataless
 echo still.pdf >> "$STUB_STATE/hang"
-echo still.pdf >> "$STUB_STATE/slow_stat"
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=3 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "slow stat, no growth"
+one_stop_line "slow stat, no growth"
 assert_eq  "slow stat, no growth: exit status" 2 "$rc"
-assert_eq  "slow stat, no growth: stopped after one poll" 1 \
-  "$(grep -cE '^  stopped after [456]s with no growth for 2s \(' "$T/stderr")"
+assert_eq  "slow stat, no growth: one %b sample" 1 "$(fake_clock_samples still.pdf)"
+assert_eq  "slow stat, no growth: stopped after exactly 4s, in one line" 1 \
+  "$(grep -cE '^  stopped after 4s with no growth for 2s \(' "$T/stderr")"
 assert_no_reads_left "slow stat, no growth"
 teardown
 
+# The three Examples on which limit came first run on the fake clock: each one-second pause
+# takes one second and each %b sample three, and the sample waits until the read has started,
+# so the growth is seen at 4 seconds, the wait ends at 6 and the check after the next sample
+# runs at 8, the same on any machine.
+both_limits() { # READ_MAX
+  export DROPBOX_FIX_READ_WAIT=2
+  export DROPBOX_FIX_READ_MAX="$1"
+  mkfile late.pdf 3000 dataless
+  echo late.pdf >> "$STUB_STATE/hang"
+  echo late.pdf >> "$STUB_STATE/grow"
+  printf 'late.pdf\t1\n' >> "$STUB_STATE/grow_max"
+  OUT="$(BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+}
+
 # spec-example: dropbox-local-files / when both limits have passed, the stop line names the one that came first
 setup
-export DROPBOX_FIX_READ_WAIT=2
-export DROPBOX_FIX_READ_MAX=5
-mkfile late.pdf 3000 dataless
-echo late.pdf >> "$STUB_STATE/hang"
-echo late.pdf >> "$STUB_STATE/grow"
-echo late.pdf >> "$STUB_STATE/slow_stat"
-printf 'late.pdf\t3\n' >> "$STUB_STATE/grow_max"
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
-assert_eq     "both passed: exit status" 2 "$rc"
-assert_eq     "both passed: stopped at the upper limit, which came first" 1 \
-  "$(grep -cE '^  stopped after [0-9]+s at the upper limit \(' "$T/stderr")"
-assert_lacks  "both passed: not reported as no growth" "with no growth" "$(cat "$T/stderr")"
-assert_no_reads_left "both passed"
+both_limits 5
+fake_clock_ran "both passed, limit first"
+one_stop_line "both passed, limit first"
+assert_eq     "both passed, limit first: exit status" 2 "$rc"
+assert_eq     "both passed, limit first: stopped at the upper limit after 8s" 1 \
+  "$(grep -cxF '  stopped after 8s at the upper limit (512 of 3000 bytes allocated on this Mac)' "$T/stderr")"
+assert_lacks  "both passed, limit first: not reported as no growth" "with no growth" "$(cat "$T/stderr")"
+assert_no_reads_left "both passed, limit first"
+teardown
+
+# spec-example: dropbox-local-files / when the wait came first, the stop line names no growth
+setup
+both_limits 7
+fake_clock_ran "both passed, wait first"
+one_stop_line "both passed, wait first"
+assert_eq     "both passed, wait first: exit status" 2 "$rc"
+assert_eq     "both passed, wait first: stopped with no growth after 8s" 1 \
+  "$(grep -cxF '  stopped after 8s with no growth for 2s (512 of 3000 bytes allocated on this Mac)' "$T/stderr")"
+assert_lacks  "both passed, wait first: not reported as the upper limit" "at the upper limit" "$(cat "$T/stderr")"
+assert_no_reads_left "both passed, wait first"
+teardown
+
+# spec-example: dropbox-local-files / when both came in the same second, the stop counts as no growth
+setup
+both_limits 6
+fake_clock_ran "both passed, same second"
+one_stop_line "both passed, same second"
+assert_eq     "both passed, same second: exit status" 2 "$rc"
+assert_eq     "both passed, same second: counted as no growth" 1 \
+  "$(grep -cxF '  stopped after 8s with no growth for 2s (512 of 3000 bytes allocated on this Mac)' "$T/stderr")"
+assert_lacks  "both passed, same second: not reported as the upper limit" "at the upper limit" "$(cat "$T/stderr")"
+assert_no_reads_left "both passed, same second"
 teardown
 
 # spec-example: dropbox-local-files / leading zeros in the upper limit are decimal
 setup
 export DROPBOX_FIX_READ_WAIT=2
 export DROPBOX_FIX_READ_MAX=08
-mkfile hang.pdf 2000 dataless
-echo hang.pdf >> "$STUB_STATE/hang"
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+mkfile grow.pdf 3000 dataless
+echo grow.pdf >> "$STUB_STATE/hang"
+echo grow.pdf >> "$STUB_STATE/grow"
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "upper limit 08"
+one_stop_line "upper limit 08"
 assert_eq     "upper limit 08: exit status" 2 "$rc"
-assert_has    "upper limit 08: stopped with no growth" "with no growth for 2s" "$(cat "$T/stderr")"
+assert_eq     "upper limit 08: stopped at the upper limit after exactly 8 seconds" 1 \
+  "$(grep -cE '^  stopped after 8s at the upper limit \(' "$T/stderr")"
 assert_lacks  "upper limit 08: no usage text" "local-status" "$(cat "$T/stderr")"
 assert_lacks  "upper limit 08: not read as octal" "value too great" "$(cat "$T/stderr")"
 assert_no_reads_left "upper limit 08"
+teardown
+
+# spec-example: dropbox-local-files / an upper limit of 0 counts as the wait
+setup
+export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=0
+mkfile grow.pdf 3000 dataless
+echo grow.pdf >> "$STUB_STATE/hang"
+echo grow.pdf >> "$STUB_STATE/grow"
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "upper limit 0"
+one_stop_line "upper limit 0"
+assert_eq     "upper limit 0: exit status" 2 "$rc"
+assert_eq     "upper limit 0: counted as the wait, exactly 2 seconds" 1 \
+  "$(grep -cE '^  stopped after 2s at the upper limit \(' "$T/stderr")"
+assert_lacks  "upper limit 0: no usage text" "local-status" "$(cat "$T/stderr")"
+assert_no_reads_left "upper limit 0"
 teardown
 
 # spec-example: dropbox-local-files / an empty upper limit is a usage error
@@ -644,30 +839,82 @@ teardown
 setup
 export DROPBOX_FIX_READ_WAIT=2
 export DROPBOX_FIX_READ_MAX=60
+mkfile good.pdf 2000 dataless 3
+echo good.pdf >> "$STUB_STATE/stubborn"
 mkfile odd.pdf 2000 dataless
 echo odd.pdf >> "$STUB_STATE/hang"
 echo odd.pdf >> "$STUB_STATE/bad_blocks"
-OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "bad %b"
+one_stop_line "bad %b"
 assert_eq  "bad %b: exit status" 2 "$rc"
-assert_eq  "bad %b: no growth, 0 bytes allocated" 1 \
-  "$(grep -cE '^  stopped after [234]s with no growth for 2s \(0 of 2000 bytes allocated on this Mac\)$' "$T/stderr")"
+assert_eq  "bad %b: good.pdf is read first (the scan sorts by name)" 1 "$(grep -c 'file 1/2: good.pdf$' "$T/stderr")"
+assert_lacks "bad %b: no arithmetic error (value too great)" "value too great" "$(cat "$T/stderr")"
+assert_lacks "bad %b: no arithmetic error (syntax error)" "syntax error" "$(cat "$T/stderr")"
+assert_eq  "bad %b: no growth, 0 bytes allocated, after exactly 2s, in one line" 1 \
+  "$(grep -cxF '  stopped after 2s with no growth for 2s (0 of 2000 bytes allocated on this Mac)' "$T/stderr")"
+assert_eq  "bad %b: odd.pdf adds 0 and good.pdf is kept in the sum" 1536 "$(sig still_online_only_allocated_bytes)"
 assert_no_reads_left "bad %b"
 teardown
 
+# spec-example: dropbox-local-files / a block count that is not a whole number adds 0 to the allocated bytes
+setup
+# good.pdf comes before odd.pdf because the scan sorts the paths by name (LC_ALL=C sort).
+mkfile good.pdf 2000 dataless 3
+mkfile odd.pdf 2000 dataless
+echo odd.pdf >> "$STUB_STATE/bad_blocks"
+OUT="$(/bin/bash "$SCRIPT" local-status "$DBX" 2>"$T/stderr")"; rc=$?
+assert_eq  "bad %b, local-status: exit status" 0 "$rc"
+assert_eq  "bad %b, local-status: online_only" 2 "$(sig online_only)"
+assert_eq  "bad %b, local-status: odd.pdf adds 0 and good.pdf is kept in the sum" 1536 "$(sig online_only_allocated_bytes)"
+assert_lacks "bad %b, local-status: no arithmetic error (value too great)" "value too great" "$(cat "$T/stderr")"
+assert_lacks "bad %b, local-status: no arithmetic error (syntax error)" "syntax error" "$(cat "$T/stderr")"
+assert_eq  "bad %b, local-status: no file read" 0 "$(reads)"
+teardown
+
 # spec-example: dropbox-local-files / a read that cannot be stopped names its limit
+# The file grows twice, so the read runs four seconds on the fake clock: not the two of the
+# wait, and not the six it would show with the two seconds of stopping it.
 setup
 export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=60
 export DROPBOX_FIX_KILL_WAIT=1
 mkfile stuck.pdf 2000 dataless
 echo stuck.pdf >> "$STUB_STATE/hang"
+echo stuck.pdf >> "$STUB_STATE/grow"
+printf 'stuck.pdf\t2\n' >> "$STUB_STATE/grow_max"
 : > "$STUB_STATE/stuck"
-OUT="$(BASH_ENV="$(stuck_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env stuck)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "not stopped"
+one_stop_line "not stopped"
 assert_eq  "not stopped: exit status" 2 "$rc"
-assert_eq  "not stopped: the line names the seconds and the limit" 1 \
-  "$(grep -cE '^  could not be stopped after [234]s with no growth for 2s$' "$T/stderr")"
+assert_eq  "not stopped: the line names the 4 seconds the read ran and no growth" 1 \
+  "$(grep -cxF '  could not be stopped after 4s with no growth for 2s' "$T/stderr")"
 assert_eq  "not stopped: stop reason" read_not_stopped "$(sig stopped)"
 rm -f "$STUB_STATE/stuck"
 assert_no_reads_left "not stopped"
+teardown
+
+# spec-example: dropbox-local-files / a read that cannot be stopped at the upper limit names it
+# One slow sample takes the read to four seconds on the fake clock: past the upper limit of
+# three, and not the six it would show with the two seconds of stopping it.
+setup
+export DROPBOX_FIX_READ_WAIT=2
+export DROPBOX_FIX_READ_MAX=3
+export DROPBOX_FIX_KILL_WAIT=1
+mkfile stuck.pdf 2000 dataless
+echo stuck.pdf >> "$STUB_STATE/hang"
+echo stuck.pdf >> "$STUB_STATE/grow"
+: > "$STUB_STATE/stuck"
+OUT="$(BASH_ENV="$(fake_clock_env stuck)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "not stopped at the limit"
+one_stop_line "not stopped at the limit"
+assert_eq  "not stopped at the limit: exit status" 2 "$rc"
+assert_eq  "not stopped at the limit: the line names the 4 seconds the read ran and the limit" 1 \
+  "$(grep -cxF '  could not be stopped after 4s at the upper limit' "$T/stderr")"
+assert_eq  "not stopped at the limit: stop reason" read_not_stopped "$(sig stopped)"
+rm -f "$STUB_STATE/stuck"
+assert_no_reads_left "not stopped at the limit"
 teardown
 
 # spec-example: dropbox-local-files / download with no argument

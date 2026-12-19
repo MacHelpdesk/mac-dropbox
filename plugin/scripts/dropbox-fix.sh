@@ -595,8 +595,8 @@ stop_read() {
   READ_PID=""
 }
 
-# Reads one file in the background so that File Provider downloads it. Once a second it
-# reads the file's allocated blocks; it stops the read when READ_WAIT seconds have passed
+# Reads one file in the background so that File Provider downloads it. Once a second, while
+# the read is still running, it reads the file's allocated blocks; it stops the read when READ_WAIT seconds have passed
 # since the later of the start and the last time the blocks grew (READ_STOPPED_BY=no_growth),
 # or when READ_MAX seconds have passed since the start (READ_STOPPED_BY=limit), whichever came
 # first on the clock when both have passed by one check, and sets READ_TOOK to the seconds it ran. Blocks that cannot be read count as no growth, so such a
@@ -647,6 +647,9 @@ read_one() { # file
     fi
     sleep 1
     waited=$((waited + 1))
+    # A read that ended during the pause is not sampled again: a stat that hangs (#59) would
+    # otherwise hold up a read that is already done.
+    kill -0 "$READ_PID" 2>/dev/null || break
     now="$(blocks_of "$1")"
     if [ -n "$now" ]; then
       if [ -n "$last" ] && [ "$now" -gt "$last" ]; then since=$waited; grew_at=$SECONDS; fi
