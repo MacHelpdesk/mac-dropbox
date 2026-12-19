@@ -40,8 +40,8 @@ Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及�
 
 | # | 動作 |
 |---|---|
-| 1 | `dropbox-fix.sh` 的 `probe`、`match`、`list`、`show`、`validate`（都只讀） |
-| 2 | 隨 plugin 發布的條目（來源欄是 `shipped`）裡 `confirm` 列的指令。目前只有三支程式：`pgrep`、`/usr/bin/log show`（寫完整路徑：zsh 的 `log` 是內建指令，#7）、`sample`，都不改動設定；`sample` 會在暫存資料夾留一份報告檔 |
+| 1 | `dropbox-fix.sh` 的 `probe`、`match`、`list`、`show`、`validate`（都只讀；`probe` 的輸出另存一份在暫存資料夾給 `match` 用，裡面沒有檔名或帳號） |
+| 2 | 隨 plugin 發布的條目（來源欄是 `shipped`）裡 `confirm` 列的指令。目前只有三支程式：`pgrep`、`/usr/bin/log show`（寫完整路徑：zsh 的 `log` 是內建指令，#7）、`sample`，都不改動設定（`pgrep` 印出 `illegal byte sequence` 時，可以照 Step 1 改寫成 `LC_ALL=C pgrep` 再跑）；`sample` 會在暫存資料夾留一份報告檔 |
 | 3 | `open -a Dropbox`（只在 `dropbox_app=not_running` 時） |
 | 4 | 在 `~/.config/mac-dropbox/records/` 寫一份這次的紀錄 |
 | 5 | 在 `~/.config/mac-dropbox/problems.local.json` 新增一筆條目（見〈新增條目〉），寫完跑 `validate` |
@@ -71,16 +71,18 @@ Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及�
 ## Step 1：量測
 
 ```bash
-dropbox-fix.sh probe
+f="$(mktemp -t dropbox-signals)" && dropbox-fix.sh probe > "$f"; cat "$f"; echo "signals file: $f"
 ```
 
-把輸出原樣給使用者看。每個訊號的意思在知識庫的 `signals`；最常用的三個：
+把訊號原樣給使用者看，並記下 `signals file:` 後面的路徑：Step 2 比對的就是這一份，不再量一次。每個訊號的意思在知識庫的 `signals`；最常用的三個：
 
 | 訊號 | 看什麼 |
 |---|---|
 | `dropbox_extension` | `not_running` 表示實際搬檔案的延伸沒在跑，主程式開著也沒用 |
 | `domain_state` | `alive` 正常；`startup_failed` 是 `fileproviderd` 那一側啟動失敗；`no_process` 是已註冊但沒人服務 |
 | `dump_result` | `timeout` 表示 20 秒內沒有讀到 domain 的欄位，不論 dump 前面印了什麼。系統很忙時也會這樣，等一分鐘再量一次，兩次都 `timeout` 才當成訊號。`failed` 表示 dump 指令本身出錯，把這一點告訴使用者，不往下比對 |
+
+`dropbox_app`、`dropbox_extension`、`fileproviderd`、`stray_sqlite3` 是 `unknown` 時，是 `pgrep` 查詢失敗，不是沒在跑：不當成 `not_running` 或 0 處理，隔一分鐘再量一次。仍是 `unknown` 就把 stderr 寫的原因（`<訊號> is unknown: … failed with exit status …` 那一行，以及 `pgrep` 自己的錯誤）告訴使用者，其他訊號照常往 Step 2 比對。條目的 `confirm` 指令裡的 `pgrep` 印出 `illegal byte sequence` 也一樣，那次沒有結果可用；把指令裡的 `pgrep` 改寫成 `LC_ALL=C pgrep` 再跑一次（加在整個指令前面時，管不到 `$(...)` 裡的 `pgrep`）；來源是 `local` 的條目，改寫後的指令一樣先給使用者看、同意才跑。
 
 `dump_result=no_provider` 或 `domain_state=absent` 表示這台 Mac 上的 Dropbox 沒有 File Provider domain（沒登入、沒裝，或是舊式的同步方式）。這不在範圍內，照實告訴使用者，停在這裡。
 
@@ -91,15 +93,17 @@ dropbox-fix.sh probe
 ## Step 2：對照知識庫
 
 ```bash
-dropbox-fix.sh match
+dropbox-fix.sh match <signals file 的路徑>
 ```
+
+一定要給 Step 1 存下的那個檔：不給的話 `match` 會自己再量一次，結果可能和給使用者看的不同。那一份裡有訊號因為查詢失敗而是 `unknown` 時，用到它的條目（個人條目也算）不會被比對到。逐筆看這種條目的條件（寫在 `problems.json` 與個人條目的 `match`）：其他條件照那一份輸出都成立的，是沒辦法判斷，告訴使用者是哪幾筆；有別的條件不成立的，就是不符合。
 
 每行是一個比對到的條目：`id`、驗證狀態、來源（`shipped` 或 `local`）、標題，越前面越優先。對每個 `id` 跑 `dropbox-fix.sh show <id>` 讀完整內容。來源是 `shipped` 的條目，執行它的 `confirm` 指令（有的話）確認；來源是 `local` 的，`confirm` 指令先給使用者看、同意才執行。
 
 - **比對到 `spotlight-reindex-after-unclean-shutdown`**：這一筆只說明 `fileproviderd` 為什麼忙，它不是同步卡住的證據，也不證明同步正常（`probe` 沒有量同步本身）。隔幾分鐘再量一次，`pending_indexable` 有在下降，而且沒有比對到別的條目，就告訴使用者這部分不用處理；他仍覺得檔案沒有在動時，請他放一個小檔案進去，看幾分鐘後 dropbox.com 上有沒有。
 - **比對到 `sync-anchor-dropped`**：這一筆是線索。它讀的是 Spotlight 索引那一側的欄位；看 `last_drop_date` 是不是這次出問題前後，並照條目的說明確認檔案真的沒有在上傳下載，才向使用者提它的解法。
 - **比對到 `fileprovider-xpc-deadlock`**：它的訊號只有「延伸在跑而 dump 沒回應」，系統忙的時候也會這樣。要用它的 `confirm` 指令看到延伸的執行緒停在 `mach_msg`，才能下這個判斷；看不到就當作沒比對到。
-- **結束碼 3，沒有比對到**：照實說知識庫裡沒有這種情況，把訊號給使用者。接下來只做唯讀的查證，例如 `domain_state=startup_failed` 而錯誤不是資料庫被鎖時，把 `fileproviderctl dump com.getdropbox.dropbox.fileprovider` 開頭關於那個 domain 的錯誤行給使用者看。問題解決之後，照〈新增條目〉把它記下來。
+- **結束碼 3，沒有比對到**：照實說知識庫裡沒有這種情況（有沒辦法判斷的條目時，改說哪幾筆沒辦法判斷、其他的不符合），把訊號給使用者。接下來只做唯讀的查證，例如 `domain_state=startup_failed` 而錯誤不是資料庫被鎖時，把 `fileproviderctl dump com.getdropbox.dropbox.fileprovider` 開頭關於那個 domain 的錯誤行給使用者看。問題解決之後，照〈新增條目〉把它記下來。
 
 ## Step 3：向使用者說明
 
@@ -115,7 +119,7 @@ dropbox-fix.sh match
 
 照條目的 `fixes` 由上往下，一次只做一個，照〈行為界線〉的分類決定誰動手。做完一個就進 Step 5 驗證，沒有解決才考慮下一個；不要連做兩個再一起驗。
 
-`restart-fileproviderd` 的結束碼：0 是新的 `fileproviderd` 已經出現；1 是它本來就沒在跑或訊號送不出去；2 是送了訊號但 30 秒內沒有新的程序，這時請使用者在 Finder 點一下 Dropbox 資料夾再量一次。
+`restart-fileproviderd` 的結束碼：0 是新的 `fileproviderd` 已經出現；1 是什麼都沒有重啟：它本來就沒在跑、訊號送不出去，或 `pgrep` 查詢失敗所以沒有送訊號；2 是送了訊號，但沒有確認到新的程序。1 和 2 都要看 stderr 是哪一種。有 `could not be looked up` 時是查詢失敗，不是沒在跑，也不是沒有出現：結束碼 1 時隔一分鐘再試一次，再失敗就停下，把 stderr 告訴使用者，說什麼都沒有重啟；結束碼 2 時一兩分鐘後跑 `dropbox-fix.sh probe`。結束碼 2 而寫 `no new one appeared` 時，是 30 秒內沒有新的，請使用者在 Finder 點一下 Dropbox 資料夾再量一次。
 
 ## Step 5：再量一次並記錄
 
@@ -170,6 +174,7 @@ dropbox-fix.sh match
 | `restart-fileproviderd` 子命令本身 | 已實測一次（2026-11-18、Dropbox 281.3.5375）：1 秒後出現新的 `fileproviderd`，約 30 秒後 domain 是 alive；同步是否恢復沒有回報 |
 | `launchctl kickstart -k` 重啟 `fileproviderd` | 已實測：被 SIP 擋下，不能用 |
 | 其餘訊號（sync anchor、殘留的 sqlite3、沒有程序、dump 沒回應或出錯、超過一個 domain）的判讀 | 只在測試裡用合成的 dump 與替身指令驗過 |
+| 有程序的參數帶不合法的 UTF-8 時，`probe` 仍找得到程序；`pgrep` 查詢失敗時印 `unknown` | 前一項用真的 `pgrep` 與真的起來的程序驗過（macOS 27.4，2026-12-20，在測試裡）；後一項，以及 `restart-fileproviderd` 一開始就查不到時不送訊號，在擋掉系統程序查詢服務（`sysmond`）的沙盒裡讓真的 `pgrep` 失敗，實跑過一次（2026-12-20）；送了訊號之後才查不到，只用替身驗過 |
 | 結束殘留的 sqlite3、解除帳號連結重新登入 | 來自更早的事故紀錄（reported），沒有用這個工具重新做過 |
 | `open -a Dropbox` | 未驗證 |
 | plugin 的 hook：每則訊息、每個 Bash 指令與每次 Read 都會啟動一支很短的腳本；訊息提到 Dropbox 卡住或不同步時，隨訊息附上這個 skill 的說明；0.4.0 起，只提到 Dropbox 的訊息附上兩個 skill 的說明（各在每個 session 最多一次） | 卡住或不同步的說明已實測兩次（Claude Code 2.1.327、macOS 27.3，2026-11-18 與 11-19）：說明送到模型，模型第一個動作是載入這個 skill；訊息本身就提到不同步，分不出是不是說明的作用。0.4.0 的兩個 skill 說明沒有實測。判斷規則只在 `tests/test_hooks.sh` 驗過 |

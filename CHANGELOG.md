@@ -1,8 +1,17 @@
 # Changelog
 
-## 未發布
+## 0.10.5 — 2026-12-20
 
-#66：補上 `read_one` 時鐘規則的測試。只有測試與文件，`plugin/` 沒有改，所以不換版本。
+`pgrep` 查詢失敗不再當成「沒有這個程序」（#68）。`dropbox-run` 沒有改，`dropbox-run.pin` 仍指定 0.10.0 的執行檔。
+
+- 原因：在 UTF-8 的 locale 下，只要有一個屬於使用者的程序帶有不合法的 UTF-8，macOS 的 `pgrep` 就可能什麼都不印、以 3 結束。在 macOS 27.4 上量到：位元組在任何一個參數裡時，`pgrep -f` 失敗（`probe` 的延伸與殘留的 `sqlite3`）；在程序的名稱（argv[0]）裡時，`pgrep -x` 也失敗（Dropbox 主程式與 `fileproviderd`，包括 `download` 與 `restart-fileproviderd`）。腳本只看有沒有印出 pid，於是把正在跑的程序報成沒在跑。沒有樣式的 `pgrep -g` 不受影響。
+- `dropbox-fix.sh` 的每一次查詢都改用 `LC_ALL=C`，這種程序不再影響結果。
+- 查詢仍然失敗時（結束碼不是 0 或 1）：`probe` 的 `dropbox_app`、`dropbox_extension`、`fileproviderd`、`stray_sqlite3` 印 `unknown`，知識庫裡用到它們的條件不成立（指名要 `unknown` 的除外）；`download` 照常讀下一個檔，在 stderr 說這次沒有查到 `fileproviderd`，下一次查到時照常比對（開始時就查不到，這次下載不比對，也說一聲）；`restart-fileproviderd` 說查不到，不送訊號，也不說沒在執行。送了訊號之後才查不到時，說不知道新的有沒有出現，結束碼仍是 2。`pgrep` 自己的錯誤都留在 stderr；`probe` 對每個查不到的訊號、`download` 對每次沒做的檢查、`restart-fileproviderd` 對讓它停下或沒有結論的那一次，另外印出結束碼。
+- 驗證：`LC_ALL=C` 讓 `probe` 找得到程序，是用真的 `pgrep` 與真的起來的程序驗的（macOS 27.4）。`probe` 印 `unknown`、`match` 不因此對到條目、`restart-fileproviderd` 一開始就查不到時不送訊號，在沙盒裡讓真的 `pgrep` 失敗，實跑過一次（2026-12-20）。`download` 遇到查詢失敗，在測試裡用替身驗過，#68 第 2 輪 verify 另外讓真的 `pgrep` 失敗跑過一次（其他指令是替身）；送了訊號之後才查不到，只在測試裡用替身驗過。
+- `dropbox-fix` 把 `probe` 的輸出存下來，`match` 比對同一份，不再量第二次；說明 `unknown` 的意思與對照時怎麼說、`restart-fileproviderd` 的結束碼 1 與 2 各有哪幾種情形，以及 `confirm` 指令裡的 `pgrep` 印出 `illegal byte sequence` 時怎麼辦。`dropbox-use` 說明 stderr 出現 `fileproviderd could not be looked up` 時要告訴使用者。
+- 測試裡找真的程序的地方（`tests/test_local.sh` 的 `pids_of`）也改用 `LC_ALL=C`，並把查詢失敗和「沒有這個程序」分開。
+
+同一版也補上 `read_one` 時鐘規則的測試（#66，只有測試與文件）：
 
 - 五個新測試，各釘住一條原本改壞了也測不出來的規則：時鐘剛好等於上限還不算過、剛好等於 wait 也不算過、時鐘只比輪詢數多一秒時停止行寫輪詢數、多兩秒時寫時鐘的秒數、每次停頓之後只讀一次 `%b`。「慢的 `stat` 不會拉長 wait」的 wait 由 2 秒改成 3 秒，時鐘剛好過了一秒，多等一秒的改法與從讀取前的 `%b` 就開始計時的改法都會失敗。
 - 假造的時鐘改寫：先 `unset SECONDS`，它就變成普通變數，不會在兩個指令之間自己多走一秒；0.10.4 條目裡讀回 `SECONDS` 容許差一秒的檢查與各個記號，由一份照順序的紀錄取代。每個假造時鐘的測試（21 個）都照紀錄檢查：每次讀取之前剛好跳一次，每次停頓之後接一次取樣與一次 `%b`，或接讀取結束。

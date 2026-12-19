@@ -2,7 +2,9 @@
 # Tests for plugin/scripts/dropbox-fix.sh: probe, match (through probe), restart-fileproviderd.
 #
 # pgrep, fileproviderctl and kill are replaced by stubs on PATH, so the tests never
-# touch the real File Provider daemon or Dropbox. The dumps under tests/fixtures/ are
+# touch the real File Provider daemon or Dropbox. One block ("a process whose arguments are not
+# valid UTF-8") runs the system's pgrep, which only reads, with two processes of its own; while
+# they run, a pgrep of this user in a UTF-8 locale can fail. The dumps under tests/fixtures/ are
 # synthetic: every identifier in them is a placeholder.
 #
 # Usage: bash tests/test_probe.sh   (from the repo root)
@@ -39,12 +41,16 @@ setup() {
   export DROPBOX_FIX_DUMP_WAIT=3
   export DROPBOX_FIX_RESTART_WAIT=3
   export DROPBOX_FIX_DOMAINS_PLIST="$T/Domains.plist"
+  # The locale check of the pgrep stub means something only when the caller is not in C already.
+  unset LC_ALL
   mkdir -p "$STUB_STATE" "$HOME" "$TMPDIR" "$T/bin"
   : > "$STUB_STATE/procs"
   : > "$STUB_STATE/calls"
 
   # procs: one process per line, "PID NAME FULL COMMAND LINE". The script must always
-  # limit pgrep to the current user; a call without -u is recorded as a fault.
+  # limit pgrep to the current user and run it with LC_ALL=C (#68); a call without one of them
+  # is recorded as a fault. pgrep_exit: pgrep prints no pid, an error, and exits with that status;
+  # pgrep_exit_times: only for that many calls; pgrep_exit_skip: only after that many calls that work.
   cat > "$T/bin/pgrep" <<'EOF'
 #!/bin/bash
 mode=""; pat=""; user=""
@@ -58,6 +64,19 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$user" ] || echo "pgrep without -u: $mode $pat" >> "$STUB_STATE/calls"
+[ "${LC_ALL:-}" = C ] || echo "pgrep without LC_ALL=C: $mode $pat" >> "$STUB_STATE/calls"
+skip="$(cat "$STUB_STATE/pgrep_exit_skip" 2>/dev/null)"
+if [ -s "$STUB_STATE/pgrep_exit" ] && [ "${skip:-0}" -gt 0 ]; then
+  echo $((skip - 1)) > "$STUB_STATE/pgrep_exit_skip"
+elif [ -s "$STUB_STATE/pgrep_exit" ]; then
+  echo "pgrep: Regular expression evaluation error (illegal byte sequence)" >&2
+  st="$(cat "$STUB_STATE/pgrep_exit")"
+  if [ -s "$STUB_STATE/pgrep_exit_times" ]; then
+    n=$(($(cat "$STUB_STATE/pgrep_exit_times") - 1)); echo "$n" > "$STUB_STATE/pgrep_exit_times"
+    [ "$n" -gt 0 ] || rm -f "$STUB_STATE/pgrep_exit" "$STUB_STATE/pgrep_exit_times"
+  fi
+  exit "$st"
+fi
 found=1
 while read -r pid name rest; do
   [ -n "$pid" ] || continue
@@ -91,6 +110,8 @@ EOF
 echo "kill $*" >> "$STUB_STATE/calls"
 [ -e "$STUB_STATE/kill_fails" ] && exit 1
 if [ -f "$STUB_STATE/procs_after_kill" ]; then cp "$STUB_STATE/procs_after_kill" "$STUB_STATE/procs"; fi
+if [ -f "$STUB_STATE/pgrep_exit_after_kill" ]; then cp "$STUB_STATE/pgrep_exit_after_kill" "$STUB_STATE/pgrep_exit"; fi
+if [ -f "$STUB_STATE/pgrep_exit_skip_after_kill" ]; then cp "$STUB_STATE/pgrep_exit_skip_after_kill" "$STUB_STATE/pgrep_exit_skip"; fi
 exit 0
 EOF
   chmod +x "$T/bin/pgrep" "$T/bin/fileproviderctl" "$T/bin/kill"
@@ -104,10 +125,10 @@ teardown() { PATH="$OLD_PATH"; export PATH; rm -rf "$T"; }
 procs() { printf '%s\n' "$@" > "$STUB_STATE/procs"; }
 
 # Nothing may be left in the temporary directory, the hanging dump must be gone, and
-# pgrep must never have been called for every user.
+# pgrep must never have been called for every user or in another locale than C.
 assert_clean() { # name
   assert_eq "$1: temporary files removed" "" "$(ls -A "$TMPDIR")"
-  assert_eq "$1: pgrep limited to this user" "" "$(grep '^pgrep without' "$STUB_STATE/calls")"
+  assert_eq "$1: pgrep limited to this user, in the C locale" "" "$(grep '^pgrep without' "$STUB_STATE/calls")"
   if [ -f "$STUB_STATE/dump_pid" ]; then
     # the stub is ended asynchronously; give it a moment before judging
     sleep 1
@@ -323,6 +344,96 @@ OUT="$(/bin/bash "$SCRIPT" probe 2>/dev/null)"
 assert_eq "stray: stray_sqlite3 counts only nucleus" 2 "$(sig stray_sqlite3)"
 teardown
 
+# spec-example: fileprovider-probe / a failed lookup is reported as unknown
+# pgrep exits 3 on an internal error and 2 on bad options; neither says that nothing runs.
+for st in 3 2; do
+  setup
+  procs "$APP" "$EXT" "$FPD"
+  echo "$st" > "$STUB_STATE/pgrep_exit"
+  cp "$FIX/dump_alive_idle.txt" "$STUB_STATE/dump"
+  OUT="$(/bin/bash "$SCRIPT" probe 2>"$T/stderr")"; rc=$?
+  assert_eq "pgrep exits $st: probe exit status" 0 "$rc"
+  assert_eq "pgrep exits $st: stderr names each signal, its lookup and the status" \
+    "dropbox_app is unknown: pgrep -x Dropbox failed with exit status $st
+dropbox_extension is unknown: pgrep -f DropboxFileProvider\\.appex/Contents/MacOS/DropboxFileProvider failed with exit status $st
+fileproviderd is unknown: pgrep -x fileproviderd failed with exit status $st
+stray_sqlite3 is unknown: pgrep -f sqlite3.*nucleus\\.sqlite3 failed with exit status $st" "$(grep ' is unknown: ' "$T/stderr")"
+  assert_eq "pgrep exits $st: pgrep's own error is kept" 4 "$(grep -c 'illegal byte sequence' "$T/stderr")"
+  assert_eq "pgrep exits $st: the four lines of the lookups" \
+    "dropbox_app=unknown dropbox_extension=unknown fileproviderd=unknown stray_sqlite3=unknown" \
+    "$(printf '%s\n' "$OUT" | grep -E '^(dropbox_app|dropbox_extension|fileproviderd|stray_sqlite3)=' | tr '\n' ' ' | sed 's/ $//')"
+  assert_eq "pgrep exits $st: the dump is still read" alive "$(sig domain_state)"
+  printf '%s\n' "$OUT" > "$T/signals"
+  FROM_FILE="$(/bin/bash "$SCRIPT" match "$T/signals" 2>"$T/stderr")"; rc=$?
+  assert_eq "pgrep exits $st: match on the saved signals looks nothing up" "" "$(grep 'is unknown\|illegal byte sequence' "$T/stderr")"
+  case "$rc" in 0|3) ok "pgrep exits $st: match compared the saved signals" ;; *) bad "pgrep exits $st: match compared the saved signals" "exit status $rc" ;; esac
+  MATCH="$(/bin/bash "$SCRIPT" match 2>"$T/stderr")"; rc=$?
+  assert_eq "pgrep exits $st: match without a file says which signals are unknown" 4 "$(grep -c ' is unknown: pgrep .* failed with exit status' "$T/stderr")"
+  assert_eq "pgrep exits $st: both ways of match agree" "$FROM_FILE" "$MATCH"
+  case "$rc" in 0|3) ok "pgrep exits $st: match compared the signals" ;; *) bad "pgrep exits $st: match compared the signals" "exit status $rc" ;; esac
+  MATCH="$(printf '%s\n' "$MATCH" | cut -f1 | tr '\n' ' ')"
+  case " $MATCH" in
+    *" dropbox-app-not-running "*|*" stray-sqlite3-on-nucleus "*) bad "pgrep exits $st: no entry that rests on these signals" "$MATCH" ;;
+    *) ok "pgrep exits $st: no entry that rests on these signals" ;;
+  esac
+  assert_clean "pgrep exits $st"
+  teardown
+done
+
+# spec-example: fileprovider-probe / a process whose arguments are not valid UTF-8
+# The system's pgrep in a UTF-8 locale, with two real processes of this user: one whose
+# arguments hold bytes that are not UTF-8, one whose arguments name the Dropbox extension.
+setup
+printf '#!/bin/bash\necho "system pgrep" >> "$STUB_STATE/calls"\nexec /usr/bin/pgrep "$@"\n' > "$T/bin/pgrep"
+cp "$FIX/dump_alive_idle.txt" "$STUB_STATE/dump"
+odd_pid=""; ext_pid=""
+trap 'kill $odd_pid $ext_pid 2>/dev/null' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
+( exec -a "$(printf 'sleeper-\377\376')" /bin/sleep 60 ) & odd_pid=$!
+( exec -a "$T/Dropbox.app/Contents/PlugIns/DropboxFileProvider.appex/Contents/MacOS/DropboxFileProvider" /bin/sleep 60 ) & ext_pid=$!
+both_run() { # the two processes run under the names given to them
+  LC_ALL=C ps -o args= -p "$odd_pid" | LC_ALL=C grep -q '^sleeper-' && LC_ALL=C ps -o args= -p "$ext_pid" | LC_ALL=C grep -q '/DropboxFileProvider 60$'
+}
+n=0; while ! both_run && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+both_run && ready=yes || ready=no
+assert_eq "invalid UTF-8 in arguments: both processes run before the probe" yes "$ready"
+OUT="$(env -u LC_ALL -u LC_CTYPE LANG=en_US.UTF-8 /bin/bash "$SCRIPT" probe 2>/dev/null)"
+env -u LC_ALL -u LC_CTYPE LANG=en_US.UTF-8 /usr/bin/pgrep -u "$(id -un)" -x no-such-name >/dev/null 2>&1; raw=$?
+both_run && ok "invalid UTF-8 in arguments: both processes ran during the probe" || bad "invalid UTF-8 in arguments: both processes ran during the probe" "$(ps -o args= -p "$odd_pid,$ext_pid")"
+assert_eq "invalid UTF-8 in arguments: the probe used the system's pgrep" 4 "$(grep -c '^system pgrep' "$STUB_STATE/calls")"
+kill "$odd_pid" "$ext_pid" 2>/dev/null; wait "$odd_pid" "$ext_pid" 2>/dev/null
+trap - EXIT INT TERM HUP
+[ "$ready" = no ] || [ "$raw" -eq 3 ] || echo "note: pgrep exited $raw, not 3, in a UTF-8 locale with such a process; this macOS may not have the problem of #68"
+assert_eq "invalid UTF-8 in arguments: the extension is found" running "$(sig dropbox_extension)"
+for s in dropbox_app fileproviderd; do
+  case "$(sig $s)" in running|not_running) ok "invalid UTF-8 in arguments: $s is looked up" ;; *) bad "invalid UTF-8 in arguments: $s is looked up" "$(sig $s)" ;; esac
+done
+case "$(sig stray_sqlite3)" in *[!0-9]*|'') bad "invalid UTF-8 in arguments: stray_sqlite3 is a number" "$(sig stray_sqlite3)" ;; *) ok "invalid UTF-8 in arguments: stray_sqlite3 is a number" ;; esac
+teardown
+
+# spec-example: fileprovider-probe / the knowledge base lists unknown
+for s in dropbox_app dropbox_extension fileproviderd; do
+  V="$(plutil -extract "signals.$s.values" json -o - "$REPO_ROOT/plugin/data/problems.json" 2>/dev/null)"
+  case "$V" in *'"unknown"'*) ok "knowledge base: $s can be unknown" ;; *) bad "knowledge base: $s can be unknown" "$V" ;; esac
+done
+
+# spec-example: fileprovider-probe / the skill says what unknown means
+LINE="$(grep 'stray_sqlite3' "$REPO_ROOT/plugin/skills/dropbox-fix/SKILL.md" | grep 'unknown')"
+assert_eq "skill: one paragraph on a failed lookup" 1 "$(printf '%s' "$LINE" | grep -c .)"
+for w in '不當成 `not_running` 或 0' 'illegal byte sequence' 'LC_ALL=C pgrep' 'failed with exit status'; do
+  case "$LINE" in *"$w"*) ok "skill: a failed lookup: $w" ;; *) bad "skill: a failed lookup: $w" "$LINE" ;; esac
+done
+
+# spec-example: fileprovider-probe / the skill matches the signals it showed
+STEP1="$(awk '/^## Step 1/{f=1} /^## Step 2/{f=0} f' "$REPO_ROOT/plugin/skills/dropbox-fix/SKILL.md")"
+for w in 'dropbox-fix.sh probe > "$f"' 'signals file: $f' '不再量一次'; do
+  case "$STEP1" in *"$w"*) ok "skill: Step 1 keeps the signals: $w" ;; *) bad "skill: Step 1 keeps the signals: $w" "not in Step 1" ;; esac
+done
+STEP2="$(awk '/^## Step 2/{f=1} /^## Step 3/{f=0} f' "$REPO_ROOT/plugin/skills/dropbox-fix/SKILL.md")"
+assert_eq "skill: Step 2 runs match on the saved signals only" 'dropbox-fix.sh match <signals file 的路徑>' "$(printf '%s\n' "$STEP2" | grep '^dropbox-fix.sh match')"
+for w in '沒辦法判斷' '不符合' '個人條目' 'problems.json'; do
+  case "$STEP2" in *"$w"*) ok "skill: Step 2 on a failed lookup: $w" ;; *) bad "skill: Step 2 on a failed lookup: $w" "not in Step 2" ;; esac
+done
+
 # --- restart-fileproviderd ---------------------------------------------------------
 setup
 procs "$APP" "$FPD"
@@ -334,10 +445,16 @@ case "$OUT" in *301*) ok "restart: reports the new pid" ;; *) bad "restart: repo
 assert_clean "restart"
 teardown
 
+# spec-example: fileprovider-probe / a daemon that is not running or does not come back
+says() { # name, text: $OUT holds the text and does not call it a failed lookup
+  case "$OUT" in *"$2"*) ok "$1: says \"$2\"" ;; *) bad "$1: says \"$2\"" "$OUT" ;; esac
+  case "$OUT" in *"could not be looked up"*) bad "$1: not called a failed lookup" "$OUT" ;; *) ok "$1: not called a failed lookup" ;; esac
+}
 setup
 procs "$APP"
 OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1)"; rc=$?
 assert_eq "restart, not running: exit status" 1 "$rc"
+says "restart, not running" "is not running"
 assert_eq "restart, not running: nothing is killed" "" "$(grep '^kill' "$STUB_STATE/calls")"
 teardown
 
@@ -346,6 +463,7 @@ procs "$APP" "$FPD"
 printf '%s\n' "$APP" > "$STUB_STATE/procs_after_kill"
 OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1)"; rc=$?
 assert_eq "restart, never comes back: exit status" 2 "$rc"
+says "restart, never comes back" "no new one appeared"
 teardown
 
 # The signal was accepted but the same process is still there: that is not a restart.
@@ -353,6 +471,7 @@ setup
 procs "$APP" "$FPD"
 OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1)"; rc=$?
 assert_eq "restart, same pid stays: exit status" 2 "$rc"
+says "restart, same pid stays" "no new one appeared"
 teardown
 
 setup
@@ -361,6 +480,75 @@ procs "$APP" "$FPD"
 OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1)"; rc=$?
 assert_eq "restart, kill refused: exit status" 1 "$rc"
 teardown
+
+# spec-example: fileprovider-probe / restart with a lookup that fails signals nothing
+for st in 3 2; do
+  setup
+  procs "$APP" "$FPD"
+  echo "$st" > "$STUB_STATE/pgrep_exit"
+  OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1 >/dev/null)"; rc=$?
+  assert_eq "restart, lookup exits $st: exit status" 1 "$rc"
+  assert_eq "restart, lookup exits $st: nothing is killed" "" "$(grep '^kill' "$STUB_STATE/calls")"
+  case "$OUT" in *"could not be looked up (pgrep failed with exit status $st)"*) ok "restart, lookup exits $st: stderr says so" ;; *) bad "restart, lookup exits $st: stderr says so" "$OUT" ;; esac
+  case "$OUT" in *"illegal byte sequence"*) ok "restart, lookup exits $st: pgrep's own error is kept" ;; *) bad "restart, lookup exits $st: pgrep's own error is kept" "$OUT" ;; esac
+  case "$OUT" in *"is not running"*) bad "restart, lookup exits $st: does not say it is not running" "$OUT" ;; *) ok "restart, lookup exits $st: does not say it is not running" ;; esac
+  teardown
+done
+
+# spec-example: fileprovider-probe / restart whose result cannot be looked up
+# every: no lookup after the signal works. last: the first ones still find the old pid.
+for case in every last; do
+  setup
+  procs "$APP" "$FPD"
+  echo 3 > "$STUB_STATE/pgrep_exit_after_kill"
+  [ "$case" = every ] || echo $((DROPBOX_FIX_RESTART_WAIT - 1)) > "$STUB_STATE/pgrep_exit_skip_after_kill"
+  OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1 >/dev/null)"; rc=$?
+  assert_eq "restart, result unknown ($case): exit status" 2 "$rc"
+  assert_eq "restart, result unknown ($case): the old one was signalled" "kill -TERM 300" "$(grep '^kill' "$STUB_STATE/calls")"
+  case "$OUT" in *"could not be looked up afterwards (pgrep failed with exit status 3)"*"is not known"*) ok "restart, result unknown ($case): stderr says so" ;; *) bad "restart, result unknown ($case): stderr says so" "$OUT" ;; esac
+  case "$OUT" in *"illegal byte sequence"*) ok "restart, result unknown ($case): pgrep's own error is kept" ;; *) bad "restart, result unknown ($case): pgrep's own error is kept" "$OUT" ;; esac
+  case "$OUT" in *"no new one appeared"*) bad "restart, result unknown ($case): does not say that none appeared" "$OUT" ;; *) ok "restart, result unknown ($case): does not say that none appeared" ;; esac
+  teardown
+done
+
+# spec-example: fileprovider-probe / a lookup that fails once does not decide the restart
+# The first lookup after the signal fails, the next one works: what it finds decides. old: the
+# process that was signalled is still there.
+for case in new none old; do
+  setup
+  procs "$APP" "$FPD"
+  case "$case" in
+    new)  printf '%s\n' "$APP" "${FPD/300/301}" > "$STUB_STATE/procs_after_kill" ;;
+    none) printf '%s\n' "$APP" > "$STUB_STATE/procs_after_kill" ;;
+  esac
+  echo 3 > "$STUB_STATE/pgrep_exit_after_kill"; echo 1 > "$STUB_STATE/pgrep_exit_times"
+  OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1)"; rc=$?
+  if [ "$case" = new ]; then
+    assert_eq "restart, one lookup fails, then a new one: exit status" 0 "$rc"
+    case "$OUT" in *"pid 300 -> 301"*) ok "restart, one lookup fails, then a new one: reports it" ;; *) bad "restart, one lookup fails, then a new one: reports it" "$OUT" ;; esac
+  else
+    assert_eq "restart, one lookup fails, then $case: exit status" 2 "$rc"
+    case "$OUT" in *"no new one appeared"*) ok "restart, one lookup fails, then $case: says that none appeared" ;; *) bad "restart, one lookup fails, then $case: says that none appeared" "$OUT" ;; esac
+    case "$OUT" in *"could not be looked up"*) bad "restart, one lookup fails, then $case: not called a failed lookup" "$OUT" ;; *) ok "restart, one lookup fails, then $case: not called a failed lookup" ;; esac
+  fi
+  [ ! -e "$STUB_STATE/pgrep_exit" ] && ok "restart, one lookup fails, then $case: the failing lookup happened" || bad "restart, one lookup fails, then $case: the failing lookup happened" "still armed"
+  teardown
+done
+
+# spec-example: fileprovider-probe / only the first of two daemons is signalled
+setup
+procs "$APP" "$FPD" "${FPD/300/310}"
+printf '%s\n' "$APP" "${FPD/300/301}" > "$STUB_STATE/procs_after_kill"
+OUT="$(/bin/bash "$SCRIPT" restart-fileproviderd 2>&1)"; rc=$?
+assert_eq "restart, two pids: exit status" 0 "$rc"
+assert_eq "restart, two pids: only the first one is signalled" "kill -TERM 300" "$(sed -n '/^kill/,$p' "$STUB_STATE/calls")"
+teardown
+
+# spec-example: fileprovider-probe / the skill tells the exit codes of a restart apart
+LINE="$(grep '^`restart-fileproviderd` 的結束碼' "$REPO_ROOT/plugin/skills/dropbox-fix/SKILL.md")"
+for w in 'could not be looked up' 'no new one appeared' 'stderr' 'dropbox-fix.sh probe' '再失敗就停下'; do
+  case "$LINE" in *"$w"*) ok "skill: exit codes of a restart: $w" ;; *) bad "skill: exit codes of a restart: $w" "$LINE" ;; esac
+done
 
 # --- usage -------------------------------------------------------------------------
 setup
