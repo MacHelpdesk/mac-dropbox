@@ -40,7 +40,7 @@ Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及�
 
 | # | 動作 |
 |---|---|
-| 1 | `dropbox-fix.sh` 的 `probe`、`match`、`list`、`show`、`validate`（都只讀） |
+| 1 | `dropbox-fix.sh` 的 `probe`、`match`、`list`、`show`、`validate`（都只讀；`probe` 的輸出另存一份在暫存資料夾給 `match` 用，裡面沒有檔名或帳號） |
 | 2 | 隨 plugin 發布的條目（來源欄是 `shipped`）裡 `confirm` 列的指令。目前只有三支程式：`pgrep`、`/usr/bin/log show`（寫完整路徑：zsh 的 `log` 是內建指令，#7）、`sample`，都不改動設定（`pgrep` 印出 `illegal byte sequence` 時，可以照 Step 1 改寫成 `LC_ALL=C pgrep` 再跑）；`sample` 會在暫存資料夾留一份報告檔 |
 | 3 | `open -a Dropbox`（只在 `dropbox_app=not_running` 時） |
 | 4 | 在 `~/.config/mac-dropbox/records/` 寫一份這次的紀錄 |
@@ -71,10 +71,10 @@ Dropbox 在 Mac 上分成兩半：主程式（選單列那個圖示），以及�
 ## Step 1：量測
 
 ```bash
-dropbox-fix.sh probe
+f="$(mktemp -t dropbox-signals)" && dropbox-fix.sh probe > "$f"; cat "$f"; echo "signals file: $f"
 ```
 
-把輸出原樣給使用者看。每個訊號的意思在知識庫的 `signals`；最常用的三個：
+把訊號原樣給使用者看，並記下 `signals file:` 後面的路徑：Step 2 比對的就是這一份，不再量一次。每個訊號的意思在知識庫的 `signals`；最常用的三個：
 
 | 訊號 | 看什麼 |
 |---|---|
@@ -93,10 +93,10 @@ dropbox-fix.sh probe
 ## Step 2：對照知識庫
 
 ```bash
-dropbox-fix.sh match
+dropbox-fix.sh match <signals file 的路徑>
 ```
 
-`match` 會自己再量一次，所以這一步看的是它這次的 stderr，不是 Step 1 的輸出。stderr 有 `<訊號> is unknown: … failed with exit status …` 時，條件用到那個訊號的條目（條件寫在 `problems.json` 與個人條目的 `match`，個人條目也算）沒有比對到，不代表不符合：除非它的其他條件本來就不成立，否則是沒辦法判斷，照實告訴使用者。
+一定要給 Step 1 存下的那個檔：不給的話 `match` 會自己再量一次，結果可能和給使用者看的不同。那一份裡有訊號因為查詢失敗而是 `unknown` 時，用到它的條目（個人條目也算）不會被比對到。逐筆看這種條目的條件（寫在 `problems.json` 與個人條目的 `match`）：其他條件照那一份輸出都成立的，是沒辦法判斷，告訴使用者是哪幾筆；有別的條件不成立的，就是不符合。
 
 每行是一個比對到的條目：`id`、驗證狀態、來源（`shipped` 或 `local`）、標題，越前面越優先。對每個 `id` 跑 `dropbox-fix.sh show <id>` 讀完整內容。來源是 `shipped` 的條目，執行它的 `confirm` 指令（有的話）確認；來源是 `local` 的，`confirm` 指令先給使用者看、同意才執行。
 

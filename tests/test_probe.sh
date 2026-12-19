@@ -363,7 +363,13 @@ stray_sqlite3 is unknown: pgrep -f sqlite3.*nucleus\\.sqlite3 failed with exit s
     "dropbox_app=unknown dropbox_extension=unknown fileproviderd=unknown stray_sqlite3=unknown" \
     "$(printf '%s\n' "$OUT" | grep -E '^(dropbox_app|dropbox_extension|fileproviderd|stray_sqlite3)=' | tr '\n' ' ' | sed 's/ $//')"
   assert_eq "pgrep exits $st: the dump is still read" alive "$(sig domain_state)"
-  MATCH="$(/bin/bash "$SCRIPT" match 2>/dev/null)"; rc=$?
+  printf '%s\n' "$OUT" > "$T/signals"
+  FROM_FILE="$(/bin/bash "$SCRIPT" match "$T/signals" 2>"$T/stderr")"; rc=$?
+  assert_eq "pgrep exits $st: match on the saved signals looks nothing up" "" "$(grep 'is unknown\|illegal byte sequence' "$T/stderr")"
+  case "$rc" in 0|3) ok "pgrep exits $st: match compared the saved signals" ;; *) bad "pgrep exits $st: match compared the saved signals" "exit status $rc" ;; esac
+  MATCH="$(/bin/bash "$SCRIPT" match 2>"$T/stderr")"; rc=$?
+  assert_eq "pgrep exits $st: match without a file says which signals are unknown" 4 "$(grep -c ' is unknown: pgrep .* failed with exit status' "$T/stderr")"
+  assert_eq "pgrep exits $st: both ways of match agree" "$FROM_FILE" "$MATCH"
   case "$rc" in 0|3) ok "pgrep exits $st: match compared the signals" ;; *) bad "pgrep exits $st: match compared the signals" "exit status $rc" ;; esac
   MATCH="$(printf '%s\n' "$MATCH" | cut -f1 | tr '\n' ' ')"
   case " $MATCH" in
@@ -417,9 +423,14 @@ for w in '不當成 `not_running` 或 0' 'illegal byte sequence' 'LC_ALL=C pgrep
   case "$LINE" in *"$w"*) ok "skill: a failed lookup: $w" ;; *) bad "skill: a failed lookup: $w" "$LINE" ;; esac
 done
 
-# spec-example: fileprovider-probe / the skill judges a match by its own measurement
+# spec-example: fileprovider-probe / the skill matches the signals it showed
+STEP1="$(awk '/^## Step 1/{f=1} /^## Step 2/{f=0} f' "$REPO_ROOT/plugin/skills/dropbox-fix/SKILL.md")"
+for w in 'dropbox-fix.sh probe > "$f"' 'signals file: $f' '不再量一次'; do
+  case "$STEP1" in *"$w"*) ok "skill: Step 1 keeps the signals: $w" ;; *) bad "skill: Step 1 keeps the signals: $w" "not in Step 1" ;; esac
+done
 STEP2="$(awk '/^## Step 2/{f=1} /^## Step 3/{f=0} f' "$REPO_ROOT/plugin/skills/dropbox-fix/SKILL.md")"
-for w in '自己再量一次' 'is unknown' 'failed with exit status' '沒辦法判斷' '個人條目' 'problems.json'; do
+assert_eq "skill: Step 2 runs match on the saved signals only" 'dropbox-fix.sh match <signals file 的路徑>' "$(printf '%s\n' "$STEP2" | grep '^dropbox-fix.sh match')"
+for w in '沒辦法判斷' '不符合' '個人條目' 'problems.json'; do
   case "$STEP2" in *"$w"*) ok "skill: Step 2 on a failed lookup: $w" ;; *) bad "skill: Step 2 on a failed lookup: $w" "not in Step 2" ;; esac
 done
 
@@ -495,6 +506,7 @@ for case in every last; do
   assert_eq "restart, result unknown ($case): exit status" 2 "$rc"
   assert_eq "restart, result unknown ($case): the old one was signalled" "kill -TERM 300" "$(grep '^kill' "$STUB_STATE/calls")"
   case "$OUT" in *"could not be looked up afterwards (pgrep failed with exit status 3)"*"is not known"*) ok "restart, result unknown ($case): stderr says so" ;; *) bad "restart, result unknown ($case): stderr says so" "$OUT" ;; esac
+  case "$OUT" in *"illegal byte sequence"*) ok "restart, result unknown ($case): pgrep's own error is kept" ;; *) bad "restart, result unknown ($case): pgrep's own error is kept" "$OUT" ;; esac
   case "$OUT" in *"no new one appeared"*) bad "restart, result unknown ($case): does not say that none appeared" "$OUT" ;; *) ok "restart, result unknown ($case): does not say that none appeared" ;; esac
   teardown
 done

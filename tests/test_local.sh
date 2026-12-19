@@ -1627,6 +1627,7 @@ OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "fpd lookup fails at the start: exit status" 0 "$rc"
 assert_eq  "fpd lookup fails at the start: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
 assert_eq  "fpd lookup fails at the start: one line says a restart will not be noticed" 1 "$(grep -c '^fileproviderd could not be looked up (pgrep failed with exit status 2); .* will not be noticed$' "$T/stderr")"
+assert_eq  "fpd lookup fails at the start: pgrep's own error is kept" 1 "$(grep -c 'illegal byte sequence' "$T/stderr")"
 assert_eq  "fpd lookup fails at the start: not looked up again" "100 200" "$(tr '\n' ' ' < "$STUB_STATE/fpd" | sed 's/ $//')"
 teardown
 
