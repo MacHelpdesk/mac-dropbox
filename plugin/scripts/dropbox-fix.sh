@@ -60,7 +60,8 @@
 # checks it after every read and pause; when the pid changes it stops the whole run
 # (stopped=fileproviderd_restarted, exit 2): on 2026-12-05 fileproviderd exited on its own
 # while reads were running back to back (#34). A lookup of the pid that fails is said on stderr
-# and skips that one check, or, before the first read, every check of the run (#68). A read that cannot be stopped also stops the
+# and skips that one check, or, when it is the lookup that notes the pid, every check of the
+# run (#68). A read that cannot be stopped also stops the
 # run (stopped=read_not_stopped, exit 2). These two outrank stopped=timeouts and
 # stopped=fast_failures. A list it works from that cannot be written or read in full leaves
 # the result unknown: no summary, exit 1.
@@ -210,19 +211,21 @@ pgrep_mine() { # pgrep arguments
   LC_ALL=C pgrep -u "$ME" "$@"
 }
 
-lookup_failed() { # exit status, pgrep arguments
-  local rc=$1
-  shift
-  echo "pgrep $* failed with exit status $rc; whether such a process runs is not known" >&2
+lookup_failed() { # signal, exit status, pgrep arguments
+  local name=$1 rc=$2
+  shift 2
+  echo "$name is unknown: pgrep $* failed with exit status $rc" >&2
 }
 
-state_of() { # prints running, not_running or (the lookup failed) unknown for the pgrep arguments given
-  local rc=0
+# Prints running, not_running or, when the lookup failed, unknown for the pgrep arguments given.
+state_of() { # signal, pgrep arguments
+  local name=$1 rc=0
+  shift
   pgrep_mine "$@" >/dev/null || rc=$?
   case $rc in
     0) echo running ;;
     1) echo not_running ;;
-    *) lookup_failed "$rc" "$@"; echo unknown ;;
+    *) lookup_failed "$name" "$rc" "$@"; echo unknown ;;
   esac
 }
 
@@ -327,14 +330,14 @@ probe() {
 
   need_tmpd
 
-  echo "dropbox_app=$(state_of -x Dropbox)"
-  echo "dropbox_extension=$(state_of -f "$EXTENSION_PATTERN")"
-  echo "fileproviderd=$(state_of -x fileproviderd)"
+  echo "dropbox_app=$(state_of dropbox_app -x Dropbox)"
+  echo "dropbox_extension=$(state_of dropbox_extension -f "$EXTENSION_PATTERN")"
+  echo "fileproviderd=$(state_of fileproviderd -x fileproviderd)"
   stray="$(pgrep_mine -f 'sqlite3.*nucleus\.sqlite3')" || rc=$?
   if [ "$rc" -le 1 ]; then
     echo "stray_sqlite3=$(printf '%s' "$stray" | grep -c .)"
   else
-    lookup_failed "$rc" -f 'sqlite3.*nucleus\.sqlite3'
+    lookup_failed stray_sqlite3 "$rc" -f 'sqlite3.*nucleus\.sqlite3'
     echo "stray_sqlite3=unknown"
   fi
 

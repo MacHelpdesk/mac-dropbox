@@ -350,7 +350,7 @@ assert_has "pacing: the restart line names #34" "#34" "$(printf '%s\n' "$term" |
 for h in "### 在 Claude 的程序裡下載" "### 在 Terminal.app 的視窗裡下載"; do
   l="$(section "$h" | grep 'fileproviderd could not be looked up')"
   assert_eq "restart not checked: one line in ${h#* }" 1 "$(printf '%s\n' "$l" | grep -c .)"
-  assert_has "restart not checked: ${h#* } tells the user" "告訴使用者" "$l"
+  for k in "告訴使用者" "去掉開頭的空格之後" "will not be noticed" "was not checked this time"; do assert_has "restart not checked: ${h#* } names $k" "$k" "$l"; done
 done
 # spec-example: dropbox-use-skill / scan errors are checked before online_only
 assert_has "scan errors: Step 2 says not to go on to Step 4" "Step 4" "$(printf '%s\n' "$step2" | grep 'scan_errors=')"

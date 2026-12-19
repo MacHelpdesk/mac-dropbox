@@ -226,7 +226,7 @@ exit 0
 EOF
   # pgrep answers fileproviderd's pid from $STUB_STATE/fpd, one line per call in order and the
   # last one repeated; a line `none` prints nothing and exits 1 (no such process), a line
-  # `error` prints no pid and exits 3, as pgrep does on an internal error. Without the file it answers 100, so the pid never changes. A call in another locale
+  # `error` prints no pid and exits 3, as pgrep does on an internal error, and `error 2` exits 2. Without the file it answers 100, so the pid never changes. A call in another locale
   # than C (#68) is recorded in $STUB_STATE/pgrep_locale.
   cat > "$T/bin/pgrep" <<'EOF'
 #!/bin/bash
@@ -236,7 +236,7 @@ if [ -s "$f" ]; then
   line="$(head -1 "$f")"
   if [ "$(wc -l < "$f" | tr -d ' ')" -gt 1 ]; then tail -n +2 "$f" > "$f.new" && mv "$f.new" "$f"; fi
   [ "$line" != none ] || exit 1
-  if [ "$line" = error ]; then echo "pgrep: Regular expression evaluation error (illegal byte sequence)" >&2; exit 3; fi
+  case "$line" in error*) echo "pgrep: Regular expression evaluation error (illegal byte sequence)" >&2; set -- $line; exit "${2:-3}" ;; esac
   echo "$line"
 else
   echo 100
@@ -1604,7 +1604,8 @@ printf '100\nerror\n100\n' > "$STUB_STATE/fpd"
 OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "fpd lookup fails: exit status" 0 "$rc"
 assert_eq  "fpd lookup fails: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
-assert_eq  "fpd lookup fails: one line says it was not checked" 1 "$(grep -c 'fileproviderd could not be looked up.*exit status 3.*was not checked this time' "$T/stderr")"
+assert_eq  "fpd lookup fails: one line says it was not checked" 1 "$(grep -c '^  fileproviderd could not be looked up (pgrep failed with exit status 3); .* was not checked this time$' "$T/stderr")"
+assert_eq  "fpd lookup fails: pgrep's own error is kept" 1 "$(grep -c 'illegal byte sequence' "$T/stderr")"
 assert_lacks "fpd lookup fails: not called a change" "fileproviderd changed" "$(cat "$T/stderr")"
 teardown
 
@@ -1621,11 +1622,11 @@ teardown
 setup
 mkfile a.pdf 1000 dataless
 mkfile b.pdf 1000 dataless
-printf 'error\n100\n200\n' > "$STUB_STATE/fpd"
+printf 'error 2\n100\n200\n' > "$STUB_STATE/fpd"
 OUT="$(/bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
 assert_eq  "fpd lookup fails at the start: exit status" 0 "$rc"
 assert_eq  "fpd lookup fails at the start: both files downloaded, no stop reason" "2|" "$(sig downloaded)|$(sig stopped)"
-assert_eq  "fpd lookup fails at the start: one line says a restart will not be noticed" 1 "$(grep -c 'fileproviderd could not be looked up.*will not be noticed' "$T/stderr")"
+assert_eq  "fpd lookup fails at the start: one line says a restart will not be noticed" 1 "$(grep -c '^fileproviderd could not be looked up (pgrep failed with exit status 2); .* will not be noticed$' "$T/stderr")"
 assert_eq  "fpd lookup fails at the start: not looked up again" "100 200" "$(tr '\n' ' ' < "$STUB_STATE/fpd" | sed 's/ $//')"
 teardown
 
@@ -3926,7 +3927,8 @@ hook_pid() {
     'COPY_PID=$!')
       n=0
       while ! LC_ALL=C /usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" >/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-      LC_ALL=C /usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" >/dev/null || return 0
+      LC_ALL=C /usr/bin/pgrep -f "head -c .* $HOME/.local/share/mac-dropbox/bin/dropbox-run-1.0.0" >/dev/null; n=$?
+      echo "$n" > "$STUB_STATE/hook_lookup"; [ "$n" -eq 0 ] || return 0
       : > "$STUB_STATE/hooked_pid"
       kill -TERM $$ ;;
   esac
@@ -3937,7 +3939,7 @@ EOF
 mkfile a.pdf 1000 dataless
 t0=$SECONDS
 env -u DROPBOX_FIX_TOOL BASH_ENV="$T/hook.sh" /bin/bash "$PSCRIPT" download-via-terminal "$DBX" >/dev/null 2>&1; rc=$?
-[ -e "$STUB_STATE/hooked" ] && [ -e "$STUB_STATE/hooked_pid" ] && ok "TERM before the read's pid is recorded: the signal was sent at that point" || bad "TERM before the read's pid is recorded: the signal was sent at that point" "the hooks did not both run"
+[ -e "$STUB_STATE/hooked" ] && [ -e "$STUB_STATE/hooked_pid" ] && ok "TERM before the read's pid is recorded: the signal was sent at that point" || bad "TERM before the read's pid is recorded: the signal was sent at that point" "the hooks did not both run (last lookup of the reader: pgrep exited $(cat "$STUB_STATE/hook_lookup" 2>/dev/null || echo never))"
 assert_eq "TERM before the read's pid is recorded: exit status" 143 "$rc"
 [ $((SECONDS - t0)) -le 5 ] && ok "TERM before the read's pid is recorded: ends at once" || bad "TERM before the read's pid is recorded: ends at once" "took $((SECONDS - t0))s"
 sleep 0.3
