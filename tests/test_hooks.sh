@@ -694,6 +694,35 @@ ex_case "Read after the use marker" read "$(read_json s1 "$DBX/a" "$THOME")" "us
 ex_case "an unlisted command after the use marker" bash "$(bash_json s1 'python3 read.py' "$DBX/work")" "use" nothing "use" 0
 ex_case "an unlisted command at home" bash "$(bash_json s1 'python3 read.py' "$THOME")" "" nothing "" 0
 
+# --- spec-example: skill-trigger-hooks / a path below Library/CloudStorage is not looked at, however it is written
+# `entry` is a link in each tree. Looking at it starts osascript, so the runs of the stub show
+# whether the link check looked. The second tree is made in upper case, so that its path exists
+# as written on a case-sensitive volume too.
+H5="$TMPD/home5"; H6="$TMPD/home6"
+mkdir -p "$H5/plain" "$H5/Library/CloudStorage/OtherDrive" "$H6/plain" "$H6/LIBRARY/CLOUDSTORAGE/OtherDrive"
+ln -s "$H5/plain" "$H5/entry"
+ln -s "$H5/plain" "$H5/Library/CloudStorage/OtherDrive/entry"
+ln -s "$H6/plain" "$H6/LIBRARY/CLOUDSTORAGE/OtherDrive/entry"
+osa_runs() { # home mode json
+  rm -f "$STUB_COUNT/count"
+  printf '%s' "$3" | HOME="$1" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_COUNT/osascript" /bin/bash "$SCRIPT" "$2" >/dev/null 2>&1
+  if [ -f "$STUB_COUNT/count" ]; then wc -l < "$STUB_COUNT/count" | tr -d ' '; else echo 0; fi
+}
+look_case() { # expected osascript runs, home, path below it
+  fresh
+  assert_eq "link check: H/$3 -> osascript runs $1 (prompt, bash, read)" "$1 $1 $1" \
+    "$(osa_runs "$2" prompt "$(prompt_json s1 'hello' "$2/$3")") $(osa_runs "$2" bash "$(bash_json s1 'git status' "$2/$3")") $(osa_runs "$2" read "$(read_json s1 "$2/$3" "$2")")"
+}
+look_case 0 "$H5" 'Library/CloudStorage/OtherDrive/entry/a.txt'
+look_case 0 "$H5" './Library/CloudStorage/OtherDrive/entry/a.txt'
+look_case 0 "$H5" 'Library/./CloudStorage/OtherDrive/entry/a.txt'
+look_case 0 "$H5" '/Library/CloudStorage/OtherDrive/entry/a.txt'
+look_case 0 "$H5" 'Library//CloudStorage/OtherDrive/entry/a.txt'
+look_case 0 "$H6" 'LIBRARY/CLOUDSTORAGE/OtherDrive/entry/a.txt'
+look_case 0 "$H6" './/LIBRARY/./CLOUDSTORAGE/OtherDrive/entry/a.txt'
+look_case 1 "$H5" 'entry/a.txt'
+look_case 1 "$H5" './/entry/a.txt'
+
 # Nothing the script prints carries a permission decision: no command or read is refused,
 # and none is approved on the user's behalf.
 assert_eq "the script prints no permission decision" "0" "$(grep -c 'permissionDecision' "$SCRIPT")"
