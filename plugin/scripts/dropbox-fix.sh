@@ -381,7 +381,8 @@ probe() {
 
 # stat prints "SIZE FLAGS" for '%z %Sf'; FLAGS is "-" when a file has none. File
 # Provider marks a file that is not on this Mac with the dataless flag, and such a file
-# still reports its full size, so the size never decides whether a file is local.
+# still reports its full size, so the size never decides whether a file is local. scan asks
+# for '%z %b %Sf' and hands over what follows the size.
 dataless_in() { # stat line
   case ",${1#* }," in *,dataless,*) return 0 ;; esac
   return 1
@@ -416,7 +417,7 @@ is_online() { # file
 # the folder is not followed out of it.
 # Must be called directly, not in $(...).
 scan() { # path
-  local f line size frc src listed
+  local f line size blocks frc src listed
   FILES=0
   ONLINE=0
   ONLINE_BYTES=0
@@ -440,13 +441,18 @@ scan() { # path
   f=""
   while IFS= read -r -d '' f <&3; do
     FILES=$((FILES + 1))
-    line="$(stat -f '%z %Sf' "$f" 2>/dev/null)" || { SCAN_ERRORS=$((SCAN_ERRORS + 1)); continue; }
-    dataless_in "$line" || continue
+    # One stat for size, blocks and flags: a Dropbox folder can hold more than ten thousand
+    # online-only files, and a second stat for the blocks doubled the calls (#62).
+    line="$(stat -f '%z %b %Sf' "$f" 2>/dev/null)" || { SCAN_ERRORS=$((SCAN_ERRORS + 1)); continue; }
     size="${line%% *}"
+    line="${line#* }"
+    dataless_in "$line" || continue
+    blocks="${line%% *}"
     case "$size" in ''|*[!0-9]*) size=0 ;; esac
+    case "$blocks" in ''|*[!0-9]*) blocks=0 ;; esac
     ONLINE=$((ONLINE + 1))
     ONLINE_BYTES=$((ONLINE_BYTES + size))
-    ONLINE_ALLOC=$((ONLINE_ALLOC + $(allocated_bytes "$f")))
+    ONLINE_ALLOC=$((ONLINE_ALLOC + 10#$blocks * 512))
     printf '%s\0' "$f" >> "$TMPD/online" || SCAN_ERRORS=$((SCAN_ERRORS + 1))
   done
   exec 3<&-
