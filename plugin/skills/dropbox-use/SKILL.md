@@ -147,7 +147,7 @@ DROPBOX_FIX_PAUSE=180 dropbox-fix.sh download PATH
 | 1，stderr 有 `could not write the result` | 摘要寫不出去（例如輸出接到的地方寫不進去，或讀輸出的那一端已經關了）：結果不明，檔案可能讀過，也可能一個都沒讀 | 跑 `local-status`，照 Step 2 先看 `scan_errors=`，照量到的結果判斷：`online_only=0` 就進 Step 4，否則回 Step 2 |
 | 1，其他 | 路徑錯誤，或下載途中檔案清單寫不進去或讀不到（結果不明，沒有印摘要） | 路徑錯誤見 Step 1；清單的錯誤就跑 `local-status` 把結果給使用者看 |
 | 129、130 或 143 | 讀取進行中被訊號中斷（HUP、INT、TERM），沒有印摘要；正在讀的那個檔可能下載到一半 | 同停頓被打斷那一列：不自己重跑，跑 `local-status` 把結果給使用者看 |
-| 64 | 用法錯誤：沒有給 PATH，或 `DROPBOX_FIX_PAUSE`、`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字 | 檢查指令 |
+| 64 | 用法錯誤：沒有給 PATH，或 `DROPBOX_FIX_PAUSE`、`DROPBOX_FIX_READ_WAIT`、`DROPBOX_FIX_READ_MAX` 不是 1 到 5 位數字 | 檢查指令 |
 | 其他 | 上面沒有列的結束碼（例如程序被外力結束的 137） | 停下，把結束碼與 stderr 告訴使用者；跑 `local-status` 重新量測，不對這個路徑做原本的工作 |
 
 stderr 每讀一個檔印一行 `pass <輪>, file <第幾個>/<這輪共幾個>: <路徑>`，讀完印 `done in`、`failed after` 或 `stopped after` 加秒數，長時間沒有結果時可以看出卡在哪個檔。`stopped after` 那一行還寫出是哪個上限停的（`with no growth for <秒>s` 或 `at the upper limit`），以及那個檔已經在這台 Mac 上佔了多少（`<位元組> of <大小> bytes allocated on this Mac`）。

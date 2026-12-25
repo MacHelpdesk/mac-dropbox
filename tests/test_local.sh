@@ -711,6 +711,24 @@ assert_has "upper limit 10m: usage text" "local-status" "$(cat "$T/stderr")"
 assert_eq  "upper limit 10m: no file read" 0 "$(reads)"
 teardown
 
+# spec-example: dropbox-local-files / a wait that is not whole seconds is a usage error
+setup
+mkfile a.pdf 1000 dataless
+while IFS='|' read -r value label; do
+  OUT="$(DROPBOX_FIX_READ_WAIT="$value" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+  assert_eq  "wait, $label: exit status" 64 "$rc"
+  assert_has "wait, $label: says what is wrong" "DROPBOX_FIX_READ_WAIT must be" "$(cat "$T/stderr")"
+  assert_has "wait, $label: usage text" "dropbox-fix.sh local-status PATH" "$(cat "$T/stderr")"
+  assert_eq  "wait, $label: nothing on stdout" "" "$OUT"
+done <<'ROWS'
+abc|letters
+|empty
+123456|six digits
++2|a sign
+ROWS
+assert_eq  "wait not whole seconds: no file read" 0 "$(reads)"
+teardown
+
 # spec-example: dropbox-local-files / a read that grows and then stops is stopped after the wait
 setup
 export DROPBOX_FIX_READ_WAIT=2
@@ -923,6 +941,25 @@ assert_eq     "upper limit 08: stopped at the upper limit after exactly 8 second
 assert_lacks  "upper limit 08: no usage text" "local-status" "$(cat "$T/stderr")"
 assert_lacks  "upper limit 08: not read as octal" "value too great" "$(cat "$T/stderr")"
 assert_no_reads_left "upper limit 08"
+teardown
+
+# spec-example: dropbox-local-files / leading zeros in the wait are decimal
+# The upper limit is below the wait, so it counts as the wait, and both have passed at the same check:
+# the comparison of the two times takes the 08 too.
+setup
+export DROPBOX_FIX_READ_WAIT=08
+export DROPBOX_FIX_READ_MAX=1
+mkfile hang.pdf 2000 dataless
+echo hang.pdf >> "$STUB_STATE/hang"
+OUT="$(FAKE_SAMPLE_COST=0 BASH_ENV="$(fake_clock_env)" /bin/bash "$SCRIPT" download "$DBX" 2>"$T/stderr")"; rc=$?
+fake_clock_ran "wait 08"
+one_stop_line "wait 08"
+assert_eq     "wait 08: exit status" 2 "$rc"
+assert_eq     "wait 08: stopped with no growth after exactly 8 seconds, named without the zero" 1 \
+  "$(grep -cxF '  stopped after 8s with no growth for 8s (0 of 2000 bytes allocated on this Mac)' "$T/stderr")"
+assert_lacks  "wait 08: no usage text" "local-status" "$(cat "$T/stderr")"
+assert_lacks  "wait 08: not read as octal" "value too great" "$(cat "$T/stderr")"
+assert_no_reads_left "wait 08"
 teardown
 
 # spec-example: dropbox-local-files / an upper limit of 0 counts as the wait
