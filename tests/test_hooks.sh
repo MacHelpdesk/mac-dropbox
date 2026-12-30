@@ -697,15 +697,18 @@ ex_case "an unlisted command at home" bash "$(bash_json s1 'python3 read.py' "$T
 # --- spec-example: skill-trigger-hooks / a path below Library/CloudStorage is not looked at, however it is written
 # `entry` is a link in each tree. Looking at it starts osascript, so the runs of the stub show
 # whether the link check looked. The second tree is made in upper case, so that its path exists
-# as written on a case-sensitive volume too.
-H5="$TMPD/home5"; H6="$TMPD/home6"
-mkdir -p "$H5/plain" "$H5/Library/CloudStorage/OtherDrive" "$H6/plain" "$H6/LIBRARY/CLOUDSTORAGE/OtherDrive"
-ln -s "$H5/plain" "$H5/entry"
-ln -s "$H5/plain" "$H5/Library/CloudStorage/OtherDrive/entry"
-ln -s "$H6/plain" "$H6/LIBRARY/CLOUDSTORAGE/OtherDrive/entry"
+# as written on a case-sensitive volume too. The homes are named relative to $TMPD and the
+# script runs there: the links have to exist, and a temporary path that holds a listed verb or
+# the word dropbox would start osascript on its own.
+H5=home5; H6=home6
+( cd "$TMPD" || exit 1
+  mkdir -p "$H5/plain" "$H5/Library/CloudStorage/OtherDrive" "$H6/plain" "$H6/LIBRARY/CLOUDSTORAGE/OtherDrive"
+  ln -s plain "$H5/entry"
+  ln -s ../../../plain "$H5/Library/CloudStorage/OtherDrive/entry"
+  ln -s ../../../plain "$H6/LIBRARY/CLOUDSTORAGE/OtherDrive/entry" )
 osa_runs() { # home mode json
   rm -f "$STUB_COUNT/count"
-  printf '%s' "$3" | HOME="$1" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_COUNT/osascript" /bin/bash "$SCRIPT" "$2" >/dev/null 2>&1
+  ( cd "$TMPD" && printf '%s' "$3" | HOME="$1" DROPBOX_FIX_HINT_DIR="$MARK" DROPBOX_FIX_OSASCRIPT="$STUB_COUNT/osascript" /bin/bash "$SCRIPT" "$2" >/dev/null 2>&1 )
   if [ -f "$STUB_COUNT/count" ]; then wc -l < "$STUB_COUNT/count" | tr -d ' '; else echo 0; fi
 }
 look_case() { # expected osascript runs, home, path below it
