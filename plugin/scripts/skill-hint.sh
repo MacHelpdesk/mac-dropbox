@@ -53,6 +53,8 @@ VERB_RE='(^|[^A-Za-z0-9_]|\\[ntrf])(cp|mv|rsync|ditto|tar|zip|cat|head|tail|less
 # link among its components, so that a path without the word dropbox can still lead into a
 # Dropbox folder. Built-ins only. A link is not followed, nothing outside the home directory
 # or under Library/CloudStorage is looked at, and a value written with escapes is skipped.
+# The path is rebuilt without its empty and `.` components and the folder names are compared in
+# any letter case, so //, /./ and LIBRARY/CLOUDSTORAGE do not get past that exclusion (#42).
 has_link() { # field
   local re="\"$1\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]*)\"" path rest cur comp
   [ -n "${HOME:-}" ] || return 1
@@ -65,8 +67,9 @@ has_link() { # field
   while [ -n "$rest" ]; do
     comp="${rest%%/*}"
     case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
+    case "$comp" in ''|.) continue ;; esac
     cur="$cur/$comp"
-    case "$cur" in "$HOME"/[Ll]ibrary/[Cc]loud[Ss]torage/*) return 1 ;; esac
+    case "$cur" in "$HOME"/[Ll][Ii][Bb][Rr][Aa][Rr][Yy]/[Cc][Ll][Oo][Uu][Dd][Ss][Tt][Oo][Rr][Aa][Gg][Ee]/*) return 1 ;; esac
     [ -L "$cur" ] && return 0
   done
   return 1

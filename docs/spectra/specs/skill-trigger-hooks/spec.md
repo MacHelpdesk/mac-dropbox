@@ -163,7 +163,7 @@ Matching SHALL use the decoded `prompt` and `cwd` fields in prompt mode, the dec
 ---
 ### Requirement: input without a word the mode looks for starts no second process
 
-The script SHALL exit 0 without running `osascript` or any other program when all of the following hold: the raw input contains neither `dropbox` in any letter case nor `\u00` followed by two hexadecimal digits; in bash mode, the raw input contains no listed verb as a whole word (a verb not preceded or followed by a letter, digit or underscore; the JSON escapes `\n`, `\t`, `\r` and `\f` directly before or after it count as boundaries) and does not contain `dropbox-fix.sh`; and the path of the mode (`cwd` in prompt and bash mode, `file_path` in read mode) has no symbolic link among its components. The checks SHALL use bash built-ins only. The link check SHALL look only at components of a path under the home directory that is written without `..` and without JSON escapes, SHALL NOT follow a link, and SHALL NOT look at anything under `Library/CloudStorage/`. The verbs are looked for in the whole raw input, not only in the command. The script SHALL also exit 0 without running `osascript` when the session already has the markers that would silence every output of that mode (the `use` marker in bash and read mode; both the `fix` and the `prime` markers in prompt mode), except when the raw input contains `"/mac-dropbox:`, `"/mac-dropbox-fix:`, `"/dropbox-fix` or `"/dropbox-use` (a slash command at the start of a JSON string value, after any spaces or `\n`, `\r`, `\t`, `\f` escapes) or `dropbox-fix.sh`: such an input has to reach `hint.js` so that it records its marker. Running `dropbox-fix.sh` from Bash does not record `prime`. The raw input includes the `cwd` and `transcript_path` fields, so a session whose working directory is inside a Dropbox folder reaches `osascript` on every prompt, command and Read until the markers of that mode exist.
+The script SHALL exit 0 without running `osascript` or any other program when all of the following hold: the raw input contains neither `dropbox` in any letter case nor `\u00` followed by two hexadecimal digits; in bash mode, the raw input contains no listed verb as a whole word (a verb not preceded or followed by a letter, digit or underscore; the JSON escapes `\n`, `\t`, `\r` and `\f` directly before or after it count as boundaries) and does not contain `dropbox-fix.sh`; and the path of the mode (`cwd` in prompt and bash mode, `file_path` in read mode) has no symbolic link among its components. The checks SHALL use bash built-ins only. The link check SHALL look only at components of a path under the home directory that is written without `..` and without JSON escapes, SHALL NOT follow a link, and SHALL NOT look at anything under `Library/CloudStorage/`, also when the path is written with `.` components, repeated slashes or other letter cases of those two names. The verbs are looked for in the whole raw input, not only in the command. The script SHALL also exit 0 without running `osascript` when the session already has the markers that would silence every output of that mode (the `use` marker in bash and read mode; both the `fix` and the `prime` markers in prompt mode), except when the raw input contains `"/mac-dropbox:`, `"/mac-dropbox-fix:`, `"/dropbox-fix` or `"/dropbox-use` (a slash command at the start of a JSON string value, after any spaces or `\n`, `\r`, `\t`, `\f` escapes) or `dropbox-fix.sh`: such an input has to reach `hint.js` so that it records its marker. Running `dropbox-fix.sh` from Bash does not record `prime`. The raw input includes the `cwd` and `transcript_path` fields, so a session whose working directory is inside a Dropbox folder reaches `osascript` on every prompt, command and Read until the markers of that mode exist.
 
 #### Scenario: an ordinary command
 
@@ -213,6 +213,24 @@ The script SHALL exit 0 without running `osascript` or any other program when al
 | read | file inside the Dropbox folder | use | nothing | 0 |
 | bash | command `python3 read.py`, cwd inside the Dropbox folder | use | nothing | 0 |
 | bash | command `python3 read.py`, cwd home | none | nothing | 0 |
+
+##### Example: a path below Library/CloudStorage is not looked at, however it is written
+
+- **GIVEN** a home directory `H` with a link `H/entry` and a link `entry` in the folder `OtherDrive` below `Library/CloudStorage`, a second home directory in which the two folder names are `LIBRARY` and `CLOUDSTORAGE`, and no markers
+- **WHEN** each path below is given as the cwd of the prompt `hello`, as the cwd of the command `git status`, and as the file of a Read
+- **THEN** `osascript` runs as often as the table says in each of the three modes
+
+| Path | `osascript` runs |
+| --- | --- |
+| `H/Library/CloudStorage/OtherDrive/entry/a.txt` | 0 |
+| `H/./Library/CloudStorage/OtherDrive/entry/a.txt` | 0 |
+| `H/Library/./CloudStorage/OtherDrive/entry/a.txt` | 0 |
+| `H//Library/CloudStorage/OtherDrive/entry/a.txt` | 0 |
+| `H/Library//CloudStorage/OtherDrive/entry/a.txt` | 0 |
+| `H/LIBRARY/CLOUDSTORAGE/OtherDrive/entry/a.txt` | 0 |
+| `H/.//LIBRARY/./CLOUDSTORAGE/OtherDrive/entry/a.txt` | 0 |
+| `H/entry/a.txt` | 1 |
+| `H/.//entry/a.txt` | 1 |
 
 ---
 ### Requirement: the hook configuration is bounded and points at the plugin's script
