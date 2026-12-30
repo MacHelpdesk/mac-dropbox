@@ -25,6 +25,7 @@
 #     appends its name to $STUB_STATE/b_after_end; every %b read adds a line `blocks <name>`
 #     to $STUB_STATE/fake_clock_log (see fake_clock_env); a %b read of a file listed in
 #     $STUB_STATE/bad_blocks prints `12a`, a value that is not a whole number;
+#   - every call of stat adds a line with the file's name to $STUB_STATE/stat_calls;
 #   - osascript answers iopolicy.js with the materialization policy in $STUB_STATE/policy
 #     (`on` when the file is missing, so download reads) and runs every other script for real.
 # Every test is tagged with the spec Example it checks: `spec-example: <capability> / <title>`.
@@ -118,6 +119,7 @@ done
 for p in "$@"; do
   name="${p##*/}"
   name="${name//$'\n'/|}"
+  printf '%s\n' "$name" >> "$STUB_STATE/stat_calls"
   size="$(/usr/bin/stat -f %z "$p")" || exit 1
   flags="$(STUB_NAME="$name" awk -F'\t' '$1 == ENVIRON["STUB_NAME"] { print $2; exit }' "$STUB_STATE/flags")"   # not -v: awk reads a backslash in it
   [ -n "$flags" ] || flags="-"
@@ -415,6 +417,8 @@ assert_eq "local-status: materialize_policy" default "$(sig materialize_policy)"
 assert_eq "local-status: key order" "files online_only online_only_bytes online_only_allocated_bytes free_bytes materialize_policy" \
   "$(printf '%s\n' "$OUT" | sed 's/=.*//' | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "local-status: no file read"      0       "$(reads)"
+assert_eq "local-status: one stat for each file" "a.pdf b.docx c.txt" \
+  "$(sort "$STUB_STATE/stat_calls" | tr '\n' ' ' | sed 's/ $//')"
 assert_no_reads_left "local-status"
 teardown
 
