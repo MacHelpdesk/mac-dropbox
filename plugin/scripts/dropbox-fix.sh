@@ -115,8 +115,9 @@ DOMAINS_PLIST="${DROPBOX_FIX_DOMAINS_PLIST:-$HOME/Library/Application Support/Fi
 DUMP_WAIT="${DROPBOX_FIX_DUMP_WAIT:-20}"
 RESTART_WAIT="${DROPBOX_FIX_RESTART_WAIT:-30}"
 DUMP_LINES=400
-READ_WAIT="${DROPBOX_FIX_READ_WAIT:-300}"
-# The upper limit of one read however long its file keeps growing; download checks it.
+# The seconds a read may go on without its file growing, and the upper limit of one read however
+# long its file keeps growing; download checks both.
+READ_WAIT="${DROPBOX_FIX_READ_WAIT-300}"
 READ_MAX="${DROPBOX_FIX_READ_MAX-3600}"
 KILL_WAIT="${DROPBOX_FIX_KILL_WAIT:-5}"
 OSA_WAIT="${DROPBOX_FIX_OSA_WAIT-60}"
@@ -626,13 +627,9 @@ read_one() { # file
     if [ "$no_growth" = yes ] && [ "$at_limit" = yes ]; then
       # Both have passed by this check, which a slow stat can cause: count the one that came
       # first on the clock. The wait ends READ_WAIT seconds after the last growth, the upper
-      # limit READ_MAX seconds after the start, and the same second counts as no growth. Only
-      # plain digits go into $(( )): READ_WAIT is not validated (#60).
+      # limit READ_MAX seconds after the start, and the same second counts as no growth.
       READ_STOPPED_BY=no_growth
-      case "$READ_WAIT$READ_MAX" in
-        *[!0-9]*) ;;
-        *) if [ $((grew_at - t0 + 10#$READ_WAIT)) -gt $((10#$READ_MAX)) ]; then READ_STOPPED_BY=limit; fi ;;
-      esac
+      if [ $((grew_at - t0 + READ_WAIT)) -gt "$READ_MAX" ]; then READ_STOPPED_BY=limit; fi
     elif [ "$no_growth" = yes ]; then
       READ_STOPPED_BY=no_growth
     elif [ "$at_limit" = yes ]; then
@@ -749,9 +746,12 @@ download() { # path
     [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) READ_MAX=$((10#$READ_MAX)) ;;
     *) echo "DROPBOX_FIX_READ_MAX must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
   esac
-  # An upper limit below the wait counts as the wait. When READ_WAIT is not a number the test
-  # fails and READ_MAX stays a number, so a read still has an upper limit.
-  if [ "$READ_MAX" -lt "$READ_WAIT" ] 2>/dev/null; then READ_MAX="$READ_WAIT"; fi
+  case "$READ_WAIT" in
+    [0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) READ_WAIT=$((10#$READ_WAIT)) ;;
+    *) echo "DROPBOX_FIX_READ_WAIT must be a whole number of seconds (1 to 5 digits)" >&2; usage ;;
+  esac
+  # An upper limit below the wait counts as the wait.
+  if [ "$READ_MAX" -lt "$READ_WAIT" ]; then READ_MAX="$READ_WAIT"; fi
   dropbox_path "$1" || exit 1
   phys="$DBX_PHYS"
   if [ -n "${DROPBOX_FIX_RUN_DIR:-}" ]; then
